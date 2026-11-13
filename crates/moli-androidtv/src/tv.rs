@@ -46,9 +46,11 @@ const ADB_POLL: Duration = Duration::from_secs(3);
 /// The installed apps are read at each connection, then this often (a newly
 /// installed app gets a button without a restart of Moli).
 const APPS_POLLS: u32 = 40;
-/// The TV asked whether to allow Moli and no one said yes: not asked again
-/// before this (a question every minute on the screen would be a nuisance).
-const ASK_AGAIN: Duration = Duration::from_secs(600);
+/// The TV asked whether to allow Moli and no one said yes for good (« Always
+/// allow »): not asked again before this, a question that keeps coming back
+/// on the screen is a nuisance. Meanwhile the key is only tried, which shows
+/// nothing.
+const ASK_AGAIN: Duration = Duration::from_secs(6 * 3600);
 /// A key held from the dashboard is let go after this, whatever happens
 /// (the phone that held it gone, its « let go » lost).
 const HOLD_MAX: Duration = Duration::from_secs(20);
@@ -990,18 +992,29 @@ fn keep_adb(
 ) {
     tokio::spawn(async move {
         let mut pause = RETRY_MIN;
+        // When the TV last showed its question.
+        let mut asked_at: Option<Instant> = None;
         loop {
             let started = Instant::now();
             let (mut asked, mut ready) = (false, false);
-            let result = adb_session(&host, &key, &up, &mut asked, &mut ready, &mut orders).await;
+            let quiet = asked_at.is_some_and(|at| at.elapsed() < ASK_AGAIN);
+            let result =
+                adb_session(&host, &key, &up, quiet, &mut asked, &mut ready, &mut orders).await;
             if up.is_closed() || up.send(Up::Adb(AdbNews::Lost)).await.is_err() {
                 break;
             }
             if let Err(e) = result {
                 tracing::debug!(error = %format!("{e:#}"), "adb: reconnecting");
             }
+            if ready {
+                asked_at = None;
+            } else if asked {
+                asked_at = Some(Instant::now());
+            }
             pause = if asked && !ready {
-                ASK_AGAIN
+                // Allowed for good just now, perhaps: the key is tried again
+                // soon, without a question.
+                RETRY_MIN
             } else {
                 next_pause(pause, started)
             };
@@ -1014,15 +1027,18 @@ async fn adb_session(
     host: &str,
     key: &adb::Key,
     up: &mpsc::Sender<Up>,
+    quiet: bool,
     asked: &mut bool,
     ready: &mut bool,
     orders: &mut mpsc::Receiver<adb::Command>,
 ) -> anyhow::Result<()> {
-    let (mut tv, _) = adb::Adb::connect(host, key, "moli-os", || {
+    // Asked lately and not allowed for good: the key is only tried, nothing
+    // shows on the screen.
+    let asking = (!quiet).then_some(|| {
         *asked = true;
         let _ = up.try_send(Up::Adb(AdbNews::Asking));
-    })
-    .await?;
+    });
+    let (mut tv, _) = adb::Adb::connect(host, key, "moli-os", asking).await?;
     *ready = true;
     up.send(Up::Adb(AdbNews::Ready)).await?;
     let mut polls = 0;
