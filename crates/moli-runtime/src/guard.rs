@@ -25,6 +25,9 @@ pub struct GuardPolicy {
     /// Devices where the same goes, whatever their room (a plug feeding the
     /// internet box). Ids, as in `z2m:0x…`.
     pub protected_devices: Vec<String>,
+    /// Values (`<device>/<key>`) only a person with the code writes, whatever
+    /// the room: the outlet a computer is plugged in, a freezer's.
+    pub protected_points: Vec<String>,
     pub quiet_hours: Option<QuietHours>,
     /// Treat devices with no room at all as protected (nobody can tell
     /// where they are, so nobody should act on them unattended).
@@ -154,6 +157,7 @@ pub struct GuardStatus {
     /// Protected devices the hub does not know: same silence.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unmatched_protected_devices: Vec<String>,
+    pub protected_points: Vec<String>,
     pub protect_unassigned: bool,
     pub dashboard: Dashboard,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -283,6 +287,12 @@ impl GuardPolicy {
             .map(String::as_str)
     }
 
+    /// Whether `point` (`<device>/<key>`) is one only a person writes.
+    #[must_use]
+    pub fn protects_point(&self, point: &str) -> bool {
+        self.protected_points.iter().any(|p| p.trim() == point)
+    }
+
     #[must_use]
     pub fn status(&self, now: Timestamp) -> GuardStatus {
         GuardStatus {
@@ -290,6 +300,7 @@ impl GuardPolicy {
             unmatched_protected_rooms: Vec::new(),
             protected_devices: self.protected_devices.clone(),
             unmatched_protected_devices: Vec::new(),
+            protected_points: self.protected_points.clone(),
             protect_unassigned: self.protect_unassigned,
             dashboard: self.dashboard,
             quiet_hours: self.quiet_hours.as_ref().map(|q| QuietStatus {
@@ -343,6 +354,7 @@ mod tests {
         GuardPolicy {
             protected_rooms: vec!["Chambre à coucher".into(), "Petite chambre".into()],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: Some(QuietHours::parse("21:00", "07:30", "Europe/Paris", vec![]).unwrap()),
             protect_unassigned: false,
             dashboard: Dashboard::Trusted,
@@ -401,6 +413,7 @@ mod tests {
         let pin = GuardPolicy {
             protected_rooms: vec![],
             protected_devices: vec![],
+            protected_points: vec![],
             quiet_hours: None,
             protect_unassigned: false,
             dashboard: Dashboard::Pin,
@@ -498,6 +511,7 @@ mod tests {
         let p = GuardPolicy {
             protected_rooms: vec![],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: Some(
                 QuietHours::parse("21:00", "07:30", "Europe/Paris", vec!["Salon".into()]).unwrap(),
             ),
@@ -560,6 +574,7 @@ mod tests {
         let quiet_salon = GuardPolicy {
             protected_rooms: vec![],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: Some(
                 QuietHours::parse("21:00", "07:30", "Europe/Paris", vec!["Salon".into()]).unwrap(),
             ),
@@ -577,6 +592,7 @@ mod tests {
         let p = GuardPolicy {
             protected_rooms: vec![],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: Some(QuietHours::parse("00:00", "00:00", "Europe/Paris", vec![]).unwrap()),
             protect_unassigned: false,
             dashboard: Dashboard::Trusted,
