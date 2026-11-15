@@ -1,4 +1,4 @@
-// The planes over the weather map: shown when this screen asks for them
+// The planes over the weather map: shown unless this screen turned them off
 // (remembered here), asked every minute while a map is on the page and the
 // page is looked at, never otherwise (the hub keeps them 3 min: adsb.lol's
 // quota without a key).
@@ -9,9 +9,9 @@ const EVERY = 60_000;
 
 function wanted() {
   try {
-    return localStorage.getItem(KEY) === '1';
+    return localStorage.getItem(KEY) !== '0';
   } catch {
-    return false;
+    return true;
   }
 }
 
