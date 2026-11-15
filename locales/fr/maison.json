@@ -529,5 +529,14 @@
   "maison.chauffage.maison.journee_auto": "Jour {n}",
   "maison.chauffage.maison.supprimer": "Supprimer",
   "maison.chauffage.maison.off": "off",
-  "maison.chauffage.maison.semaine_aide": "Cliquez un jour pour le programmer heure par heure, et appliquez-le aux autres jours ; les températures viennent des modes, bornées à chaque pièce."
+  "maison.chauffage.maison.semaine_aide": "Cliquez un jour pour le programmer heure par heure, et appliquez-le aux autres jours ; les températures viennent des modes, bornées à chaque pièce.",
+  "maison.meteo.avions": "Avions",
+  "maison.meteo.avions_aide": "Touche un avion pour savoir d’où il vient et où il va.",
+  "maison.meteo.avions_panne": "Les avions ne répondent pas pour l’instant (adsb.lol).",
+  "maison.meteo.avion.altitude": "Altitude",
+  "maison.meteo.avion.vitesse": "Vitesse",
+  "maison.meteo.avion.monte": "Monte",
+  "maison.meteo.avion.descend": "Descend",
+  "maison.meteo.avion.appareil": "Appareil",
+  "maison.meteo.avion.immatriculation": "Immatriculation"
 }

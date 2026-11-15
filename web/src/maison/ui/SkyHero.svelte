@@ -8,6 +8,7 @@
   import { onMount } from 'svelte';
   import { home, value, clock, greeting, num, longDate } from '../lib/home.svelte.js';
   import { sky, watchSky, hours, outlook, localTs } from '../lib/sky.svelte.js';
+  import { planes, watchPlanes } from '../lib/planes.svelte.js';
   import { weatherOf } from '../lib/icons.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
@@ -42,9 +43,11 @@
     const change = () => (narrow = phone.matches);
     phone.addEventListener('change', change);
     const stop = watchSky();
+    const stopPlanes = watchPlanes();
     return () => {
       phone.removeEventListener('change', change);
       stop();
+      stopPlanes();
     };
   });
 </script>
@@ -60,7 +63,7 @@
     <button class="sky" class:live={sky.map} onclick={() => (open = true)} aria-label={t('maison.meteo.ouvrir', { label: now.label })}>
       {#if sky.map}
         <span class="space" aria-hidden="true">
-          <WeatherMap map={sky.map} {hour} tx={narrow ? 0.17 : 0.34} ty={0.5} />
+          <WeatherMap map={sky.map} {hour} tx={narrow ? 0.17 : 0.34} ty={0.5} planes={planes.on ? planes.list : []} />
         </span>
       {/if}
       <span class="now">
