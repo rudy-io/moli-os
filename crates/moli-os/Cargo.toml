@@ -40,6 +40,7 @@ moli-esphome.workspace = true
 moli-alexa.workspace = true
 moli-moonraker.workspace = true
 moli-frigate.workspace = true
+moli-victron.workspace = true
 moli-philips.workspace = true
 moli-androidtv.workspace = true
 moli-appletv.workspace = true
