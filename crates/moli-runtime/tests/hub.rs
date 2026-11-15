@@ -2499,3 +2499,17 @@ async fn a_copied_value_keeps_the_time_it_was_read_at() {
     assert_eq!(own_events, 1);
     cancel.cancel();
 }
+
+#[tokio::test]
+async fn a_mirror_commands_the_devices_it_is_told_to() {
+    let (hub, _cancel) = start_with(HubOptions {
+        mirror: true,
+        mirror_except: vec!["fake:plug1".into()],
+        ..HubOptions::default()
+    })
+    .await;
+    hub.command(&point("state"), Value::Bool(true), Origin::Ui, None)
+        .await
+        .unwrap();
+    assert_eq!(hub.state(&point("state")).unwrap().value, Value::Bool(true));
+}
