@@ -148,8 +148,9 @@
       const bill = value('energie:maison', 'bill_projection');
       list.push({ tone: 'warm', icon: 'bolt', text: t('maison.accueil.facture', { bill: num(bill) }), href: '#/energie' });
     }
-    // A dead battery takes its sensor offline: count it all the same.
-    const flat = all.filter((d) => lowBattery(d.id));
+    // A dead battery takes its sensor offline: count it all the same. Not
+    // a device the house has put away (lost, replaced): nobody will change it.
+    const flat = all.filter((d) => !hidden(d.id) && lowBattery(d.id));
     if (flat.length) {
       const text =
         flat.length <= 3
