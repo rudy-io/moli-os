@@ -64,7 +64,8 @@ Une automatisation = un **graphe** de nœuds reliés (comme n8n), stocké dans
 | | `write` | `prompt` → texte `{{texte}}` pour la suite (IA, jamais de contrôle) |
 
 Messages : `{{<appareil>/<clé>}}` = valeur actuelle (avec unité), `{{texte}}` = dernier texte
-de Moli, `{{heure}}`.
+de Moli, `{{heure}}`. Le texte écrit par un `set` les prend aussi (une annonce sur une seule
+enceinte : `set` sur son point `announce`).
 
 **Valeur lue dans un autre point.** Là où une automatisation attend une valeur (`value` d'un
 `set`, d'une règle `state`), elle peut la lire au moment de l'étape au lieu d'une constante :

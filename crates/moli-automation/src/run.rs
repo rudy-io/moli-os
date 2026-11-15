@@ -263,20 +263,28 @@ async fn step(
                 (StepStatus::No, None, Some("no"))
             }
         }
-        Step::Set { point, value } => match resolve(hub, value) {
-            Ok(v) => {
-                let (status, said, port) = act(autos, a, point, v, dry).await;
-                // Say where the value came from: « → 22 (Comfort) ».
-                let said = match (said, FromPoint::of(value)) {
-                    (Some(s), Some(from)) if port.is_some() => {
-                        Some(format!("{s} ({})", source_label(hub, from.point)))
-                    }
-                    (s, _) => s,
-                };
-                (status, said, port)
+        Step::Set { point, value } => {
+            // Words written to a point (an announcement on one speaker)
+            // take the same `{{…}}` as a message (branche de la maison).
+            let resolved = match value {
+                Json::String(s) if s.contains("{{") => Ok(Value::Text(render(autos, s, ctx).into())),
+                other => resolve(hub, other),
+            };
+            match resolved {
+                Ok(v) => {
+                    let (status, said, port) = act(autos, a, point, v, dry).await;
+                    // Say where the value came from: « → 22 (Comfort) ».
+                    let said = match (said, FromPoint::of(value)) {
+                        (Some(s), Some(from)) if port.is_some() => {
+                            Some(format!("{s} ({})", source_label(hub, from.point)))
+                        }
+                        (s, _) => s,
+                    };
+                    (status, said, port)
+                }
+                Err(why) => (StepStatus::Failed, Some(why), None),
             }
-            Err(why) => (StepStatus::Failed, Some(why), None),
-        },
+        }
         Step::Toggle { point } => {
             let pid = PointId::from(point.as_str());
             let next = match hub.current_state(&pid).map(|s| s.value) {
