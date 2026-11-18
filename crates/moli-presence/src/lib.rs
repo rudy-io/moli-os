@@ -1,7 +1,7 @@
 //! Presence: who is home, from their phones on the home Wi-Fi. Local, no
 //! app, no cloud: what Home Assistant's « ping » and « nmap » trackers do.
 //!
-//! Every `every` seconds, one tiny UDP datagram goes to each address of the
+//! Every `every` seconds, tiny UDP datagrams go to each address of the
 //! home network (the kernel asks « who has this address? » on the way), then
 //! the kernel's neighbour table (`/proc/net/arp`, the host's: Moli runs on the
 //! host network) says which hardware addresses answered. A person is home as
@@ -254,8 +254,12 @@ async fn run(this: &Presence, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             },
             _ = tick.tick() => {
                 // A knock on every door: the answer is in the neighbour table.
+                // Also on Bonjour's port, which a sleeping iPhone still
+                // answers (Home Assistant's « iPhone detect » does the same).
                 for host in &this.hosts {
-                    let _ = socket.send_to(&[0], SocketAddrV4::new(*host, 9)).await;
+                    for port in [9, 5353] {
+                        let _ = socket.send_to(&[0], SocketAddrV4::new(*host, port)).await;
+                    }
                 }
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 let table = tokio::fs::read_to_string("/proc/net/arp").await.unwrap_or_default();

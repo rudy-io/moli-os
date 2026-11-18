@@ -1847,13 +1847,20 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 - **Couvre** : la présence de chaque personne d'après le Wi-Fi de son téléphone, en local
   (sans appli ni cloud), comme les trackers `ping`/`nmap` de HA.
 - **Protocole** : toutes les `every` s (60), un datagramme UDP vers chaque adresse du réseau
-  (`network`, /24 à /30), puis lecture de `/proc/net/arp` (table des voisins de l'hôte :
+  (`network`, /24 à /30), sur le port 9 et sur le port Bonjour (5353, auquel un iPhone en
+  veille répond encore), puis lecture de `/proc/net/arp` (table des voisins de l'hôte :
   Moli est en réseau `host`) ; présent dès qu'une adresse Wi-Fi de la personne répond, absent
   après `away_after` min (10) sans signe. Rien n'est déclaré absent pendant ce délai au
   démarrage.
 - **Configuration** : `[[driver.options.person]]` avec `id`, `name`, `macs` (adresses Wi-Fi
   des téléphones ; iPhone : adresse privée « Fixe » pour le réseau de la maison).
 - **Points** : `home` (binaire, sémantique occupation), lecture seule.
+- **Le réseau a le dernier mot** : quand l'`id` d'une personne est aussi celui d'une personne
+  du carnet (`personnes:<id>`), `personnes:<id>/home` est vrai tant que ce pilote la voit sur le
+  réseau, quoi que dise la dernière position d'un téléphone muet (en veille, il n'envoie plus
+  rien mais reste sur le Wi-Fi). Absente seulement quand ses téléphones le disent **et** que le
+  réseau ne la voit plus. Le point `personnes:<id>/source` dit ce qui a décidé (`wifi` ou
+  `telephone`).
 - **Machines** : `[[driver.options.machine]]` avec `id`, `name`, `ip` (sur le réseau déclaré) : appareil « Machine » (`description` = son adresse), point `online` (allumée tant qu'elle répond, éteinte après deux relevés sans réponse). C'est l'équivalent de l'intégration `ping` de HA pour un ordinateur.
 
 ## `esphome` : satellites vocaux et appareils ESPHome (`crates/moli-esphome`)
