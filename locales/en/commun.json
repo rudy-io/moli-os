@@ -35,6 +35,7 @@
   "commun.commande": "Command",
   "commun.appareil": "Device",
   "commun.appareil_injoignable": "device unreachable",
+  "commun.appareil_trop_lent": "the device did not answer in time, try again",
   "commun.non_pilotable": "can’t be controlled",
   "commun.pilote_indisponible": "its driver isn’t answering right now",
   "commun.maison_miroir": "mirror house: the order isn’t sent, the real house acts",
