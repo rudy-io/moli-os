@@ -9,6 +9,7 @@
 //! [`QUIET_FOR`] has passed (a silence forgotten on).
 
 mod announce;
+mod home_theater;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -184,7 +185,7 @@ fn device(
     device
 }
 
-async fn describe(host: &str) -> anyhow::Result<(String, String, String)> {
+async fn describe(host: &str) -> anyhow::Result<(String, String, String, bool)> {
     let xml = moli_net::upnp::fetch(host, PORT, "/xml/device_description.xml").await?;
     let udn = tag(&xml, "UDN")
         .context("no UDN")?
@@ -192,7 +193,8 @@ async fn describe(host: &str) -> anyhow::Result<(String, String, String)> {
         .to_owned();
     let room = tag(&xml, "roomName").unwrap_or("Sonos").to_owned();
     let model = tag(&xml, "modelName").unwrap_or("Sonos").to_owned();
-    Ok((udn, room, model))
+    let home_theater = xml.contains("urn:schemas-upnp-org:service:HTControl:");
+    Ok((udn, room, model, home_theater))
 }
 
 /// Where the sound comes from, as the remote needs it: `tv` (a soundbar's
@@ -266,6 +268,9 @@ async fn poll(host: &str) -> anyhow::Result<Vec<(&'static str, Value)>> {
 }
 
 async fn apply(host: &str, command: &CommandRequest) -> anyhow::Result<()> {
+    if let Some(setting) = home_theater::setting(&command.key) {
+        return setting.write(host, &command.value).await;
+    }
     match (&*command.key, &command.value) {
         ("playing", Value::Bool(true)) => {
             soap(host, AV, "Play", &[("InstanceID", "0"), ("Speed", "1")]).await?
@@ -304,9 +309,10 @@ async fn apply(host: &str, command: &CommandRequest) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)] // one loop: orders, the polls beside them, the announcements
 async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     let host = config.host.as_str();
-    let (udn, room, model) = describe(host)
+    let (udn, room, model, theater) = describe(host)
         .await
         .with_context(|| format!("sonos {host}"))?;
     let id = ctx.device_id(&udn);
@@ -326,7 +332,12 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         )),
         None => None,
     });
-    ctx.upsert_device(device(ctx, &id, &room, &model, &announcements));
+    let mut supported = Vec::new();
+    let mut speaker = device(ctx, &id, &room, &model, &announcements);
+    if theater {
+        speaker.points.extend(home_theater::specs(&supported));
+    }
+    ctx.upsert_device(speaker);
     announcements.start(ctx, &id);
     ctx.ready();
     let mut tick = tokio::time::interval(POLL);
@@ -335,6 +346,12 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     // The poll runs beside the orders (it may take seconds on a busy
     // speaker): one at a time, with the moment it started.
     let mut polling: Option<Polling<'_>> = None;
+    // Tuning reads are slower and less frequent; neither they nor a stalled
+    // speaker can hold a volume press behind the next poll.
+    let mut tuning_polling: Option<Polling<'_>> = None;
+    let mut tuning_tick = tokio::time::interval(Duration::from_secs(15));
+    tuning_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let player = udn.as_str();
     // When each point was last written: a poll that started before a write
     // read the old value and must not put it back.
     let mut written: HashMap<Arc<str>, Instant> = HashMap::new();
@@ -355,6 +372,9 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                 }
                 let skip: Vec<bool> = (0..batch.len()).map(|i| superseded(&batch, i)).collect();
                 for (command, skip) in batch.into_iter().zip(skip) {
+                    if command.abandoned() {
+                        continue;
+                    }
                     if let Some(result) = announcements.command(ctx, &id, &command) {
                         command.reply(result);
                         continue;
@@ -394,6 +414,31 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                     }
                 }
                 }
+            }
+            (started, result) = async { tuning_polling.as_mut().expect("guarded by the condition").await }, if tuning_polling.is_some() => {
+                tuning_polling = None;
+                if let Ok(values) = result {
+                    if home_theater::discover_controls(&values, &mut supported) {
+                        let mut speaker = device(ctx, &id, &room, &model, &announcements);
+                        speaker.points.extend(home_theater::specs(&supported));
+                        ctx.upsert_device(speaker);
+                    }
+                    for (key, value) in values {
+                        if home_theater::setting(key).is_some() && !supported.iter().any(|s| s.key == key) {
+                            continue;
+                        }
+                        if written.get(key).is_some_and(|w| *w >= started) {
+                            continue;
+                        }
+                        ctx.set_state(&id, key, value);
+                    }
+                }
+            }
+            _ = tuning_tick.tick(), if theater && tuning_polling.is_none() => {
+                let started = Instant::now();
+                tuning_polling = Some(Box::pin(async move {
+                    (started, Ok(home_theater::poll(host, player).await))
+                }));
             }
             _ = tick.tick() => {
                 announcements.tick(ctx, &id);

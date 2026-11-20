@@ -1172,6 +1172,23 @@ host = "192.168.1.x"
 
 ## `sonos` : enceintes Sonos (`crates/moli-sonos`)
 
+- **Home cinéma** : une barre qui expose le service UPnP `HTControl` garde sa carte unique,
+  avec ses satellites associés. Les réglages disponibles sont sondés sans écriture en arrière-plan :
+  `surround_enabled`, `surround_tv` et `surround_music` (-15 à +15),
+  `surround_music_mode` (`ambient` / `full`), `night_mode`, `speech_enhancement`,
+  `bass` et `treble` (-10 à +10), `loudness`. Les commandes passent par la garde et le journal.
+  `audio_format`, `surround_left`, `surround_right`, `trueplay_available` et `trueplay_enabled`
+  sont en lecture seule. Les satellites indiquent une **association**, pas une preuve de
+  présence réseau. Un échec de lecture donne une valeur inconnue, jamais un faux arrêt.
+  Ces réglages sont relus toutes les 15 s, indépendamment de la lecture courante et des commandes ;
+  une lecture commencée avant une écriture ne peut pas écraser celle-ci.
+  Une lecture initiale échouée est retentée aux cycles suivants ; le lecteur reste disponible
+  pendant cette découverte. Une valeur inconnue apparaît explicitement dans les commandes.
+  La carte distingue télévision, musique et égaliseur. `full` ne concerne ni la télévision
+  ni la musique Dolby Atmos ; aucun réglage ne prétend recopier les dialogues TV à l'arrière.
+  Le calibrage Trueplay reste dans l'application Sonos. `night_mode` réduit la dynamique du son,
+  alors que `quiet` coupe uniquement les annonces de Moli.
+
 - **Couvre** : un lecteur Sonos par instance.
 - **Protocole** : UPnP/SOAP en HTTP local, port **1400** (`AVTransport`, `RenderingControl`). Description lue sur `/xml/device_description.xml`. Interrogation toutes les 2 s (4 appels SOAP).
 - **Configuration** : `host` seul (pas de découverte SSDP).
