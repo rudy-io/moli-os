@@ -341,6 +341,7 @@ export function deviceKind(d) {
   const known = knownDeviceKind(d);
   if (known) return known;
   if (alarmPoint(d)) return 'alarm';
+  if (has(d, 'mow') && has(d, 'dock') && has(d, 'battery')) return 'mower';
   if (has(d, 'clean') && has(d, 'battery')) return 'vacuum';
   if (isHeatSource(d)) return 'source';
   // A heat pump, or a heating circuit (the three set points a thermostat or a valve never has together).

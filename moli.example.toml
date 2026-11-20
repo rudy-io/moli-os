@@ -401,6 +401,14 @@ base_topic = "zigbee2mqtt"
 # node = "pve"                 # only when the cluster has several nodes
 # full_percent = 90            # memory, disk or storage above this: a problem
 # backup_hours = 26            # no successful backup for this long: a problem
+# Segway Navimow robotic mowers, through Navimow's cloud. Signed in from the dashboard (System → Navimow
+# account); needs the master key (the session is kept in the vault). See integrations/navimow/onboarding.md.
+# [[driver]]
+# id = "navimow"
+# kind = "navimow"
+#
+# [driver.options]
+# poll_secs = 30
 
 # Moli, l'assistant (API compatible OpenAI). Clé : <source> | moli-os secrets set assistant api_key
 # [assistant]
