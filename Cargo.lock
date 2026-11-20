@@ -1640,6 +1640,7 @@ name = "moli-announce"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jiff 0.2.46",
  "moli-core",
  "moli-i18n",
  "moli-net",
@@ -1790,6 +1791,22 @@ dependencies = [
  "serde",
  "tokio",
  "toml",
+ "tracing",
+]
+
+[[package]]
+name = "moli-cast"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "moli-announce",
+ "moli-core",
+ "moli-i18n",
+ "moli-net",
+ "moli-runtime",
+ "serde",
+ "serde_json",
+ "tokio",
  "tracing",
 ]
 
@@ -2320,6 +2337,7 @@ dependencies = [
  "moli-automation",
  "moli-bambu",
  "moli-calendar",
+ "moli-cast",
  "moli-core",
  "moli-demo",
  "moli-dirigera",
