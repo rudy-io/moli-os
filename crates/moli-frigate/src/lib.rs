@@ -825,6 +825,9 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                     ctx.set_state(&id, "alert", Value::Bool(seen.alerts.in_zone(zone)));
                 }
                 seen.zones = found;
+                // A value from the start: the alarm takes a sensor without
+                // one for silent.
+                seen.refresh_unknown(ctx);
             }
             () = async { tokio::time::sleep_until(plate_deadline.unwrap_or_else(tokio::time::Instant::now)).await }, if plate_deadline.is_some() => {
                 seen.refresh_unknown(ctx);
