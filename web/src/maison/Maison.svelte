@@ -9,6 +9,7 @@
   import Icon from './ui/Icon.svelte';
   import PinSheet from './ui/PinSheet.svelte';
   import ThemeSheet from './ui/ThemeSheet.svelte';
+  import AlarmPopup from './ui/AlarmPopup.svelte';
   import Correct from './moli/Correct.svelte';
   import Setup from './ui/Setup.svelte';
   import Login from './ui/Login.svelte';
@@ -392,6 +393,8 @@
       onclose={() => (themeOpen = false)}
     />
   {/if}
+  <!-- The alarm went off: its camera live and what to do (home.json alarm_popup). -->
+  <AlarmPopup />
 
   {#if home.held}
     <PinSheet />
