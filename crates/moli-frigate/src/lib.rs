@@ -943,8 +943,10 @@ impl Seen {
             };
             if let Some((camera, name)) = named {
                 tracing::info!(instance = %ctx.instance(), %camera, car = %name, "frigate: known car");
+                // Told as a press: the same car coming back is news too
+                // (an announcement for each arrival).
                 if self.cameras.contains(&camera) {
-                    ctx.set_state(
+                    ctx.pulse_state(
                         &ctx.device_id(&camera),
                         "last_car",
                         Value::Text(name.into()),
