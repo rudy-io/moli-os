@@ -262,6 +262,34 @@ pub fn session_cookie(set_cookie: &str) -> Option<String> {
 pub struct Camera {
     pub api: Arc<Api>,
     pub name: String,
+    /// Where this camera's recordings are turned into H.264 (it records in
+    /// H.265, which some browsers cannot play): `(host, port)`.
+    pub h264: Option<(String, u16)>,
+}
+
+/// How long the converter may take before the first bytes of a clip.
+const CONVERT_WAIT: Duration = Duration::from_secs(20);
+
+/// A recording turned into H.264 by the converter next to Frigate
+/// (`GET /<camera>/<start>/<end>.mp4`, fragmented MP4 as it is encoded: no
+/// length, no seeking).
+async fn converted(host: &str, port: u16, path: &str) -> anyhow::Result<MediaReply> {
+    let request = moli_net::empty(http::Request::builder().method(Method::GET).uri(path))?;
+    let response = moli_net::plain_stream(host, port, request, CONVERT_WAIT).await?;
+    let status = response.status();
+    if !status.is_success() {
+        bail!("H.264 converter: HTTP {} for {path}", status.as_u16());
+    }
+    let body = response
+        .into_body()
+        .into_data_stream()
+        .map(|chunk| chunk.map_err(std::io::Error::other))
+        .boxed();
+    Ok(MediaReply {
+        status: status.as_u16(),
+        headers: vec![("content-type".into(), "video/mp4".into())],
+        body,
+    })
 }
 
 /// A path without its query (a stream name, a time) for a message.
@@ -379,13 +407,17 @@ impl ReviewSource for Camera {
                 ReviewMedia::EventClip(id) => {
                     format!("/api/events/{}/clip.mp4", self.event(id).await?)
                 }
-                ReviewMedia::Recording { start, end } => {
+                ReviewMedia::Recording { start, end, h264 } => {
                     if !(start.is_finite()
                         && end.is_finite()
                         && end > start
                         && end - start <= 3600.0)
                     {
                         bail!("a recording is asked for at most one hour");
+                    }
+                    if *h264 && let Some((host, port)) = &self.h264 {
+                        let path = format!("/{}/{start:.0}/{end:.0}.mp4", camera(&self.name)?);
+                        return converted(host, *port, &path).await;
                     }
                     format!(
                         "/api/{}/start/{start:.0}/end/{end:.0}/clip.mp4",
