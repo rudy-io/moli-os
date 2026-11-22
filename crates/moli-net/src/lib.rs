@@ -748,6 +748,30 @@ async fn plain_waiting(
         .with_context(|| format!("{host} did not answer in time"))?
 }
 
+/// A long plain-HTTP answer (a video) from a LAN service, on its own
+/// connection, whatever its status: its head within `wait`, its body
+/// streamed as it comes.
+pub async fn plain_stream(
+    host: &str,
+    port: u16,
+    request: Request<Full<Bytes>>,
+    wait: Duration,
+) -> anyhow::Result<http::Response<Incoming>> {
+    let exchange = async {
+        let tcp = TcpStream::connect((host, port))
+            .await
+            .with_context(|| format!("cannot reach {host}:{port}"))?;
+        let (mut sender, connection) = http1::handshake(TokioIo::new(tcp)).await?;
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        anyhow::Ok(sender.send_request(request).await?)
+    };
+    tokio::time::timeout(wait, exchange)
+        .await
+        .with_context(|| format!("{host} did not answer in time"))?
+}
+
 /// Connection establishment failed before any HTTP request could be sent.
 /// Only the TCP/DNS stage can produce this marker; timeouts after connection
 /// and response failures remain ambiguous for rotating credentials.

@@ -13,6 +13,12 @@
   let { id, name, live = false, battery = false, start = null } = $props();
 
   const base = $derived(`/api/devices/${encodeURIComponent(id)}/review`);
+  // A browser that cannot play H.265 (Chrome or Brave on a PC) asks for
+  // the recordings in H.264: the server converts those of the cameras
+  // recording in H.265, and sends the others as they are.
+  const probe = document.createElement('video');
+  const hevc = ['hvc1', 'hev1'].some((tag) => probe.canPlayType(`video/mp4; codecs="${tag}.1.6.L120.90"`) !== '');
+  const h264 = hevc ? '' : '&h264=true';
   const nowS = () => Date.now() / 1000;
 
   // ── The day shown ─────────────────────────────────────────────
@@ -270,7 +276,7 @@
       <!-- svelte-ignore a11y_media_has_caption -->
       <video
         bind:this={video}
-        src="{base}/recording?start={mode.start}&end={mode.end}"
+        src="{base}/recording?start={mode.start}&end={mode.end}{h264}"
         autoplay
         muted
         playsinline

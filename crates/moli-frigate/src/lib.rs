@@ -60,6 +60,19 @@ pub struct Config {
     /// (`password`), Frigate's certificate pinned on first contact.
     #[serde(default)]
     pub review: Option<ReviewConfig>,
+    /// A converter next to Frigate turning recordings into H.264, for the
+    /// browsers that cannot play H.265, and the cameras recording in H.265.
+    #[serde(default)]
+    pub h264: Option<H264Config>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct H264Config {
+    /// `http://host:port` (plain HTTP, on the home network).
+    pub url: String,
+    /// The Frigate cameras whose recordings go through it.
+    pub cameras: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -969,6 +982,12 @@ fn provide_media(
             std::sync::Arc::new(review::Camera {
                 api: std::sync::Arc::clone(api),
                 name: camera.to_owned(),
+                h264: config
+                    .h264
+                    .as_ref()
+                    .filter(|c| c.cameras.iter().any(|n| n == camera))
+                    .and_then(|c| moli_net::upnp::Location::parse(&c.url))
+                    .map(|at| (at.host, at.port)),
             }),
         );
         let seen = std::sync::Arc::new(review::Seen {
