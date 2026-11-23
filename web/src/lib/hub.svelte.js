@@ -176,27 +176,75 @@ function loadJournal() {
 
 let linked = false;
 
-/** Opens the live link (once: both faces of the dashboard share it). */
+/** The hub sends a `ping` every 15 s: this long without anything, the link
+ *  is dead even if the browser still holds it open. */
+const SILENCE = 45 * 1000;
+/** Back on screen after this long without anything: reopen without waiting. */
+const WAKE_SILENCE = 20 * 1000;
+
+/** Opens the live link (once: both faces of the dashboard share it).
+ *  A wall tablet waking from sleep keeps a connection that no longer
+ *  receives anything, with no error: the page would show a frozen house and
+ *  every order would be decided on it (2026-11-23, the charging station).
+ *  So the link is watched, and reopened when it falls silent. */
 export function connect() {
   if (linked) return;
   linked = true;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) resetGesture();
   });
-  const source = new EventSource('/api/events');
-  // Every snapshot (first connection, reconnection, catch-up after lag)
-  // may follow a gap: reload the journal too.
-  source.addEventListener('snapshot', (m) => {
-    resetGesture();
-    hub.connected = true;
-    applySnapshot(JSON.parse(m.data));
-    loadJournal();
-  });
-  source.addEventListener('event', (m) => applyEvent(JSON.parse(m.data)));
-  source.onerror = () => {
-    resetGesture();
+  let source = null;
+  let heard = Date.now();
+  // Only a hub that pings can be judged by its silence.
+  let pings = false;
+  let retry = null;
+
+  const open = () => {
+    clearTimeout(retry);
+    source?.close?.();
+    heard = Date.now();
+    const s = new EventSource('/api/events');
+    source = s;
+    const live = () => {
+      if (source === s) heard = Date.now();
+    };
+    // Every snapshot (first connection, reconnection, catch-up after lag)
+    // may follow a gap: reload the journal too.
+    s.addEventListener('snapshot', (m) => {
+      live();
+      resetGesture();
+      hub.connected = true;
+      applySnapshot(JSON.parse(m.data));
+      loadJournal();
+    });
+    s.addEventListener('event', (m) => {
+      live();
+      applyEvent(JSON.parse(m.data));
+    });
+    s.addEventListener('ping', () => {
+      live();
+      pings = true;
+    });
+    s.onerror = () => {
+      if (source !== s) return;
+      resetGesture();
+      hub.connected = false;
+      // EventSource reconnects on its own, except after an answer it does
+      // not take (a 502 from the proxy, a 503): then it gives up for good.
+      if (s.readyState === 2) retry = setTimeout(open, 5000);
+    };
+  };
+  const reopenIfQuiet = (limit) => {
+    if (Date.now() - heard < limit) return;
     hub.connected = false;
-  }; // EventSource reconnects on its own
+    open();
+  };
+  open();
+  setInterval(() => pings && reopenIfQuiet(SILENCE), 5000);
+  document.addEventListener?.('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && pings) reopenIfQuiet(WAKE_SILENCE);
+  });
+  globalThis.addEventListener?.('online', () => reopenIfQuiet(0));
 
   const refresh = async () => {
     try {

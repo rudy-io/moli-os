@@ -139,9 +139,16 @@ pub(crate) async fn events(
         .chain(rest)
         .flat_map(|events| stream::iter(events.into_iter().flatten().map(Ok::<_, Infallible>)))
         .take_until(shutdown.cancelled_owned());
-    Sse::new(stream)
-        .keep_alive(KeepAlive::default())
-        .into_response()
+    Sse::new(stream).keep_alive(ping()).into_response()
+}
+
+/// Every 15 s, a `ping` event rather than a comment: a page never sees a
+/// comment, and without it cannot tell a quiet house from a dead link (a
+/// wall tablet back from sleep holds one open that receives nothing).
+fn ping() -> KeepAlive {
+    KeepAlive::new()
+        .interval(std::time::Duration::from_secs(15))
+        .event(SseEvent::default().event("ping"))
 }
 
 fn appearance_event(moli: &moli_assistant::Assistant) -> Option<SseEvent> {
