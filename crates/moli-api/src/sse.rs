@@ -135,20 +135,28 @@ pub(crate) async fn events(
         };
         Some((events, (hub, rx, view, seat, moli)))
     });
-    let stream = stream::once(async { first })
+    // A ping right after the snapshot: a busy house never leaves the stream
+    // idle long enough for the keep-alive, and the page only judges silence
+    // once it knows this hub pings.
+    let stream = stream::iter([first, [Some(ping()), None]])
         .chain(rest)
         .flat_map(|events| stream::iter(events.into_iter().flatten().map(Ok::<_, Infallible>)))
         .take_until(shutdown.cancelled_owned());
-    Sse::new(stream).keep_alive(ping()).into_response()
+    Sse::new(stream).keep_alive(keep_alive()).into_response()
 }
 
-/// Every 15 s, a `ping` event rather than a comment: a page never sees a
-/// comment, and without it cannot tell a quiet house from a dead link (a
-/// wall tablet back from sleep holds one open that receives nothing).
-fn ping() -> KeepAlive {
+fn ping() -> SseEvent {
+    SseEvent::default().event("ping")
+}
+
+/// After 15 s without anything, a `ping` event rather than a comment: a
+/// page never sees a comment, and without it cannot tell a quiet house from
+/// a dead link (a wall tablet back from sleep holds one open that receives
+/// nothing).
+fn keep_alive() -> KeepAlive {
     KeepAlive::new()
         .interval(std::time::Duration::from_secs(15))
-        .event(SseEvent::default().event("ping"))
+        .event(ping())
 }
 
 fn appearance_event(moli: &moli_assistant::Assistant) -> Option<SseEvent> {

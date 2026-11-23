@@ -1259,13 +1259,21 @@ impl Live {
         }
     }
 
-    /// The next event: its name and its data.
+    /// The next event: its name and its data (pings, which carry nothing,
+    /// are skipped).
     async fn next(&mut self) -> (String, Json) {
         loop {
             let text = match std::str::from_utf8(&self.read) {
                 Ok(text) => text,
                 Err(e) => std::str::from_utf8(&self.read[..e.valid_up_to()]).unwrap(),
             };
+            if let Some(start) = text.find("event: ping\n")
+                && text.find("event: ") == Some(start)
+                && let Some(end) = text[start..].find("\n\n")
+            {
+                self.read.drain(..start + end + 2);
+                continue;
+            }
             if let Some(start) = text.find("event: ") {
                 let rest = &text[start + 7..];
                 if let Some((name, rest)) = rest.split_once('\n')
@@ -1471,6 +1479,19 @@ async fn guests_cannot_access_the_mascot() {
         .unwrap();
     assert_eq!(guest.next().await.1["type"], "state");
     let _ = std::fs::remove_dir_all(&house.dir);
+}
+
+/// The live stream pings right after its snapshot: a page learns at once
+/// that this hub pings, and may then take its silence for a dead link.
+#[tokio::test]
+async fn the_live_stream_pings_after_its_snapshot() {
+    let (addr, _hub) = server().await;
+    let (status, mut live) = live(&addr, "/api/events", "").await;
+    assert_eq!(status, 200);
+    live.until("event: ping\n").await;
+    let text = String::from_utf8_lossy(&live.read);
+    let snapshot = text.find("event: snapshot\n").expect("a snapshot first");
+    assert!(snapshot < text.find("event: ping\n").unwrap());
 }
 
 /// The live stream of a guest: its rooms' devices and changes, never the

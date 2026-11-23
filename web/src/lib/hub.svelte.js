@@ -176,8 +176,9 @@ function loadJournal() {
 
 let linked = false;
 
-/** The hub sends a `ping` every 15 s: this long without anything, the link
- *  is dead even if the browser still holds it open. */
+/** The hub sends a `ping` on connect, then after 15 s without anything else:
+ *  this long without anything, the link is dead even if the browser still
+ *  holds it open. */
 const SILENCE = 45 * 1000;
 /** Back on screen after this long without anything: reopen without waiting. */
 const WAKE_SILENCE = 20 * 1000;
