@@ -19,7 +19,7 @@
    *      "tiles": [{ "id": "…", "name": "Portail", "icon": "gate", "also": [] }]
    *    }
    *
-   *  Closed by hand, or by itself two minutes after the alarm calmed down.
+   *  Closed by hand, or by itself a minute after it opened.
    *  On a wall tablet, the screen is woken and kept awake while it shows. */
   const cfg = $derived(home.config?.alarm_popup ?? null);
   const alarm = $derived(Object.values(hub.devices).find(isAlarm) ?? null);
@@ -29,7 +29,7 @@
   // When the alarm went off: one popup per time, not again once closed.
   const went = $derived(alarm && state === 'triggered' ? since(alarm.id, 'state') : null);
 
-  const CALM_CLOSE_MS = 120_000;
+  const AUTO_CLOSE_MS = 60_000;
   const AWAKE_EVERY_MS = 30_000;
 
   let shownFor = $state(null);
@@ -60,10 +60,10 @@
     return () => clearInterval(timer);
   });
 
-  // Closed by itself two minutes after the alarm calmed down.
+  // Closed by itself a minute after it opened, calmed down or not.
   $effect(() => {
-    if (!open || state === 'triggered') return;
-    const timer = setTimeout(close, CALM_CLOSE_MS);
+    if (!open) return;
+    const timer = setTimeout(close, AUTO_CLOSE_MS);
     return () => clearTimeout(timer);
   });
 
