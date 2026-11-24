@@ -33,6 +33,7 @@
   "moteur.verif.canal_manquant": "Choose where to notify.",
   "moteur.verif.telegram": "Telegram isn’t connected (telegram driver and its bot): only the house will be notified.",
   "moteur.verif.telephone": "No paired phone can receive notifications: install the Moli app.",
+  "moteur.verif.ouvrir_sans_telephone": "« Open the app » only works with the phone: tick Phone as well.",
   "moteur.verif.voix": "No speaker can make announcements yet: nothing will be said out loud.",
   "moteur.verif.ecrit_vide": "Tell Moli what to write.",
   "moteur.verif.moli_absent": "Moli isn’t connected: this node won’t write anything.",
@@ -164,6 +165,7 @@
   "moteur.lieu.maison": "the house",
   "moteur.lieu.voix": "out loud",
   "moteur.lieu.telephone": "the phone",
+  "moteur.lieu.telephone_ouvert": "the phone (the app opens)",
 
   "moteur.etape.trop_etapes": "too many steps",
   "moteur.etape.etat_inconnu": "current state unknown",

@@ -323,6 +323,11 @@ impl Automations {
         self.0.hub.writable_points("push")
     }
 
+    /// The same phones, notified so that the app opens (`push_alert`).
+    pub(crate) fn phones_alert(&self) -> Vec<moli_core::PointId> {
+        self.0.hub.writable_points("push_alert")
+    }
+
     /// Every point that sends a written message (Telegram `notify`).
     pub(crate) fn messengers(&self) -> Vec<moli_core::PointId> {
         self.0.hub.writable_points("notify")

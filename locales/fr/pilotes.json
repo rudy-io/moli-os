@@ -599,6 +599,7 @@
   "pilotes.phones.distance": "Distance de la maison",
   "pilotes.phones.version_appli": "Version de l'appli",
   "pilotes.phones.notifier": "Notifier",
+  "pilotes.phones.alerter": "Alerter (ouvre l'appli)",
   "pilotes.phones.du_texte": "{point} : du texte",
   "pilotes.phones.se_notifie": "un téléphone ne se commande pas, il se notifie",
   "pilotes.phones.sans_jeton": "ce téléphone n'a pas donné de jeton de notification (notifications refusées dans l'appli ?)",

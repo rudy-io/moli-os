@@ -656,6 +656,18 @@ fn device(ctx: &DriverCtx, phone: &Phone) -> Device {
                 unit: None,
                 semantic: Semantic::Other,
             },
+            // The same, and the app opens by itself (the alarm went off).
+            PointSpec {
+                key: "push_alert".into(),
+                label: moli_i18n::tr!("pilotes.phones.alerter").into(),
+                kind: Kind::Text,
+                access: Access {
+                    read: false,
+                    write: true,
+                },
+                unit: None,
+                semantic: Semantic::Other,
+            },
         ],
     }
 }
@@ -701,15 +713,17 @@ async fn run(this: &Phones, ctx: &mut DriverCtx) -> anyhow::Result<()> {
 }
 
 /// `push`: a notification to this phone (a title line, then the message;
-/// or a single line).
+/// or a single line). `push_alert`: the same, and the app opens by itself.
 async fn notify(this: &Phones, command: &moli_runtime::CommandRequest) -> Result<(), String> {
     let (key, value) = (&*command.key, &command.value);
     let Value::Text(text) = value else {
         return Err(moli_i18n::tr!("pilotes.phones.du_texte", point = key));
     };
-    if key != "push" {
-        return Err(moli_i18n::tr!("pilotes.phones.se_notifie"));
-    }
+    let alert = match key {
+        "push" => false,
+        "push_alert" => true,
+        _ => return Err(moli_i18n::tr!("pilotes.phones.se_notifie")),
+    };
     let id = command
         .device
         .id
@@ -730,7 +744,7 @@ async fn notify(this: &Phones, command: &moli_runtime::CommandRequest) -> Result
         .ok_or_else(|| moli_i18n::tr!("pilotes.phones.sans_jeton"))?;
     let (title, body) =
         push::message(text).ok_or_else(|| moli_i18n::tr!("pilotes.phones.message_vide"))?;
-    push::send(&token, &title, &body).await
+    push::send(&token, &title, &body, alert).await
 }
 
 fn apply(this: &Phones, ctx: &DriverCtx, id: &str, r: &Report) {

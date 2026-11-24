@@ -33,6 +33,7 @@
   "moteur.verif.canal_manquant": "Choisis où prévenir.",
   "moteur.verif.telegram": "Telegram n'est pas branché (pilote telegram et son bot) : seule la maison sera prévenue.",
   "moteur.verif.telephone": "Aucun téléphone appairé ne reçoit de notification : installer l'appli Moli.",
+  "moteur.verif.ouvrir_sans_telephone": "« Ouvrir l'appli » ne sert qu'avec le téléphone : cocher aussi Téléphone.",
   "moteur.verif.voix": "Aucune enceinte ne sait encore faire d'annonce : rien ne sera dit à voix haute.",
   "moteur.verif.ecrit_vide": "Dis à Moli ce qu'il doit écrire.",
   "moteur.verif.moli_absent": "Moli n'est pas branché : ce nœud n'écrira rien.",
@@ -164,6 +165,7 @@
   "moteur.lieu.maison": "la maison",
   "moteur.lieu.voix": "à voix haute",
   "moteur.lieu.telephone": "le téléphone",
+  "moteur.lieu.telephone_ouvert": "le téléphone (l'appli s'ouvre)",
 
   "moteur.etape.trop_etapes": "trop d'étapes",
   "moteur.etape.etat_inconnu": "état actuel inconnu",

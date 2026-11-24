@@ -1504,7 +1504,7 @@ async fn a_source_that_stopped_answering_is_not_trusted() {
     );
 }
 
-/// A phone of the Moli app: a write-only `push` point.
+/// A phone of the Moli app: write-only `push` and `push_alert` points.
 #[derive(Debug)]
 struct Phone;
 
@@ -1524,17 +1524,19 @@ impl Driver for Phone {
                 description: None,
                 native_room: None,
                 members: Vec::new(),
-                points: vec![PointSpec {
-                    key: "push".into(),
-                    label: "Notification".into(),
-                    kind: Kind::Text,
-                    access: Access {
-                        read: false,
-                        write: true,
-                    },
-                    unit: None,
-                    semantic: Semantic::Other,
-                }],
+                points: ["push", "push_alert"]
+                    .map(|key| PointSpec {
+                        key: key.into(),
+                        label: "Notification".into(),
+                        kind: Kind::Text,
+                        access: Access {
+                            read: false,
+                            write: true,
+                        },
+                        unit: None,
+                        semantic: Semantic::Other,
+                    })
+                    .into(),
             });
             ctx.ready();
             while let Some(cmd) = ctx.next_command().await {
@@ -1548,11 +1550,11 @@ impl Driver for Phone {
 
 /// A notify step for the phone, run by flipping the switch: what the house
 /// was shown (its notices) while the run lasted.
-async fn notify_the_phone(hub: &Hub, autos: &Automations) -> Vec<String> {
+async fn notify_the_phone(hub: &Hub, autos: &Automations, open_app: bool) -> Vec<String> {
     let graph = serde_json::json!({
         "nodes": [
             { "id": "t", "type": "when_state", "point": "fake:switch/on", "to": true },
-            { "id": "n", "type": "notify", "title": "Alarme", "message": "Alarme armée", "channels": ["telephone"] },
+            { "id": "n", "type": "notify", "title": "Alarme", "message": "Alarme armée", "channels": ["telephone"], "open_app": open_app },
             { "id": "s", "type": "set", "point": "fake:lamp/on", "value": true }
         ],
         "edges": [{ "from": "t", "to": "n" }, { "from": "n", "to": "s" }]
@@ -1595,7 +1597,7 @@ async fn a_message_for_the_phone_is_not_also_shown_in_the_house() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(autos.abilities().phone, "the fake phone is paired");
-    let shown = notify_the_phone(&hub, &autos).await;
+    let shown = notify_the_phone(&hub, &autos, false).await;
     assert_eq!(
         hub.state(&PointId::from("phone:mine/push"))
             .map(|s| s.value),
@@ -1612,8 +1614,39 @@ async fn a_message_for_the_phone_is_not_also_shown_in_the_house() {
 async fn without_any_phone_a_message_for_the_phone_is_shown_in_the_house() {
     let (hub, autos, _c) = setup().await;
     assert!(!autos.abilities().phone);
-    let shown = notify_the_phone(&hub, &autos).await;
+    let shown = notify_the_phone(&hub, &autos, false).await;
     assert_eq!(shown, vec!["Alarme armée".to_owned()], "never lost");
+}
+
+#[tokio::test]
+async fn a_message_that_opens_the_app_goes_as_an_alert() {
+    let (hub, autos, cancel) = setup().await;
+    spawn_driver(
+        &hub,
+        InstanceId::from("phone"),
+        Arc::new(Phone),
+        cancel.clone(),
+    );
+    for _ in 0..200 {
+        if autos.abilities().phone {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let shown = notify_the_phone(&hub, &autos, true).await;
+    assert_eq!(
+        hub.state(&PointId::from("phone:mine/push_alert"))
+            .map(|s| s.value),
+        Some(Value::Text("Alarme\nAlarme armée".into())),
+        "the phone got it as an alert"
+    );
+    assert_eq!(
+        hub.state(&PointId::from("phone:mine/push"))
+            .map(|s| s.value),
+        None,
+        "not twice"
+    );
+    assert!(shown.is_empty(), "{shown:?}");
 }
 
 /// The house, its automations kept in `dir`, with or without a rule that
