@@ -7,8 +7,9 @@ import { createServer } from 'vite';
 // the page reopens it instead of showing a frozen house.
 
 let vite, hub, now = 1_000_000;
-const sources = [], ticks = [], seen = {};
-const keys = ['document', 'EventSource', 'fetch', 'setInterval', 'addEventListener'];
+const sources = [], ticks = [], seen = {}, kept = new Map();
+let healthy = false, reloads = 0;
+const keys = ['document', 'EventSource', 'fetch', 'setInterval', 'addEventListener', 'sessionStorage', 'location'];
 const original = new Map(keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 const realNow = Date.now;
 before(async () => {
@@ -37,7 +38,9 @@ before(async () => {
       this.readyState = 2;
     }
   };
-  globalThis.fetch = async () => ({ ok: false, json: async () => [] });
+  globalThis.fetch = async (url) => ({ ok: healthy && url === '/api/health', json: async () => ({}) });
+  globalThis.sessionStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+  globalThis.location = { reload: () => (reloads += 1) };
   globalThis.setInterval = (fn) => ticks.push(fn);
   vite = await createServer({ root: fileURLToPath(new URL('../../', import.meta.url)), server: { middlewareMode: true, watch: null, hmr: false }, logLevel: 'error' });
   const module = await vite.ssrLoadModule('/src/lib/hub.svelte.js');
@@ -116,4 +119,38 @@ test('a link the browser gave up on (502, 503) is reopened after a while', () =>
   assert.ok(seen.retry);
   seen.retry();
   assert.equal(sources.length, 5);
+});
+
+test('a link that never says its first word is reopened, pings or not', () => {
+  const before = sources.length;
+  now += 15_000;
+  tick();
+  assert.equal(sources.length, before, '15 s: the snapshot may still be on its way');
+  now += 10_000;
+  tick();
+  assert.equal(sources.length, before + 1);
+  assert.equal(sources.at(-2).closed, true);
+});
+
+test('links that stay mute on a hub that answers: the page is reloaded, once', async () => {
+  const settle = () => new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 3; i += 1) {
+    now += 25_000;
+    tick();
+  }
+  await settle();
+  assert.equal(reloads, 0, 'a hub that answers nothing is down, not the page');
+  healthy = true;
+  tick();
+  await settle();
+  now += 25_000;
+  tick();
+  assert.equal(reloads, 1);
+  now += 25_000;
+  tick();
+  assert.equal(reloads, 1, 'not again within ten minutes');
+  last().emit('snapshot', { devices: [], drivers: [] });
+  now += 11 * 60_000;
+  tick();
+  assert.equal(reloads, 1, 'a link that spoke clears the count');
 });

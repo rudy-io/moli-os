@@ -305,8 +305,9 @@
   }
 
   .node .track {
-    stroke: var(--good-soft);
-    filter: brightness(0.92);
+    /* A mixed colour, not `filter: brightness()`: a filter inside this
+       always-moving drawing left stray blocks on the wall tablet's GPU. */
+    stroke: color-mix(in srgb, var(--good-soft) 92%, black);
   }
 
   .node .ring {
