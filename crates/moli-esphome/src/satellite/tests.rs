@@ -21,7 +21,13 @@ fn a_clip_waits_for_a_fresh_player_start_and_cannot_revive_after_stop() {
     use moli_core::{Event, VoicePhase};
     let hub = Hub::new(HubOptions::default()).unwrap();
     let mut events = hub.subscribe();
-    let (mut voice, _) = Voice::new(Duration::from_secs(8), None, "voice:test".into(), None);
+    let (mut voice, _) = Voice::new(
+        Duration::from_secs(8),
+        None,
+        "voice:test".into(),
+        None,
+        None,
+    );
     // A player already busy (music or the previous answer) is no new start.
     voice.on_player_visual(2);
     let old = hub.voice_visual("voice:test".into()).unwrap();
@@ -67,7 +73,13 @@ fn an_announcement_over_music_starts_and_stops_before_music_resumes() {
     use moli_core::{Event, VoicePhase};
     let hub = Hub::new(HubOptions::default()).unwrap();
     let mut events = hub.subscribe();
-    let (mut voice, _) = Voice::new(Duration::from_secs(8), None, "voice:test".into(), None);
+    let (mut voice, _) = Voice::new(
+        Duration::from_secs(8),
+        None,
+        "voice:test".into(),
+        None,
+        None,
+    );
     voice.on_player_visual(2);
     let visual = hub.voice_visual("voice:test".into()).unwrap();
     voice.set_visual(Some(visual.clone()));
@@ -107,7 +119,13 @@ fn disconnecting_the_satellite_closes_its_visual_clip() {
     use moli_core::{Event, VoicePhase};
     let hub = Hub::new(HubOptions::default()).unwrap();
     let mut events = hub.subscribe();
-    let (mut voice, _) = Voice::new(Duration::from_secs(8), None, "voice:test".into(), None);
+    let (mut voice, _) = Voice::new(
+        Duration::from_secs(8),
+        None,
+        "voice:test".into(),
+        None,
+        None,
+    );
     voice.set_visual(hub.voice_visual("voice:test".into()));
     drop(voice);
     assert!(matches!(
@@ -121,6 +139,40 @@ fn disconnecting_the_satellite_closes_its_visual_clip() {
 
 #[derive(Debug)]
 struct Brain;
+
+#[derive(Debug)]
+struct VisualBrain(Hub);
+
+impl VoiceBrain for VisualBrain {
+    fn hear(&self, wav: Vec<u8>) -> BoxFuture<'_, Result<String, String>> {
+        Brain.hear(wav)
+    }
+    fn answer(
+        &self,
+        satellite: &DeviceId,
+        lines: Vec<Said>,
+        meanwhile: moli_runtime::voice::Meanwhile,
+    ) -> BoxFuture<'_, Result<Answer, String>> {
+        Brain.answer(satellite, lines, meanwhile)
+    }
+    fn voice_url(&self, base: &str, text: &str) -> Option<String> {
+        Brain.voice_url(base, text)
+    }
+    fn is_goodbye(&self, text: &str) -> bool {
+        Brain.is_goodbye(text)
+    }
+    fn announcement_for(
+        &self,
+        base: &str,
+        text: &str,
+        device: &DeviceId,
+    ) -> Option<moli_runtime::voice::Announcement> {
+        Some(moli_runtime::voice::Announcement {
+            url: Brain.announcement_url(base, text)?,
+            visual: self.0.voice_visual(device.clone()),
+        })
+    }
+}
 
 impl VoiceBrain for Brain {
     fn hear(&self, _: Vec<u8>) -> BoxFuture<'_, Result<String, String>> {
@@ -176,6 +228,7 @@ impl Driver for Playback {
                 Some("http://media.example.test".to_owned()),
                 moli_core::DeviceId::from("esphome:aabbccddeeff"),
                 None,
+                Some(42),
             );
             let id = ctx.device_id("aabbccddeeff");
             if self.answer {
@@ -305,6 +358,7 @@ impl Driver for Stopped {
                 Some("http://media.example.test".to_owned()),
                 moli_core::DeviceId::from("esphome:aabbccddeeff"),
                 None,
+                Some(42),
             );
             let id = ctx.device_id("aabbccddeeff");
             voice.run = Some(Run {
@@ -387,6 +441,7 @@ impl Driver for ThroughSpeaker {
                 Some("http://media.example.test".to_owned()),
                 moli_core::DeviceId::from("esphome:aabbccddeeff"),
                 Some("speaker:one/announce".to_owned()),
+                Some(42),
             );
             let id = ctx.device_id("aabbccddeeff");
             let answer = Thought::Answered(Answer {
@@ -487,4 +542,449 @@ async fn the_closing_chime_reaches_a_flac_only_player() {
     assert_eq!(samples.len(), 7276, "the complete 330 ms chime");
     assert_eq!(samples[0], 0);
     assert!(samples.iter().any(|sample| sample.abs() > 1000));
+}
+
+#[derive(Debug)]
+struct WaitingWords {
+    result: mpsc::Sender<bool>,
+}
+
+impl Driver for WaitingWords {
+    fn kind(&self) -> &'static str {
+        "esphome-wait-test"
+    }
+
+    fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let client = TcpStream::connect(listener.local_addr()?).await?;
+            let (_device, _) = listener.accept().await?;
+            let (initiator, first) = noise::Initiator::start(&[0; 32], noise::PROLOGUE)?;
+            let (second, _) = noise::respond(&[0; 32], noise::PROLOGUE, &first)?;
+            let session = initiator.finish(&second)?;
+            let (_, write) = client.into_split();
+            let mut tx = frame::Sender::new(write, session.send);
+            let (mut voice, _) = Voice::new(
+                Duration::from_secs(8),
+                Some("http://media.example.test".to_owned()),
+                DeviceId::from("esphome:aabbccddeeff"),
+                None,
+                Some(42),
+            );
+            let id = ctx.device_id("aabbccddeeff");
+            voice
+                .on_thought(
+                    ctx,
+                    &id,
+                    &mut tx,
+                    0,
+                    Thought::Heard("What is the weather?".into()),
+                )
+                .await?;
+            voice
+                .on_thought(
+                    ctx,
+                    &id,
+                    &mut tx,
+                    0,
+                    Thought::Meanwhile("Let me check.".into()),
+                )
+                .await?;
+            self.result.send(voice.deadline().is_some()).await?;
+            ctx.cancelled().await;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn waiting_words_are_scheduled_on_the_satellite_without_a_speaker() {
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    hub.set_voice_brain(Arc::new(Brain));
+    let (result, mut received) = mpsc::channel(1);
+    let cancel = CancellationToken::new();
+    spawn_driver(
+        &hub,
+        InstanceId::from("voice"),
+        Arc::new(WaitingWords { result }),
+        cancel.clone(),
+    );
+    let scheduled = tokio::time::timeout(Duration::from_secs(3), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    cancel.cancel();
+    assert!(
+        scheduled,
+        "waiting words must not be silently discarded without a speaker"
+    );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum WaitCase {
+    Finished,
+    FinishedToMusic,
+    Fast,
+    Stop,
+    Restart,
+    NeverStarts,
+    NeverFinishes,
+    Failed,
+}
+
+#[derive(Debug)]
+struct WaitProtocol {
+    case: WaitCase,
+    done: mpsc::Sender<()>,
+}
+
+type DeviceInbox = frame::Receiver<TcpStream>;
+
+async fn expect_voice(rx: &mut DeviceInbox, expected: VoiceEvent) {
+    let (kind, payload) = rx.next().await.unwrap();
+    assert_eq!(kind, api::VOICE_EVENT);
+    assert_eq!(
+        proto::parse(&payload).unwrap().uint(1),
+        Some(expected as u64)
+    );
+}
+
+async fn expect_stop(rx: &mut DeviceInbox) {
+    let (kind, payload) = rx.next().await.unwrap();
+    assert_eq!(kind, api::MEDIA_PLAYER_COMMAND);
+    let msg = proto::parse(&payload).unwrap();
+    assert_eq!(msg.fixed32(1), Some(42));
+    assert!(msg.bool(2));
+    assert_eq!(msg.uint(3), Some(2));
+    assert!(
+        msg.bool(8) && msg.bool(9),
+        "stop announcements, not background music"
+    );
+}
+
+async fn expect_final(rx: &mut DeviceInbox) {
+    expect_voice(rx, VoiceEvent::IntentEnd).await;
+    expect_voice(rx, VoiceEvent::TtsStart).await;
+    expect_voice(rx, VoiceEvent::TtsEnd).await;
+    expect_voice(rx, VoiceEvent::RunEnd).await;
+}
+
+async fn expect_no_packet(rx: &mut DeviceInbox) {
+    assert!(
+        tokio::time::timeout(Duration::from_millis(15), rx.next())
+            .await
+            .is_err()
+    );
+}
+
+impl Driver for WaitProtocol {
+    fn kind(&self) -> &'static str {
+        "esphome-wait-protocol-test"
+    }
+
+    #[allow(clippy::too_many_lines)] // one encrypted waiting-to-final protocol exchange
+    fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let client = TcpStream::connect(listener.local_addr()?).await?;
+            let (device, _) = listener.accept().await?;
+            let (initiator, first) = noise::Initiator::start(&[0; 32], noise::PROLOGUE)?;
+            let (second, responder) = noise::respond(&[0; 32], noise::PROLOGUE, &first)?;
+            let session = initiator.finish(&second)?;
+            let (_, write) = client.into_split();
+            let mut tx = frame::Sender::new(write, session.send);
+            let mut rx = frame::Receiver::new(device, responder.receive);
+            let (mut voice, _) = Voice::new(
+                Duration::from_secs(8),
+                Some("http://media.example.test".into()),
+                DeviceId::from("esphome:aabbccddeeff"),
+                None,
+                Some(42),
+            );
+            let id = ctx.device_id("aabbccddeeff");
+            voice.run = Some(Run {
+                vad: Vad::default(),
+                pcm: Vec::new(),
+                length: Duration::ZERO,
+                speech_by: None,
+                ended: true,
+            });
+            voice
+                .on_thought(
+                    ctx,
+                    &id,
+                    &mut tx,
+                    0,
+                    Thought::Heard("What is the weather?".into()),
+                )
+                .await?;
+            expect_voice(&mut rx, VoiceEvent::SttEnd).await;
+            expect_voice(&mut rx, VoiceEvent::IntentStart).await;
+            voice
+                .on_thought(
+                    ctx,
+                    &id,
+                    &mut tx,
+                    0,
+                    Thought::Meanwhile("Let me check.".into()),
+                )
+                .await?;
+            assert!(voice.deadline().unwrap() >= voice.heard_at.unwrap() + Duration::from_secs(2));
+            voice.on_deadline(ctx, &id, &mut tx).await?;
+            expect_no_packet(&mut rx).await;
+            let answer = || {
+                Thought::Answered(Answer {
+                    text: "The weather is fine.".into(),
+                    closes: false,
+                })
+            };
+            if matches!(self.case, WaitCase::Fast) {
+                voice.on_thought(ctx, &id, &mut tx, 0, answer()).await?;
+                expect_final(&mut rx).await;
+                voice
+                    .on_thought(ctx, &id, &mut tx, 0, Thought::Meanwhile("Too late.".into()))
+                    .await?;
+                voice.on_deadline(ctx, &id, &mut tx).await?;
+                expect_no_packet(&mut rx).await;
+            } else {
+                // Move just the pending deadline forward; no real TTS or home device.
+                if let Some(Waiting::Pending { by, .. }) = &mut voice.waiting {
+                    *by = Instant::now();
+                }
+                voice.on_deadline(ctx, &id, &mut tx).await?;
+                let (kind, payload) = rx.next().await?;
+                assert!(
+                    voice.visual.is_some(),
+                    "waiting PCM is correlated with the output"
+                );
+                assert_eq!(kind, api::MEDIA_PLAYER_COMMAND);
+                let command = proto::parse(&payload).unwrap();
+                assert_eq!(command.fixed32(1), Some(42));
+                assert!(command.bool(6) && command.bool(8) && command.bool(9));
+                assert_eq!(
+                    command.str(7),
+                    Some("http://media.example.test/answer.flac")
+                );
+                assert!(voice.run.as_ref().unwrap().ended, "microphone stays closed");
+                assert!(voice.continuing.is_none());
+                voice
+                    .on_thought(
+                        ctx,
+                        &id,
+                        &mut tx,
+                        0,
+                        Thought::Meanwhile("Do not repeat.".into()),
+                    )
+                    .await?;
+                if !matches!(self.case, WaitCase::FinishedToMusic) {
+                    voice.on_thought(ctx, &id, &mut tx, 0, answer()).await?;
+                }
+                // An old idle update, or AnnounceFinished, cannot finish the waiting phrase.
+                voice.on_player_visual(1);
+                voice.on_media_state(ctx, &id, &mut tx, 1).await?;
+                voice.on_played(ctx, &id);
+                assert!(
+                    voice.visual.is_some(),
+                    "late run-finished cannot close the waiting clip"
+                );
+                assert_eq!(
+                    voice.waiting_answer.is_some(),
+                    !matches!(self.case, WaitCase::FinishedToMusic)
+                );
+                assert!(voice.continuing.is_none());
+                expect_no_packet(&mut rx).await;
+                self.finish(ctx, &id, &mut voice, &mut tx, &mut rx).await?;
+            }
+            self.done.send(()).await?;
+            ctx.cancelled().await;
+            Ok(())
+        })
+    }
+}
+
+fn test_answer() -> Thought {
+    Thought::Answered(Answer {
+        text: "The weather is fine.".into(),
+        closes: false,
+    })
+}
+
+impl WaitProtocol {
+    async fn finish(
+        &self,
+        ctx: &DriverCtx,
+        id: &DeviceId,
+        voice: &mut Voice,
+        tx: &mut Outbox,
+        rx: &mut DeviceInbox,
+    ) -> Sent {
+        match self.case {
+            WaitCase::FinishedToMusic => {
+                voice.on_player_visual(4);
+                voice.on_media_state(ctx, id, tx, 4).await?;
+                voice.on_player_visual(2);
+                voice.on_media_state(ctx, id, tx, 2).await?;
+                assert!(
+                    voice.visual.is_none(),
+                    "background music cannot keep the waiting clip open"
+                );
+                assert!(voice.waiting.is_none());
+                voice.on_thought(ctx, id, tx, 0, test_answer()).await?;
+                expect_final(rx).await;
+                voice.on_player_visual(2); // still the background music, no new start
+            }
+            WaitCase::Finished => {
+                voice.on_player_visual(4);
+                voice.on_media_state(ctx, id, tx, 4).await?;
+                expect_no_packet(rx).await;
+                voice.on_player_visual(1);
+                voice.on_media_state(ctx, id, tx, 1).await?;
+                expect_final(rx).await;
+                voice.on_player_visual(1);
+                voice.on_media_state(ctx, id, tx, 1).await?;
+                voice.on_deadline(ctx, id, tx).await?;
+                expect_no_packet(rx).await;
+                voice.on_player_visual(2); // the final answer's own fresh start
+            }
+            WaitCase::NeverStarts | WaitCase::NeverFinishes => {
+                if matches!(self.case, WaitCase::NeverFinishes) {
+                    voice.on_player_visual(4);
+                    voice.on_media_state(ctx, id, tx, 4).await?;
+                }
+                assert!(voice.deadline().unwrap() <= Instant::now() + Duration::from_secs(3));
+                if let Some(Waiting::Playing { by, .. }) = &mut voice.waiting {
+                    *by = Instant::now();
+                }
+                voice.on_deadline(ctx, id, tx).await?;
+                expect_stop(rx).await;
+                expect_final(rx).await;
+                // Late player events cannot play a second answer or stop the final one.
+                voice.on_player_visual(4);
+                voice.on_media_state(ctx, id, tx, 4).await?;
+                voice.on_player_visual(1);
+                voice.on_media_state(ctx, id, tx, 1).await?;
+                expect_no_packet(rx).await;
+            }
+            WaitCase::Stop | WaitCase::Restart | WaitCase::Failed => {
+                if matches!(self.case, WaitCase::Failed) {
+                    voice
+                        .on_thought(ctx, id, tx, 0, Thought::Failed("test failure".into()))
+                        .await?;
+                } else {
+                    voice
+                        .on_request(
+                            ctx,
+                            id,
+                            tx,
+                            &VoiceRequest {
+                                start: matches!(self.case, WaitCase::Restart),
+                                ..VoiceRequest::default()
+                            },
+                        )
+                        .await?;
+                }
+                expect_stop(rx).await;
+                if matches!(self.case, WaitCase::Restart) {
+                    assert_eq!(rx.next().await?.0, api::VOICE_RESPONSE);
+                    expect_voice(rx, VoiceEvent::RunStart).await;
+                    expect_voice(rx, VoiceEvent::SttStart).await;
+                } else {
+                    if matches!(self.case, WaitCase::Failed) {
+                        expect_voice(rx, VoiceEvent::Error).await;
+                    }
+                    expect_voice(rx, VoiceEvent::RunEnd).await;
+                }
+                assert!(voice.waiting.is_none() && voice.waiting_answer.is_none());
+                voice.on_thought(ctx, id, tx, 0, test_answer()).await?;
+                voice
+                    .on_thought(ctx, id, tx, 0, Thought::Meanwhile("Stale words.".into()))
+                    .await?;
+                voice.on_player_visual(4);
+                voice.on_media_state(ctx, id, tx, 4).await?;
+                voice.on_player_visual(1);
+                voice.on_media_state(ctx, id, tx, 1).await?;
+                voice.on_deadline(ctx, id, tx).await?;
+                expect_no_packet(rx).await;
+            }
+            WaitCase::Fast => unreachable!(),
+        }
+        Ok(())
+    }
+}
+
+async fn waiting_protocol(case: WaitCase) {
+    use moli_core::VoicePhase::{Playing, Stopped};
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    hub.set_voice_brain(Arc::new(VisualBrain(hub.clone())));
+    let mut events = hub.subscribe();
+    let (done, mut received) = mpsc::channel(1);
+    let cancel = CancellationToken::new();
+    spawn_driver(
+        &hub,
+        InstanceId::from("voice"),
+        Arc::new(WaitProtocol { case, done }),
+        cancel.clone(),
+    );
+    let result = tokio::time::timeout(Duration::from_secs(3), received.recv()).await;
+    assert!(
+        matches!(result, Ok(Some(()))),
+        "waiting protocol scenario {case:?} failed"
+    );
+    let mut visual = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let moli_core::Event::VoiceVisual { clip, phase, .. } = event {
+            visual.push((clip, phase));
+        }
+    }
+    let phases: Vec<_> = visual.iter().map(|(_, phase)| *phase).collect();
+    match case {
+        WaitCase::Finished => {
+            assert_eq!(phases, [Playing, Stopped, Playing]);
+            assert_eq!(visual[0].0, visual[1].0);
+            assert_ne!(visual[0].0, visual[2].0, "next answer owns a distinct clip");
+        }
+        WaitCase::Fast => assert!(phases.is_empty(), "preparation never invents playing"),
+        WaitCase::NeverFinishes | WaitCase::FinishedToMusic => {
+            assert_eq!(phases, [Playing, Stopped]);
+        }
+        _ => assert_eq!(
+            phases,
+            [Stopped],
+            "old starts after STOP cannot animate the next clip"
+        ),
+    }
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn waiting_announcement_keeps_the_microphone_closed_and_serializes_final_audio() {
+    waiting_protocol(WaitCase::Finished).await;
+}
+#[tokio::test]
+async fn waiting_clip_closes_when_music_resumes_before_the_answer_is_ready() {
+    waiting_protocol(WaitCase::FinishedToMusic).await;
+}
+#[tokio::test]
+async fn a_fast_final_answer_cancels_pending_waiting_words() {
+    waiting_protocol(WaitCase::Fast).await;
+}
+#[tokio::test]
+async fn stopping_cancels_waiting_audio_and_the_deferred_final() {
+    waiting_protocol(WaitCase::Stop).await;
+}
+#[tokio::test]
+async fn a_new_request_rejects_previous_waiting_and_answer_events() {
+    waiting_protocol(WaitCase::Restart).await;
+}
+#[tokio::test]
+async fn a_player_that_never_starts_cannot_block_the_final_answer() {
+    waiting_protocol(WaitCase::NeverStarts).await;
+}
+#[tokio::test]
+async fn a_player_that_never_finishes_is_stopped_before_the_final_answer() {
+    waiting_protocol(WaitCase::NeverFinishes).await;
+}
+#[tokio::test]
+async fn a_failed_turn_stops_waiting_audio_and_rejects_late_words() {
+    waiting_protocol(WaitCase::Failed).await;
 }

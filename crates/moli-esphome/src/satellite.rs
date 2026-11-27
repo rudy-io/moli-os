@@ -35,6 +35,26 @@ const MAX_SENTENCE: Duration = Duration::from_secs(6);
 /// After an answer has played, the device asks to listen again at once:
 /// not within this, the conversation is over.
 const CONTINUE_WAIT: Duration = Duration::from_secs(5);
+const WAIT_BEFORE_WORDS: Duration = Duration::from_secs(2);
+const WAIT_PLAYER_START: Duration = Duration::from_secs(3);
+const WAIT_PLAYER_END: Duration = Duration::from_secs(8);
+/// A ready answer takes priority over a slow waiting announcement.
+const WAIT_FOR_FINAL: Duration = Duration::from_secs(3);
+
+/// An announcement does not finish the voice run or reopen its microphone.
+#[derive(Debug)]
+enum Waiting {
+    Pending { words: String, by: Instant },
+    Playing { started: bool, by: Instant },
+}
+
+impl Waiting {
+    fn deadline(&self) -> Instant {
+        match self {
+            Self::Pending { by, .. } | Self::Playing { by, .. } => *by,
+        }
+    }
+}
 
 /// What the thinking task found, step by step.
 #[derive(Debug)]
@@ -87,6 +107,11 @@ pub(crate) struct Voice {
     media_base: Option<String>,
     /// The speaker that says the answers (`speaker` of the configuration).
     speaker: Option<String>,
+    media_player: Option<u32>,
+    heard_at: Option<Instant>,
+    waiting_used: bool,
+    waiting: Option<Waiting>,
+    waiting_answer: Option<Answer>,
     /// An answer the speaker is saying, and whether it closes the conversation.
     spoken_by_speaker: Option<(String, bool)>,
     run: Option<Run>,
@@ -103,6 +128,9 @@ pub(crate) struct Voice {
     thoughts_tx: mpsc::Sender<(u64, Thought)>,
     visual: Option<VoiceVisual>,
     media_state: u64,
+    /// A waiting announcement was stopped: STOP has no clip id, so a late
+    /// start of the old one is ambiguous until the player says it is idle.
+    awaiting_reset: bool,
 }
 
 /// Where the thinking task's steps arrive (kept apart: the session waits on it).
@@ -116,6 +144,7 @@ impl Voice {
         media_base: Option<String>,
         device: DeviceId,
         speaker: Option<String>,
+        media_player: Option<u32>,
     ) -> (Self, Thoughts) {
         let (thoughts_tx, thoughts) = mpsc::channel(8);
         let voice = Self {
@@ -123,6 +152,11 @@ impl Voice {
             window,
             media_base: media_base.map(|b| b.trim_end_matches('/').to_owned()),
             speaker: speaker.filter(|s| !s.trim().is_empty()),
+            media_player,
+            heard_at: None,
+            waiting_used: false,
+            waiting: None,
+            waiting_answer: None,
             spoken_by_speaker: None,
             run: None,
             conversation: Vec::new(),
@@ -133,16 +167,21 @@ impl Voice {
             thoughts_tx,
             visual: None,
             media_state: 0,
+            awaiting_reset: false,
         };
         (voice, thoughts)
     }
 
     /// When something must happen even if the device says nothing.
     pub(crate) fn deadline(&self) -> Option<Instant> {
-        self.run
-            .as_ref()
-            .and_then(|r| r.speech_by)
-            .or(self.continuing)
+        [
+            self.run.as_ref().and_then(|r| r.speech_by),
+            self.continuing,
+            self.waiting.as_ref().map(Waiting::deadline),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn state(ctx: &DriverCtx, id: &DeviceId, state: &str) {
@@ -164,6 +203,9 @@ impl Voice {
     ) -> Sent {
         self.generation += 1;
         self.stop_visual();
+        self.stop_waiting(tx).await?;
+        self.heard_at = None;
+        self.waiting_used = false;
         if !request.start {
             self.forget();
             Self::state(ctx, id, "idle");
@@ -316,6 +358,7 @@ impl Voice {
         }
         match thought {
             Thought::Heard(text) => {
+                self.heard_at = Some(Instant::now());
                 let brain = ctx.voice_brain();
                 Self::event(tx, VoiceEvent::SttEnd, &[("text", &text)]).await?;
                 // Nothing understood, or a closing phrase: the conversation ends.
@@ -334,61 +377,36 @@ impl Voice {
                 Self::event(tx, VoiceEvent::IntentStart, &[]).await
             }
             Thought::Meanwhile(words) => {
-                // Only a speaker says them: the device's own player takes one
-                // sound per run, the answer's. The speaker queues the answer
-                // behind these words.
+                // Preserve the external speaker's own queue.
                 if let (Some(speaker), Some(brain)) = (self.speaker.clone(), ctx.voice_brain()) {
                     tokio::spawn(async move {
                         if let Err(why) = brain.say_on(&speaker, &words).await {
                             tracing::debug!(error = %why, "the waiting words were not said");
                         }
                     });
+                } else if !self.waiting_used
+                    && self.media_player.is_some()
+                    && let Some(heard_at) = self.heard_at
+                    && !words.trim().is_empty()
+                    && words.chars().count() <= 160
+                {
+                    self.waiting_used = true;
+                    self.waiting = Some(Waiting::Pending {
+                        words,
+                        by: heard_at + WAIT_BEFORE_WORDS,
+                    });
                 }
                 Ok(())
             }
-            Thought::Answered(Answer {
-                text: reply,
-                closes,
-            }) => {
-                // Closed without words: the chime, now.
-                if closes && reply.trim().is_empty() {
-                    return self.end(ctx, id, tx, false).await;
-                }
-                self.conversation.push(Said {
-                    who: Speaker::Moli,
-                    text: reply.clone(),
-                });
-                let conversation_id = self.conversation_id.clone();
-                Self::event(
-                    tx,
-                    VoiceEvent::IntentEnd,
-                    &[
-                        ("conversation_id", &conversation_id),
-                        ("continue_conversation", "1"),
-                    ],
-                )
-                .await?;
-                // The device shows it is answering, whoever says it.
-                Self::event(tx, VoiceEvent::TtsStart, &[("text", &reply)]).await?;
-                Self::state(ctx, id, "speaking");
-                if let (Some(speaker), Some(brain)) = (self.speaker.clone(), ctx.voice_brain()) {
-                    // The speaker says it; the device waits, and listens again
-                    // only once it has (it would hear the answer otherwise).
-                    self.spoken_by_speaker = Some((reply.clone(), closes));
-                    let (generation, thoughts) = (self.generation, self.thoughts_tx.clone());
-                    let instance = ctx.instance().clone();
-                    tokio::spawn(async move {
-                        let said = brain.say_on(&speaker, &reply).await;
-                        if let Err(why) = &said {
-                            tracing::warn!(%instance, error = %why, "the speaker did not say the answer: the device says it");
-                        }
-                        let _ = thoughts
-                            .send((generation, Thought::Spoken(said.is_ok())))
-                            .await;
-                    });
+            Thought::Answered(answer) => {
+                self.heard_at = None;
+                if let Some(Waiting::Playing { by, .. }) = &mut self.waiting {
+                    *by = (*by).min(Instant::now() + WAIT_FOR_FINAL);
+                    self.waiting_answer = Some(answer);
                     return Ok(());
                 }
-                self.play_answer(ctx, id, tx, &reply, closes).await
+                self.waiting = None;
+                self.deliver_answer(ctx, id, tx, answer).await
             }
             Thought::Spoken(said) => {
                 let Some((reply, closes)) = self.spoken_by_speaker.take() else {
@@ -404,6 +422,101 @@ impl Voice {
             }
             Thought::Failed(why) => self.fail(ctx, id, tx, &why).await,
         }
+    }
+
+    async fn deliver_answer(
+        &mut self,
+        ctx: &DriverCtx,
+        id: &DeviceId,
+        tx: &mut Outbox,
+        answer: Answer,
+    ) -> Sent {
+        let Answer {
+            text: reply,
+            closes,
+        } = answer;
+        // Closed without words: the chime, now.
+        if closes && reply.trim().is_empty() {
+            return self.end(ctx, id, tx, false).await;
+        }
+        self.conversation.push(Said {
+            who: Speaker::Moli,
+            text: reply.clone(),
+        });
+        let conversation_id = self.conversation_id.clone();
+        Self::event(
+            tx,
+            VoiceEvent::IntentEnd,
+            &[
+                ("conversation_id", &conversation_id),
+                ("continue_conversation", "1"),
+            ],
+        )
+        .await?;
+        // The device shows it is answering, whoever says it.
+        Self::event(tx, VoiceEvent::TtsStart, &[("text", &reply)]).await?;
+        Self::state(ctx, id, "speaking");
+        if let (Some(speaker), Some(brain)) = (self.speaker.clone(), ctx.voice_brain()) {
+            // The speaker says it; the device waits, and listens again
+            // only once it has (it would hear the answer otherwise).
+            self.spoken_by_speaker = Some((reply.clone(), closes));
+            let (generation, thoughts) = (self.generation, self.thoughts_tx.clone());
+            let instance = ctx.instance().clone();
+            tokio::spawn(async move {
+                let said = brain.say_on(&speaker, &reply).await;
+                if let Err(why) = &said {
+                    tracing::warn!(%instance, error = %why, "the speaker did not say the answer: the device says it");
+                }
+                let _ = thoughts
+                    .send((generation, Thought::Spoken(said.is_ok())))
+                    .await;
+            });
+            return Ok(());
+        }
+        self.play_answer(ctx, id, tx, &reply, closes).await
+    }
+
+    /// Only an observed announcement followed by a non-announcing state ends it.
+    /// Idle updates received before playback starts must not release the answer.
+    pub(crate) async fn on_media_state(
+        &mut self,
+        ctx: &DriverCtx,
+        id: &DeviceId,
+        tx: &mut Outbox,
+        state: u64,
+    ) -> Sent {
+        if let Some(Waiting::Playing { started, by }) = &mut self.waiting {
+            if state == 4 {
+                if !*started {
+                    *started = true;
+                    if self.waiting_answer.is_none() {
+                        *by = Instant::now() + WAIT_PLAYER_END;
+                    }
+                }
+            } else if *started && (1..=6).contains(&state) {
+                // Returning to background PLAYING is still the end of this
+                // announcement, even when the final answer is not ready yet.
+                self.stop_visual();
+                self.waiting = None;
+                if let Some(answer) = self.waiting_answer.take() {
+                    return self.deliver_answer(ctx, id, tx, answer).await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn stop_waiting(&mut self, tx: &mut Outbox) -> Sent {
+        if matches!(self.waiting.take(), Some(Waiting::Playing { .. }))
+            && let Some(key) = self.media_player
+        {
+            self.stop_visual();
+            self.awaiting_reset = true;
+            tx.send(api::MEDIA_PLAYER_COMMAND, &api::stop_announcement(key))
+                .await?;
+        }
+        self.waiting_answer = None;
+        Ok(())
     }
 
     /// The device says the answer itself.
@@ -464,6 +577,11 @@ impl Voice {
 
     /// The answer (or the chime) has played.
     pub(crate) fn on_played(&mut self, ctx: &DriverCtx, id: &DeviceId) {
+        // Waiting words use the media pipeline, not the voice run. A late
+        // VoiceAssistantAnnounceFinished belongs to an earlier run.
+        if self.waiting.is_some() {
+            return;
+        }
         self.stop_visual();
         if self.continuing.is_some() {
             // The device asks to listen again now, or the conversation is over.
@@ -483,6 +601,36 @@ impl Voice {
         tx: &mut Outbox,
     ) -> Sent {
         let now = Instant::now();
+        if self.waiting.as_ref().is_some_and(|w| now >= w.deadline()) {
+            match self.waiting.take() {
+                Some(Waiting::Pending { words, .. }) => {
+                    if let (Some(key), Some(brain), Some(base)) =
+                        (self.media_player, ctx.voice_brain(), &self.media_base)
+                        && let Some(announcement) = brain.announcement_for(base, &words, id)
+                    {
+                        self.set_visual(announcement.visual);
+                        tx.send(
+                            api::MEDIA_PLAYER_COMMAND,
+                            &api::announce(key, &announcement.url),
+                        )
+                        .await?;
+                        self.waiting = Some(Waiting::Playing {
+                            started: false,
+                            by: now + WAIT_PLAYER_START,
+                        });
+                    }
+                }
+                Some(playing @ Waiting::Playing { .. }) => {
+                    let answer = self.waiting_answer.take();
+                    self.waiting = Some(playing);
+                    self.stop_waiting(tx).await?;
+                    if let Some(answer) = answer {
+                        return self.deliver_answer(ctx, id, tx, answer).await;
+                    }
+                }
+                None => {}
+            }
+        }
         if let Some(run) = self
             .run
             .as_ref()
@@ -531,6 +679,7 @@ impl Voice {
         stop_mic: bool,
     ) -> Sent {
         self.generation += 1;
+        self.stop_waiting(tx).await?;
         if stop_mic {
             Self::event(tx, VoiceEvent::SttVadEnd, &[]).await?;
         }
@@ -559,6 +708,7 @@ impl Voice {
     async fn fail(&mut self, ctx: &DriverCtx, id: &DeviceId, tx: &mut Outbox, why: &str) -> Sent {
         tracing::warn!(instance = %ctx.instance(), error = why, "satellite turn failed");
         self.generation += 1;
+        self.stop_waiting(tx).await?;
         Self::event(
             tx,
             VoiceEvent::Error,
@@ -573,6 +723,10 @@ impl Voice {
 
     fn forget(&mut self) {
         self.stop_visual();
+        self.heard_at = None;
+        self.waiting_used = false;
+        self.waiting = None;
+        self.waiting_answer = None;
         self.run = None;
         self.spoken_by_speaker = None;
         self.continuing = None;
@@ -596,6 +750,12 @@ impl Voice {
     pub(crate) fn on_player_visual(&mut self, state: u64) {
         let previous = self.media_state;
         self.media_state = state;
+        if self.awaiting_reset {
+            if !matches!(state, 2 | 4) {
+                self.awaiting_reset = false;
+            }
+            return;
+        }
         // Announcing (4) is distinct from music (2): an announcement may
         // interrupt music, then return to it without an idle state in between.
         if (state == 4 && previous != 4) || (state == 2 && !matches!(previous, 2 | 4)) {

@@ -286,8 +286,10 @@ est en silence (`quiet`), refuse, ou ne commence pas dans les 5 s, l'appareil di
 **Les mots d'attente** : quand la réponse demande d'aller chercher quelque chose (le web, la météo,
 l'historique, la consommation…), l'enceinte dit quelques mots pendant ce temps, propres à ce qui est fait
 (« Je cherche sur internet. », « Je regarde la météo. », « Je regarde. » par défaut), une fois par tour. La
-réponse suit dans la file de l'enceinte. Ces mots ne sont pas dits quand l'appareil répond lui-même (sans
-`speaker`), ni tant qu'un écran joue (`quiet_during_tv`), et ils n'entrent pas dans la conversation. Les
+réponse suit dans la file de l'enceinte. Sans `speaker`, l'appareil les dit lui-même sur son lecteur
+(`media_player`), en annonce, si la réponse n'est pas prête deux secondes après la transcription ; l'attente
+est bornée et la réponse finale passe toujours en premier (détail : [satellite-attente.md](satellite-attente.md)).
+Ils ne sont pas dits tant qu'un écran joue (`quiet_during_tv`), et ils n'entrent pas dans la conversation. Les
 listes sont dans `locales/*/assistant.json` (`assistant.voice.wait.*`).
 
 **Une question au web** : sa réponse est demandée courte et faite pour l'oreille, puis dite telle quelle,
