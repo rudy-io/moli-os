@@ -11,6 +11,11 @@
 //! without a known plate: reading a plate takes from 2 to 12 s after the
 //! car comes into view. A car whose plate is never read (at night, from
 //! behind) is unknown after `wait` too: the alarm still hears of it, later.
+//!
+//! A parked car (`stationary`) does not count: it would keep the alarm
+//! triggered and refuse arming. But a car that came in moving and stopped
+//! before its plate was known (a van at the gate) is not a parked one: it
+//! still counts at `wait`, for `HOLD` only, long enough for the alarm.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -21,6 +26,10 @@ use tokio::time::Instant;
 /// How long a car is given for its plate to be read, by default.
 pub const WAIT: Duration = Duration::from_secs(15);
 
+/// How long a car that stopped before its plate was known still counts
+/// once its wait is over: the alarm hears of it, then it drops out.
+pub const HOLD: Duration = Duration::from_secs(10);
+
 /// A car Frigate follows.
 #[derive(Debug)]
 struct Car {
@@ -29,6 +38,8 @@ struct Car {
     zones: BTreeSet<String>,
     /// Parked: Frigate does not count it in the zone any more.
     stationary: bool,
+    /// Seen moving at least once: it came in, it was not parked there.
+    moved: bool,
     /// When Moli first heard of it.
     since: Instant,
     /// The house's name for it, once its plate is known.
@@ -158,6 +169,7 @@ impl Plates {
             camera: String::new(),
             zones: BTreeSet::new(),
             stationary: false,
+            moved: false,
             since: now,
             name: None,
         });
@@ -172,6 +184,7 @@ impl Plates {
             .map(str::to_owned)
             .collect();
         car.stationary = after["stationary"].as_bool().unwrap_or(false);
+        car.moved |= !car.stationary;
         Self::named(car, named)
     }
 
@@ -192,6 +205,7 @@ impl Plates {
             camera,
             zones: BTreeSet::new(),
             stationary: false,
+            moved: false,
             since: now,
             name: None,
         });
@@ -218,29 +232,39 @@ impl Plates {
     }
 
     /// The cars in `zone` that are not the house's: followed for `wait`
-    /// without a known plate, and moving (Frigate leaves parked ones out).
+    /// without a known plate, and moving (Frigate leaves parked ones out);
+    /// one that came in and stopped counts from `wait` for `HOLD`.
     #[must_use]
     pub fn unknown_in(&self, zone: &str, now: Instant) -> i64 {
         let n = self
             .cars
             .values()
             .filter(|c| {
+                let due = c.since + self.wait;
                 c.name.is_none()
-                    && !c.stationary
                     && c.zones.contains(zone)
-                    && now.duration_since(c.since) >= self.wait
+                    && now >= due
+                    && (!c.stationary || (c.moved && now < due + HOLD))
             })
             .count();
         i64::try_from(n).unwrap_or(i64::MAX)
     }
 
-    /// When a car in a zone will turn unknown, if one is still waiting.
+    /// When a zone's count changes next: a car turning unknown, or one
+    /// that stopped dropping out after `HOLD`.
     #[must_use]
     pub fn next_deadline(&self, now: Instant) -> Option<Instant> {
         self.cars
             .values()
-            .filter(|c| c.name.is_none() && !c.stationary && !c.zones.is_empty())
-            .map(|c| c.since + self.wait)
+            .filter(|c| c.name.is_none() && !c.zones.is_empty())
+            .flat_map(|c| {
+                let due = c.since + self.wait;
+                match (c.stationary, c.moved) {
+                    (false, _) => vec![due],
+                    (true, true) => vec![due, due + HOLD],
+                    (true, false) => vec![],
+                }
+            })
             .filter(|at| *at > now)
             .min()
     }
@@ -356,11 +380,50 @@ mod tests {
             "current_zones": ["allee"], "stationary": true}})
         .to_string();
         p.event(&parked, t0 + WAIT);
-        assert_eq!(p.unknown_in("allee", t0 + WAIT), 0);
+        // Counted already: it ends the hold, then parked, it drops out.
+        assert_eq!(p.unknown_in("allee", t0 + WAIT + HOLD), 0);
         let person = json!({"type": "new", "after": {"id": "9", "label": "person", "current_zones": ["allee"]}}).to_string();
         p.event(&person, t0);
         assert_eq!(p.unknown_in("allee", t0 + WAIT * 2), 0);
         assert_eq!(p.event("not json", t0), None);
+    }
+
+    #[test]
+    fn a_van_stopping_at_the_gate_before_its_plate_still_counts() {
+        // A van in the drive (camera eye), stationary
+        // 13.6 s in, gone into the yard 30 s in; the alarm never heard of it.
+        let t0 = Instant::now();
+        let mut p = Plates::new(known(), WAIT);
+        p.event(&event("new", "1", &["allee"], Some("XY777ZZ")), t0);
+        let stopped =
+            json!({"type": "update", "after": {"id": "1", "camera": "eye", "label": "car",
+            "current_zones": ["allee"], "stationary": true}})
+            .to_string();
+        let at = |s: u64| t0 + Duration::from_millis(s);
+        p.event(&stopped, at(13_600));
+        assert_eq!(p.unknown_in("allee", at(13_600)), 0);
+        assert_eq!(p.next_deadline(at(13_600)), Some(t0 + WAIT));
+        assert_eq!(p.unknown_in("allee", t0 + WAIT), 1);
+        // Then it drops out: no alarm triggered again and again, arming free.
+        assert_eq!(p.next_deadline(t0 + WAIT), Some(t0 + WAIT + HOLD));
+        assert_eq!(p.unknown_in("allee", t0 + WAIT + HOLD), 0);
+        assert_eq!(p.next_deadline(t0 + WAIT + HOLD), None);
+    }
+
+    #[test]
+    fn a_car_parked_from_the_start_never_counts() {
+        // Moli restarted with a car parked in the drive.
+        let t0 = Instant::now();
+        let mut p = Plates::new(known(), WAIT);
+        let parked = json!({"type": "new", "after": {"id": "1", "camera": "eye", "label": "car",
+            "current_zones": ["allee"], "stationary": true}})
+        .to_string();
+        p.event(&parked, t0);
+        assert_eq!(p.next_deadline(t0), None);
+        assert_eq!(p.unknown_in("allee", t0 + WAIT), 0);
+        // It leaves: now it moves, it counts.
+        p.event(&event("update", "1", &["allee"], None), t0 + WAIT);
+        assert_eq!(p.unknown_in("allee", t0 + WAIT), 1);
     }
 
     #[test]
