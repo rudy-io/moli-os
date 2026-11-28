@@ -110,6 +110,21 @@ async fn reboot_restores_definition_offline_with_its_original_samples() {
 }
 
 #[tokio::test]
+async fn known_devices_are_there_before_their_driver_answers() {
+    let f = Fixture::new();
+    save_fixture(&f).await;
+    let hub = f.hub();
+    assert!(hub.device(&id()).is_none());
+    let known = hub.known_devices();
+    assert_eq!(known.len(), 1);
+    let (device, label) = &known[0];
+    assert_eq!(device.id, id());
+    // As its driver described it: the switch is still a switch.
+    assert!(device.points[0].access.write);
+    assert!(label.name.is_none());
+}
+
+#[tokio::test]
 async fn cached_definitions_require_the_same_active_driver_identity() {
     let f = Fixture::new();
     save_fixture(&f).await;

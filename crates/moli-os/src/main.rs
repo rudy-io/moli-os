@@ -438,6 +438,26 @@ fn open_hub(config: &Config) -> anyhow::Result<Hub> {
     .context("cannot open the data directory (labels, journal, secrets)")
 }
 
+/// `[energy]` and the measured plugs it does not read yet (as the house's
+/// drivers last described them): a plug paired since shows at the next start.
+fn with_plugs(energy: &moli_energy::Config, config: &Config, hub: &Hub) -> moli_energy::Config {
+    let running: std::collections::HashSet<&str> =
+        config.drivers.iter().map(|d| d.id.as_str()).collect();
+    let known = hub.known_devices();
+    let devices: Vec<_> = known
+        .iter()
+        .filter(|(d, _)| running.contains(d.instance.as_str()))
+        .map(|(d, label)| (&**d, label))
+        .collect();
+    let plugs = moli_energy::plugs::meters(energy, &devices);
+    for plug in &plugs {
+        tracing::info!(meter = %plug.id, point = %plug.point, "energy: measured plug counted as an appliance");
+    }
+    let mut energy = energy.clone();
+    energy.meters.extend(plugs);
+    energy
+}
+
 async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
     // Before anything opens the data directory.
     demo_fresh(&config)?;
@@ -454,7 +474,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
             let (energy, task) = moli_energy::Energy::start(
                 &hub,
                 &config.server.data_dir.join("energy.db"),
-                energy.clone(),
+                with_plugs(energy, &config, &hub),
                 cancel.clone(),
             )
             .context("cannot open the energy database")?;

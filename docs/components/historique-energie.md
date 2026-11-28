@@ -47,6 +47,18 @@ Les compteurs cumulés deviennent des **kWh et des euros heure par heure**, gard
     repart de zéro à chaque envoi et n'est pas un compteur fiable.
   - `estimate = true` (appareil seulement, sans `integrate` ni `power`) : une **lumière connectée** qui ne mesure rien ; `point` = un point de la lampe ou d'un luminaire `lumieres:…`. Moli estime sa puissance d'après le profil mesuré de son modèle (powercalc, licence MIT, condensé par `scripts/light-profiles.py` dans `crates/moli-energy/src/estimate.rs` : LCA006, LTW001, LWA017, L530) : luminosité, blanc ou couleur, veille éteinte, **0 quand elle est coupée au mur** ; un luminaire = la somme de ses ampoules. Comptée dans le temps comme `integrate`, jamais ajoutée aux totaux, `estimated: true` dans l'API, « ≈ estimé » à l'écran. Modèle inconnu : pas d'estimation (jamais de chiffre inventé).
   - Pas repris de HA : ses capteurs « powercalc » (estimations, pas des mesures).
+  - **Prises mesurées ajoutées seules** (`auto_plugs`, actif par défaut ; `auto_plugs = false`
+    dans `[energy]` pour s'en tenir aux compteurs écrits) : au démarrage, chaque appareil qui
+    se commande (un `on_off` écrivable) et donne **une seule** puissance en W devient un
+    `appliance` en `integrate`, d'id `auto-<id de l'appareil>` (`tuya:bf00…` →
+    `auto-tuya-bf00…`), au nom de son étiquette. Lu dans l'inventaire gardé du lancement
+    précédent (`Hub::known_devices`), pour les instances configurées : une prise appairée
+    depuis apparaît au démarrage suivant. Jamais ajoutée au total ni retranchée du reste :
+    aucun chiffre de la maison ne change, une ligne s'ajoute (en ligne à part quand aucun
+    compteur de toute la maison ne donne « le reste »). Un appareil déjà lu par `[energy]`
+    (compteur, `power`, `price_point`, `feeds`, `[energy.live]`, `[energy.battery]`) garde sa
+    déclaration ; pour déclarer une prise ajoutée seule sans perdre son historique, reprendre
+    son id `auto-…`.
   - `history = true` : `point` donne une consommation déjà découpée par heure, en texte JSON
     (`[{"hour": ms, "kwh": …}]`), pour un service qui répond un jour après (pilotes `enedis` et
     `grdf` ; pour le gaz, `role = "gas"`, en kWh, sans `kwh_per_unit`). Chaque

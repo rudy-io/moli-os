@@ -10,6 +10,7 @@ pub mod config;
 mod estimate;
 pub mod load;
 pub mod meter;
+pub mod plugs;
 pub mod points;
 mod price;
 pub mod report;

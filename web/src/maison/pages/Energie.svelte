@@ -59,6 +59,9 @@
   const lights = $derived(appliances.filter((a) => a.estimated && !a.within));
   const inside = (row) =>
     row === '__lights' ? lights : appliances.filter((a) => (a.within ?? '__rest') === row && !(a.estimated && !a.within));
+  // Measured appliances outside any circuit: inside « le reste » when the
+  // house's total tells it, a line of their own when nothing does.
+  const alone = $derived(appliances.filter((a) => !a.within && !a.estimated));
 
   // Who draws power right now: each circuit, then what none explains.
   const draws = $derived.by(() => {
@@ -71,6 +74,8 @@
     if (now != null) {
       const rest = Math.max(0, now - list.reduce((t, c) => t + c.w, 0));
       list.push({ id: '__rest', name: t('energie.reste'), w: rest, rest: true });
+    } else {
+      for (const a of alone) list.push({ id: a.id, name: a.name, w: Math.max(0, livePower(a.power, a.power_w) ?? 0) });
     }
     return list
       .filter((c) => c.w >= 1)
@@ -128,6 +133,8 @@
         cost: r.cost != null ? Math.max(0, r.cost - (litCost ?? 0)) : null,
         rest: true,
       });
+    } else {
+      for (const a of alone) list.push({ id: a.id, name: a.name, ...(period.meters[a.id] ?? { kwh: 0 }) });
     }
     return list
       .filter((p) => p.kwh > 0.01)
