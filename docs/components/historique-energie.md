@@ -61,6 +61,18 @@ Les compteurs cumulés deviennent des **kWh et des euros heure par heure**, gard
     Les deux compteurs n'exposent pas `power` (le point mesure les deux) : `power_w` vient du
     partage.
   - Pas repris de HA : ses capteurs « powercalc » (estimations, pas des mesures).
+  - **Prises mesurées ajoutées seules** (`auto_plugs`, actif par défaut ; `auto_plugs = false`
+    dans `[energy]` pour s'en tenir aux compteurs écrits) : au démarrage, chaque appareil qui
+    se commande (un `on_off` écrivable) et donne **une seule** puissance en W devient un
+    `appliance` en `integrate`, d'id `auto-<id de l'appareil>` (`tuya:bf00…` →
+    `auto-tuya-bf00…`), au nom de son étiquette. Lu dans l'inventaire gardé du lancement
+    précédent (`Hub::known_devices`), pour les instances configurées : une prise appairée
+    depuis apparaît au démarrage suivant. Jamais ajoutée au total ni retranchée du reste :
+    aucun chiffre de la maison ne change, une ligne s'ajoute (en ligne à part quand aucun
+    compteur de toute la maison ne donne « le reste »). Un appareil déjà lu par `[energy]`
+    (compteur, `power`, `price_point`, `feeds`, `[energy.live]`, `[energy.battery]`) garde sa
+    déclaration ; pour déclarer une prise ajoutée seule sans perdre son historique, reprendre
+    son id `auto-…`.
   - `history = true` : `point` donne une consommation déjà découpée par heure, en texte JSON
     (`[{"hour": ms, "kwh": …}]`), pour un service qui répond un jour après (pilotes `enedis` et
     `grdf` ; pour le gaz, `role = "gas"`, en kWh, sans `kwh_per_unit`). Chaque

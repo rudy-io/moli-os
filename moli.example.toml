@@ -92,8 +92,10 @@ timezone = "Europe/Paris"
 
 # Energy: cumulative counters (Wh or kWh) become kWh and cost per hour,
 # kept forever in data/energy.db. Roles: grid (billed: the reference),
-# total (whole home, fine), circuit (part of the total).
+# total (whole home, fine), circuit (part of the total). Plugs that measure
+# their draw are added by themselves as appliances (`auto-<device id>`).
 # [energy]
+# auto_plugs = false     # to keep to the meters written here
 # [energy.tariff]
 # period = "z2m:linky/active_register_tier_delivered"
 # prices = { "HP" = 0.17, "HC" = 0.14 }
