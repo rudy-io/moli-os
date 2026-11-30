@@ -12,7 +12,8 @@ crate = "moli-androidtv"
 mdns = []
 ssdp = []
 # 6466 Android TV Remote (open apps, app on screen, keys) ; 8009 Google Cast
-# (what plays) ; 5555 ADB (option `adb`: what any app plays) ; 5001 TvOverlay
+# (what plays) ; 5555 ADB (option `adb`: what any app plays, installed apps,
+# app launch) ; 5001 TvOverlay
 # (option `overlay`: notifications over the picture).
 ports = [6466, 8009, 5555, 5001]
 

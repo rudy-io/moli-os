@@ -10,10 +10,13 @@
 3. Déclarer `kind = "androidtv"` et `host` ; `moli-os check-config`, redémarrer.
 4. Vérifier : l'appareil apparaît avec `power` (allumée) et `app` (l'appli au premier plan).
 5. Ce que joue n'importe quelle appli (YouTube, Netflix… ouvertes sur la box, que Cast ne voit
-   pas) : sur la box, options pour les développeurs (Paramètres › Système › À propos ›
-   appuyer 7 fois sur « Build »), activer le **débogage réseau** (ou « débogage ADB »). Ajouter
-   `adb = true`, redémarrer : la box demande sur son écran d'autoriser « moli-os » (humain
-   devant la télé : cocher « Toujours autoriser »).
+   pas), et la liste des applications installées : sur la box, options pour les développeurs
+   (Paramètres › Système › À propos › appuyer 7 fois sur « Build »), activer le **débogage réseau**
+   (ou « débogage ADB »). Ajouter `adb = true`, redémarrer : la box demande sur son écran
+   d'autoriser « moli-os » (humain devant la télé : cocher « Toujours autoriser »). Le point
+   `apps` liste alors les applis installées (« nom=paquet » par ligne) ; la page Salon en fait
+   des boutons et « Voir toutes les applis » donne accès à toutes, Molotov comprise. Ouvrir une
+   appli passe par ADB : les télévisions qui refusent `market://launch?id=…` l'acceptent.
 6. Notifications par-dessus l'image : installer **TvOverlay** depuis le Play Store de la box
    puis suivre l'étape 7 de `integrations/philips/onboarding.md` (mêmes commandes), ajouter
    `overlay = true`, redémarrer : le point `notify` apparaît.

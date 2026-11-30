@@ -1320,6 +1320,31 @@ test('the living room drives an Apple TV: its own apps, and no key it does not h
   assert.match(twice, />Photos</);
 });
 
+test('the living room drives an Android TV: apps come from the TV, Molotov included', () => {
+  const id = 'tv:192.168.1.x';
+  hub.devices = { [id]: {
+    id, native_name: 'Android TV', model: 'Android TV', label: { room: 'Salon' }, online: true, members: [],
+    points: [
+      point('power', { type: 'binary' }, false, 'on_off'),
+      { ...point('app', { type: 'text' }), access: { read: true, write: true } },
+      point('apps', { type: 'text' }, false),
+      { ...point('key', enumeration('CursorUp', 'Confirm', 'Home')), access: { read: false, write: true } },
+    ],
+    state: {
+      power: { value: true },
+      app: { value: 'tv.molotov.app' },
+      apps: { value: 'Arte=tv.arte\nMolotov=tv.molotov.app\nYouTube=com.google.android.youtube.tv' },
+    },
+  } };
+  home.home.config = { salon: { tv: id } };
+  const html = render(components.Salon, { props: {} }).body;
+  assert.match(html, />Molotov</, 'the installed app has a button');
+  assert.doesNotMatch(html, />Chaînes TV</, 'no hardcoded package the TV does not have');
+  assert.doesNotMatch(html, />Arte</, 'not a favourite yet');
+  assert.match(html, /Voir toutes les applis/, 'every listed app is one click away');
+  assert.match(html, /Molotov/, 'the app on screen is named from the list');
+});
+
 test('a plug that measures its draw says it on its pad, only while on', () => {
   const plug = (on, power, unit = 'W') => ({
     id: 'fixture:plug', model: 'Smart plug', label: { room: 'Workshop', name: 'Floor lamp' },

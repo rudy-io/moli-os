@@ -16,8 +16,9 @@ use num_traits::{One as _, Zero as _};
 use ring::rand::{SecureRandom as _, SystemRandom};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
+use tokio::sync::oneshot;
 
-use crate::cast::Playing;
+use crate::{cast::Playing, remote};
 
 pub const PORT: u16 = 5555;
 const CNXN: u32 = u32::from_le_bytes(*b"CNXN");
@@ -434,6 +435,147 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Adb<S> {
 /// The command that says what plays: the media sessions, then the TV's
 /// clock (positions are told at a moment of that clock).
 pub const MEDIA: &str = "dumpsys media_session; echo; cat /proc/uptime";
+/// The enabled apps a person installed, then all the enabled packages (the
+/// separator lets [`packages`] add the known apps the maker installed as
+/// system apps: YouTube and Prime Video usually are). A disabled app is
+/// still listed by `pm` without `-e`, but cannot be opened: leave it out.
+pub const APPS: &str = "pm list packages -3 -e; echo MOLI_APPS_ALL; pm list packages -e";
+
+/// An app to open on the ADB connection, and who waits for the answer.
+pub struct Command {
+    pub package: String,
+    pub answer: oneshot::Sender<anyhow::Result<()>>,
+}
+
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Command")
+            .field("package", &self.package)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Only an Android package goes to a shell: no space, no quote, no `;` and
+/// no option that could turn a name into another command.
+#[must_use]
+pub fn valid_package(package: &str) -> bool {
+    !package.is_empty()
+        && !package.starts_with('-')
+        && package.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        })
+}
+
+/// The shell commands that open a package: Android TV's Leanback launcher
+/// first, the plain launcher when the app has no Leanback activity.
+#[must_use]
+pub fn launch(package: &str) -> Option<(String, String)> {
+    valid_package(package).then(|| {
+        (
+            format!("am start -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p {package}"),
+            format!("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p {package}"),
+        )
+    })
+}
+
+/// Ask Android for the activity a package opens with `MAIN`. No category is
+/// given: a launcher activity matches that filter too, and some TV apps
+/// declare `MAIN` without any launcher category.
+#[must_use]
+pub fn resolve(package: &str) -> Option<String> {
+    valid_package(package).then(|| {
+        format!("cmd package resolve-activity --brief -a android.intent.action.MAIN {package}")
+    })
+}
+
+/// An activity name after a `/`: fully qualified, or relative with a leading
+/// dot. No shell metacharacter is ever passed to `am start -n`.
+#[must_use]
+pub fn valid_activity(activity: &str) -> bool {
+    let activity = activity.strip_prefix('.').unwrap_or(activity);
+    !activity.is_empty()
+        && !activity.starts_with('-')
+        && activity
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+}
+
+/// The `package/activity` component in `resolve-activity`'s answer: a brief
+/// answer says it on one line, a full answer in `ActivityInfo`'s `name` and
+/// `packageName` fields.
+#[must_use]
+pub fn component(out: &str) -> Option<String> {
+    let mut package = None;
+    let mut activity = None;
+    for line in out.lines().map(str::trim) {
+        if let Some((p, a)) = line.split_once('/')
+            && valid_package(p)
+            && valid_activity(a)
+        {
+            return Some(format!("{p}/{a}"));
+        }
+        if let Some(p) = line.strip_prefix("packageName=")
+            && valid_package(p)
+        {
+            package = Some(p.to_owned());
+        }
+        if let Some(a) = line.strip_prefix("name=")
+            && valid_activity(a)
+        {
+            activity = Some(a.to_owned());
+        }
+    }
+    match (package, activity) {
+        (Some(p), Some(a)) => Some(format!("{p}/{a}")),
+        _ => None,
+    }
+}
+
+/// The command that opens an explicit component, for apps whose launcher
+/// intent Android cannot resolve.
+#[must_use]
+pub fn start(component: &str) -> Option<String> {
+    let (package, activity) = component.split_once('/')?;
+    (valid_package(package) && valid_activity(activity)).then(|| format!("am start -n {component}"))
+}
+
+/// Whether `am start` said it opened the activity (an app that is not
+/// installed, or has no such activity, says `Error type 3`).
+#[must_use]
+pub fn launched(out: &str) -> bool {
+    !["Error", "error", "Exception"]
+        .iter()
+        .any(|w| out.contains(w))
+}
+
+/// The packages in [`APPS`]' output: every third-party app, plus the known
+/// streaming apps the maker installed as system apps. Once each, sorted.
+#[must_use]
+pub fn packages(out: &str) -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
+    let mut all = false;
+    for line in out.lines() {
+        let line = line.trim();
+        if line == "MOLI_APPS_ALL" {
+            all = true;
+            continue;
+        }
+        let Some(package) = line.strip_prefix("package:") else {
+            continue;
+        };
+        if !valid_package(package) || (all && !remote::is_known_package(package)) {
+            continue;
+        }
+        if !list.iter().any(|p| p == package) {
+            list.push(package.to_owned());
+        }
+    }
+    list.sort();
+    list
+}
 
 /// What plays, from [`MEDIA`]'s output: the session playing (or paused,
 /// or the last one with something to show), its position brought to now.
@@ -544,6 +686,93 @@ fn finite(s: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packages_are_read_once_each_and_only_a_package_goes_to_the_shell() {
+        // First section: a person's apps. Second: all packages, where only
+        // the known streaming apps count (a maker's system apps).
+        let out = "package:tv.molotov.app\npackage:org.example.playtv\r\n\
+                   package:tv.molotov.app\njargon:ignored\n  package:org.example.some_app  \n\
+                   MOLI_APPS_ALL\n\
+                   package:android\npackage:com.android.settings\n\
+                   package:com.google.android.youtube\n\
+                   package:com.amazon.avod.thirdpartyclient\n\
+                   package:tv.molotov.app\n";
+        assert_eq!(
+            packages(out),
+            [
+                "com.amazon.avod.thirdpartyclient",
+                "com.google.android.youtube",
+                "org.example.playtv",
+                "org.example.some_app",
+                "tv.molotov.app"
+            ]
+        );
+        assert!(valid_package("tv.molotov.app"));
+        for bad in [
+            "",
+            "-p com.x",
+            "com.x; echo hi",
+            "com..x",
+            "com.x y",
+            "com.x$(id)",
+            "com.x\ny",
+        ] {
+            assert!(!valid_package(bad), "{bad:?}");
+            assert!(launch(bad).is_none(), "{bad:?}");
+        }
+        let (leanback, plain) = launch("tv.molotov.app").unwrap();
+        assert!(leanback.contains("LEANBACK_LAUNCHER"), "{leanback}");
+        assert!(plain.contains("category.LAUNCHER"), "{plain}");
+        assert!(leanback.contains("-p tv.molotov.app"), "{leanback}");
+        assert!(launched(
+            "Starting: Intent { act=android.intent.action.MAIN }"
+        ));
+        assert!(!launched("Error type 3: Unable to find explicit activity"));
+        assert!(!launched("java.lang.SecurityException: nope"));
+    }
+
+    #[test]
+    fn an_app_opens_by_the_activity_android_found() {
+        let ask = resolve("org.example.player").unwrap();
+        assert_eq!(
+            ask,
+            "cmd package resolve-activity --brief -a android.intent.action.MAIN org.example.player"
+        );
+        assert!(resolve("com.x; id").is_none());
+
+        // `resolve-activity --brief`, on two Android versions.
+        for answer in [
+            "org.example.player/org.example.player.ui.MainActivity\n",
+            "priority=0 preferredOrder=0\nActivityInfo:\n  name=org.example.player.ui.MainActivity\n  packageName=org.example.player\n",
+        ] {
+            let component = component(answer).unwrap();
+            assert_eq!(
+                component,
+                "org.example.player/org.example.player.ui.MainActivity"
+            );
+            let start = start(&component).unwrap();
+            assert_eq!(
+                start,
+                "am start -n org.example.player/org.example.player.ui.MainActivity"
+            );
+        }
+        assert_eq!(
+            component("org.example.player/.ui.MainActivity"),
+            Some("org.example.player/.ui.MainActivity".to_owned())
+        );
+        assert_eq!(component("No activity found"), None);
+        for bad in [
+            "com.x; am start -n com.y/.A",
+            "com.x/com.y; id",
+            "com.x/com.y z",
+            "com.x/$(id)",
+            "com.x/com.y${HOME}",
+            "-p com.x/.A",
+        ] {
+            assert!(start(bad).is_none(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn a_position_that_is_not_a_number_is_none() {

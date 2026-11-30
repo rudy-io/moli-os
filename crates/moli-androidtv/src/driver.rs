@@ -71,6 +71,10 @@ pub struct Config {
     /// TvOverlay app installed on the box.
     #[serde(default)]
     pub overlay: bool,
+    /// Apps to leave out of the `apps` point, by package or by displayed
+    /// name. A command by package still opens them.
+    #[serde(default)]
+    pub hidden_apps: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -214,6 +218,14 @@ fn device(ctx: &DriverCtx, id: &DeviceId, overlay: bool) -> Device {
                 &moli_i18n::tr!("pilotes.androidtv.application"),
                 Kind::Text,
                 true,
+                Semantic::Other,
+            ),
+            // Read: the installed apps, « name=package » one per line (ADB).
+            spec(
+                "apps",
+                &moli_i18n::tr!("pilotes.androidtv.applications"),
+                Kind::Text,
+                false,
                 Semantic::Other,
             ),
             // Written: the text of the field open on the box (a search).
@@ -380,7 +392,7 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     // The paired remote (both secrets read by the core); without it the
     // driver still runs, Cast alone.
     let adb_key = if config.adb { adb_key(ctx).await } else { None };
-    let (mut android, mut ups) = Android::start(ctx, &config.host, adb_key);
+    let (mut android, mut ups) = Android::start(ctx, &config.host, adb_key, &config.hidden_apps);
     let id = ctx.device_id(&config.host);
     ctx.upsert_device(device(ctx, &id, config.overlay));
     ctx.ready();
