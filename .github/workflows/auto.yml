@@ -42,4 +42,5 @@ jobs:
             companions/auto/android/app/build/reports/tests/testDebugUnitTest/
             companions/auto/.artifacts/auto-demo-*.png
           if-no-files-found: error
+          include-hidden-files: true # Only the explicitly listed synthetic screenshots and build reports.
           retention-days: 7
