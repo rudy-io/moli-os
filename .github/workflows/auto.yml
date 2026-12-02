@@ -31,7 +31,7 @@ jobs:
       - run: npm test && npm run build
       - run: npx --no-install playwright install --with-deps chromium
       - run: npm run test:ui
-      - run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"'
       - run: gradle --no-daemon -p android testDebugUnitTest assembleDebug lintDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
