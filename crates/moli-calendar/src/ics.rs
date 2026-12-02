@@ -10,7 +10,7 @@
 //! is not followed: the event counts once, and it is said. Every other
 //! component (`VTIMEZONE`, `VTODO`, alarms…) is skipped.
 
-use jiff::civil::{Date, DateTime, datetime};
+use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 
@@ -45,12 +45,13 @@ pub struct Parsed {
     pub unrepeated: usize,
 }
 
-fn days(n: i64) -> Span {
-    Span::new().days(n)
-}
-
+/// `n` days later; the same day when it would leave the calendar.
 fn after(day: Date, n: i64) -> Date {
-    day.checked_add(days(n)).unwrap_or(day)
+    Span::new()
+        .try_days(n)
+        .ok()
+        .and_then(|span| day.checked_add(span).ok())
+        .unwrap_or(day)
 }
 
 impl Event {
@@ -66,7 +67,10 @@ impl Event {
         let yearly = self.yearly.as_ref()?;
         let count = yearly.count.is_none_or(|c| k < i64::from(c));
         let years = k.checked_mul(i64::from(yearly.interval))?;
-        let from = self.from.checked_add(Span::new().years(years)).ok()?;
+        let from = self
+            .from
+            .checked_add(Span::new().try_years(years).ok()?)
+            .ok()?;
         let until_ok = yearly.until.is_none_or(|u| from <= u);
         (count && until_ok).then(|| (from, after(from, self.length())))
     }
@@ -210,7 +214,8 @@ fn number(digits: &str) -> Option<i32> {
 }
 
 fn civil_date(value: &str) -> Option<Date> {
-    if value.len() != 8 {
+    // ASCII first: cutting a word with an accent at a byte would panic.
+    if value.len() != 8 || !value.is_ascii() {
         return None;
     }
     let year = i16::try_from(number(&value[..4])?).ok()?;
@@ -235,14 +240,15 @@ fn when(prop: &Property<'_>, tz: &TimeZone) -> Option<When> {
         Some(t) => (t, true),
         None => (time, false),
     };
-    if time.len() < 6 {
+    if time.len() < 6 || !time.is_ascii() {
         return None;
     }
     let day = civil_date(day)?;
     let hour = i8::try_from(number(&time[..2])?).ok()?;
     let minute = i8::try_from(number(&time[2..4])?).ok()?;
     let second = i8::try_from(number(&time[4..6])?).ok()?.min(59);
-    let civil: DateTime = datetime(day.year(), day.month(), day.day(), hour, minute, second, 0);
+    // Checked: an hour 99 is no time, not a panic.
+    let civil = DateTime::new(day.year(), day.month(), day.day(), hour, minute, second, 0).ok()?;
     let zone = if utc {
         TimeZone::UTC
     } else {
@@ -266,12 +272,14 @@ fn duration(value: &str) -> Option<(i64, i64)> {
             unit => {
                 let n: i64 = number.parse().ok()?;
                 number.clear();
+                // Checked: a duration too long for the calendar is no
+                // duration, not an overflow.
                 match (unit, in_time) {
-                    ('W', false) => days += 7 * n,
-                    ('D', false) => days += n,
-                    ('H', true) => seconds += 3600 * n,
-                    ('M', true) => seconds += 60 * n,
-                    ('S', true) => seconds += n,
+                    ('W', false) => days = days.checked_add(n.checked_mul(7)?)?,
+                    ('D', false) => days = days.checked_add(n)?,
+                    ('H', true) => seconds = seconds.checked_add(n.checked_mul(3600)?)?,
+                    ('M', true) => seconds = seconds.checked_add(n.checked_mul(60)?)?,
+                    ('S', true) => seconds = seconds.checked_add(n)?,
                     _ => return None,
                 }
             }
@@ -322,6 +330,16 @@ struct Draft {
     cancelled: bool,
 }
 
+/// `days` and `seconds` after `at`, if the calendar goes that far.
+fn later(at: Timestamp, days: i64, seconds: i64) -> Option<Timestamp> {
+    let span = Span::new()
+        .try_hours(days.checked_mul(24)?)
+        .ok()?
+        .try_seconds(seconds)
+        .ok()?;
+    at.checked_add(span).ok()
+}
+
 fn local_day(at: Timestamp, tz: &TimeZone) -> Date {
     at.to_zoned(tz.clone()).date()
 }
@@ -340,7 +358,7 @@ impl Draft {
                 let until = match (self.end, self.duration) {
                     (Some(When::Day(end)), _) => end,
                     (Some(When::At(end)), _) => after(local_day(end, tz), 1),
-                    (None, Some((d, s))) => after(from, d + i64::from(s > 0)),
+                    (None, Some((d, s))) => after(from, d.saturating_add(i64::from(s > 0))),
                     (None, None) => after(from, 1),
                 };
                 (from, until)
@@ -351,9 +369,7 @@ impl Draft {
                     (Some(When::Day(end)), _) => tz
                         .to_timestamp(end.to_datetime(jiff::civil::Time::midnight()))
                         .unwrap_or(start),
-                    (None, Some((d, s))) => start
-                        .checked_add(Span::new().hours(d * 24).seconds(s))
-                        .unwrap_or(start),
+                    (None, Some((d, s))) => later(start, d, s).unwrap_or(start),
                     (None, None) => start,
                 };
                 let from = local_day(start, tz);
@@ -566,5 +582,60 @@ mod tests {
             ]
         );
         assert_eq!(parse("pas un calendrier", &paris()), Parsed::default());
+    }
+
+    /// A malformed file is read without a panic: what does not read is
+    /// left out (revue de #354).
+    #[test]
+    fn a_malformed_file_never_panics() {
+        let starts = [
+            "20261202T990000",  // hour 99
+            "20261202T126000",  // minute 60
+            "20261202T2500Z0",  // a letter in the time
+            "123é456",          // an accent where the date is cut
+            "2026é202",         // 8 bytes, not 8 digits
+            "20261202Té0000",   // an accent in the time
+            "99999999T000000Z", // year 9999, month 99
+        ];
+        for start in starts {
+            let ics = format!("BEGIN:VEVENT\nSUMMARY:Faux\nDTSTART:{start}\nEND:VEVENT\n");
+            let parsed = parse(&ics, &paris());
+            assert!(parsed.events.is_empty(), "{start}");
+            assert_eq!(parsed.skipped, 1, "{start}");
+        }
+        for end in ["20261202T990000", "123é456", "2026é202"] {
+            let ics = format!(
+                "BEGIN:VEVENT\nSUMMARY:Fin fausse\nDTSTART:20261202\nDTEND:{end}\nEND:VEVENT\n"
+            );
+            let parsed = parse(&ics, &paris());
+            assert_eq!(parsed.events.len(), 1, "{end}: one day, from its start");
+            assert_eq!(parsed.events[0].from, d(2026, 12, 2));
+        }
+        // Durations too long for the calendar, or for an i64.
+        let durations = [
+            "P9223372036854775807W",
+            "P9223372036854775807D",
+            "PT9223372036854775807H",
+            "P99999999999999999999D",
+            "P9999999D",
+            "PT9999999999H",
+        ];
+        for length in durations {
+            for start in ["20261202", "20261202T100000Z"] {
+                let ics = format!(
+                    "BEGIN:VEVENT\nSUMMARY:Long\nDTSTART:{start}\nDURATION:{length}\nEND:VEVENT\n"
+                );
+                let parsed = parse(&ics, &paris());
+                assert_eq!(parsed.events.len(), 1, "{start} {length}");
+                assert_eq!(parsed.events[0].from, d(2026, 12, 2), "{start} {length}");
+            }
+        }
+        // A yearly rule whose interval leaves the calendar.
+        let ics = "BEGIN:VEVENT\nSUMMARY:Rare\nDTSTART:20261202\n\
+                   RRULE:FREQ=YEARLY;INTERVAL=32767\nEND:VEVENT\n";
+        let events = parse(ics, &paris()).events;
+        assert!(events[0].on(d(2026, 12, 2)));
+        assert!(!events[0].on(d(9999, 12, 2)));
+        assert_eq!(events[0].next_after(d(2026, 12, 2)), None);
     }
 }

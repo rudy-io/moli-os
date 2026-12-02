@@ -1773,7 +1773,7 @@ name = "moli-calendar"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff",
+ "jiff 0.2.46",
  "moli-core",
  "moli-i18n",
  "moli-runtime",
