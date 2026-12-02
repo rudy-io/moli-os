@@ -1,0 +1,6 @@
+fastapi==0.165.0
+uvicorn==0.54.0
+httpx==0.29.0
+cryptography==50.0.2
+PyJWT==2.15.1
+Pillow==13.0.0

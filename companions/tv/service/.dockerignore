@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!requirements.txt
+!moli_picker/
+!moli_picker/**
+**/__pycache__/
+**/*.pyc
