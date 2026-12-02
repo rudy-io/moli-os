@@ -449,19 +449,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
     // History first: it must be listening before drivers publish anything.
     let (history, recorder) = start_history(&config, &hub, &cancel)?.unzip();
     // Energy too: a reading missed is energy filed in the wrong hour.
-    let (energy, metering) = match &config.energy {
-        Some(energy) => {
-            let (energy, task) = moli_energy::Energy::start(
-                &hub,
-                &config.server.data_dir.join("energy.db"),
-                energy.clone(),
-                cancel.clone(),
-            )
-            .context("cannot open the energy database")?;
-            (Some(energy), Some(task))
-        }
-        None => (None, None),
-    };
+    let (energy, metering) = start_energy(&config, &hub, &cancel)?.unzip();
 
     let (mut tasks, gates) = spawn_drivers(&config, &hub, &cancel, &airzone_setup)?;
     let device_setup = managed_devices::Manager::start(hub.clone(), &config, cancel.clone());
@@ -515,6 +503,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         mcp_disabled_tools: config.mcp.disabled_tools()?,
         household: Some(household),
         phones: gates.phones,
+        vehicles: gates.vehicles,
         machines: gates.machines,
         weather: weather(&config),
         timezone: Some(config.zone.name.clone()),
@@ -1386,6 +1375,27 @@ fn housekeeping(hub: &Hub, cancel: &CancellationToken) -> tokio::task::JoinHandl
     })
 }
 
+/// Subscribe to energy readings before any driver can publish them.
+fn start_energy(
+    config: &Config,
+    hub: &Hub,
+    cancel: &CancellationToken,
+) -> anyhow::Result<Option<(moli_energy::Energy, tokio::task::JoinHandle<()>)>> {
+    config
+        .energy
+        .as_ref()
+        .map(|energy| {
+            moli_energy::Energy::start(
+                hub,
+                &config.server.data_dir.join("energy.db"),
+                energy.clone(),
+                cancel.clone(),
+            )
+            .context("cannot open the energy database")
+        })
+        .transpose()
+}
+
 /// History: every change, kept `history_days` days (0 disables it).
 fn start_history(
     config: &Config,
@@ -1457,6 +1467,7 @@ const KINDS: &[&str] = &[
     "telegram",
     "pushover",
     "phones",
+    "vehicles",
     "moonraker",
     "ipp",
     "host",
@@ -1604,6 +1615,7 @@ fn spawn_household(
 #[derive(Default)]
 struct Gateways {
     phones: Option<moli_phones::Gateway>,
+    vehicles: Option<moli_vehicles::Gateway>,
     machines: Option<moli_host::agents::Agents>,
 }
 
@@ -1626,6 +1638,12 @@ fn spawn_drivers(
                 let (gateway, phones_driver) = moli_phones::open(options, &config.server.data_dir)?;
                 gates.phones = Some(gateway);
                 Arc::new(phones_driver)
+            }
+            "vehicles" => {
+                let options = driver.options.clone().try_into().with_context(context)?;
+                let (gateway, vehicles) = moli_vehicles::open(options, &config.server.data_dir)?;
+                gates.vehicles = Some(gateway);
+                Arc::new(vehicles)
             }
             "host" => {
                 let options = driver.options.clone().try_into().with_context(context)?;
@@ -1775,6 +1793,13 @@ fn build_driver(
         "presence" => configured_driver(config, moli_presence::Presence::new)?,
         "phones" => Arc::new(
             moli_phones::open(
+                config.options.clone().try_into().with_context(context)?,
+                data_dir,
+            )?
+            .1,
+        ),
+        "vehicles" => Arc::new(
+            moli_vehicles::open(
                 config.options.clone().try_into().with_context(context)?,
                 data_dir,
             )?

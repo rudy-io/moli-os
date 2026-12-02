@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import Icon from '../ui/Icon.svelte';
-  import Orb from '../moli/Orb.svelte';
+  import Mascot from '../moli/Mascot.svelte';
   import Editor from '../auto/Editor.svelte';
   import { home, note, relative } from '../lib/home.svelte.js';
   import { api, asHuman, pending, liveRuns, CATALOG, CANCELLED } from '../lib/auto.svelte.js';
@@ -139,7 +139,7 @@
     </header>
 
     <form class="ask" onsubmit={(e) => (e.preventDefault(), draft())}>
-      <Orb size={46} state={drafting ? 'thinking' : 'idle'} />
+      <Mascot size={46} state={drafting ? 'thinking' : 'idle'} />
       <input bind:value={ask} placeholder={t('automatismes.liste.placeholder')} aria-label={t('automatismes.liste.decrire')} disabled={drafting} />
       <button disabled={!ask.trim() || drafting}>{drafting ? t('automatismes.moli_dessine') : t('automatismes.liste.creer')}</button>
     </form>

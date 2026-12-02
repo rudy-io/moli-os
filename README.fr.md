@@ -40,6 +40,10 @@ historique : [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)) :
   moteur déterministe, jamais actifs avant qu'une personne valide la version exacte.
 - **L'appli mobile** (`mobile/`, Expo) : le tableau de bord, les notifications, le téléphone comme
   capteur.
+- **Les compagnons Android** : [Moli TV](companions/tv/README.md), économiseur
+  avec photos, plan, énergie et animation vocale en lecture seule ; [Moli Auto](companions/auto/README.md),
+  lanceur configurable pour autoradio, télémétrie du véhicule et commandes de maison
+  explicitement partagées. Ils démarrent sans données de foyer et proposent une démo fictive hors ligne.
 - **Les surfaces**, sur un seul port : REST, événements (SSE), **MCP** (HTTP). Liste des hôtes
   autorisés sur chaque route.
 

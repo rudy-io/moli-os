@@ -653,6 +653,23 @@ impl Hub {
         self.0.events.subscribe()
     }
 
+    /// An output clip's transient visual signal; no state, journal or history row.
+    pub fn voice_visual(&self, device: DeviceId) -> Option<crate::voice_visual::VoiceVisual> {
+        crate::voice_visual::VoiceVisual::new(self.0.events.clone(), device)
+    }
+
+    pub fn mascot_appearance_changed(&self, appearance: moli_core::MascotAppearance) {
+        self.emit(Event::MascotAppearance { appearance });
+    }
+
+    pub fn mascot_action(&self, id: String, action: moli_core::MascotAction) {
+        self.emit(Event::MascotAction {
+            id,
+            action,
+            ts: moli_core::now_ms(),
+        });
+    }
+
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         // Both take the model lock: never while holding it (a waiting

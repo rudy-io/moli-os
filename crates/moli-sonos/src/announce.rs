@@ -7,12 +7,14 @@
 //! the public key every local client uses): the household id, then the group
 //! list to find this player, then `loadAudioClip`.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
-use anyhow::{Context as _, bail};
+use anyhow::{Context as _, bail, ensure};
 use moli_announce::Speech;
 use moli_net::PinnedTls;
 use moli_net::ws::WebSocket;
+use moli_runtime::voice_visual::{Publisher, VoiceVisual, pcm_of_wav};
 use moli_runtime::{BoxFuture, MediaPublisher};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,7 +38,7 @@ pub struct Config {
     /// Piper voice (default: the server's).
     #[serde(default)]
     pub voice: Option<String>,
-    /// Volume of the announcement, 0–100 (the speaker's own volume comes
+    /// Volume of the announcement, 0-100 (the speaker's own volume comes
     /// back afterwards). Home Assistant's script used 35. Where the
     /// `announce_volume` point starts; once written, the point is kept.
     #[serde(default = "default_volume")]
@@ -61,13 +63,14 @@ impl Config {
 #[derive(Debug)]
 pub struct Clip {
     pub host: String,
-    /// This player's id (`RINCON_…`, the UDN).
+    /// This player's id (`RINCON_...`, the UDN).
     pub player: String,
     /// Moli as the speaker reaches it.
     pub media_base: String,
     /// The speaker's certificate, pinned at first contact.
     pub pin: Option<String>,
     pub publisher: MediaPublisher,
+    pub visual: Option<Publisher>,
 }
 
 impl moli_announce::Speaker for Clip {
@@ -78,8 +81,17 @@ impl moli_announce::Speaker for Clip {
         started: &'a moli_announce::Started,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
+            let visual = self.visual.as_ref().and_then(Publisher::begin);
+            let _guard = visual.as_ref().map(VoiceVisual::stop_guard);
+            if let Some(visual) = &visual
+                && let Some((rate, pcm)) = pcm_of_wav(&wav)
+                && let Some(mut envelope) = visual.envelope(rate)
+            {
+                envelope.push(pcm);
+                envelope.finish();
+            }
             let url = moli_announce::publish_sound(&self.publisher, &self.media_base, wav)?;
-            self.clip(&url, level, started).await
+            self.clip(&url, level, started, visual.as_ref()).await
         })
     }
 }
@@ -90,6 +102,7 @@ impl Clip {
         url: &str,
         level: u8,
         started: &moli_announce::Started,
+        visual: Option<&VoiceVisual>,
     ) -> anyhow::Result<()> {
         let tls = PinnedTls::new(self.pin.clone())?;
         let mut ws = WebSocket::connect(
@@ -105,7 +118,8 @@ impl Clip {
         .await?;
         // An empty request: the speaker answers with an error, but its
         // header carries the household id (what sonos-websocket does too).
-        let (header, _) = exchange(&mut ws, json!([{}, {}])).await?;
+        let mut pending = VecDeque::new();
+        let (header, _) = exchange(&mut ws, json!([{}, {}]), &mut pending).await?;
         let household = header
             .get("householdId")
             .and_then(Value::as_str)
@@ -114,6 +128,7 @@ impl Clip {
         let (_, groups) = ask(
             &mut ws,
             json!([{ "namespace": "groups:1", "command": "getGroups", "householdId": household }, {}]),
+            &mut pending,
         )
         .await?;
         let player = player_id(&groups, &self.player, &self.host)
@@ -122,6 +137,7 @@ impl Clip {
         if let Err(e) = ask(
             &mut ws,
             json!([{ "namespace": "audioClip:1", "command": "subscribe", "playerId": player }, {}]),
+            &mut pending,
         )
         .await
         {
@@ -138,67 +154,145 @@ impl Clip {
                     "volume": level,
                 }
             ]),
+            &mut pending,
         )
         .await?;
         refused(&header, &body)?;
         tracing::info!(clip = %body, "announcement accepted by the speaker");
-        follow(&mut ws, started).await
+        let clip_id = body.get("id").and_then(Value::as_str);
+        follow(&mut ws, clip_id, &mut pending, |ts| {
+            started.now();
+            // A missing id keeps audio compatibility, without attributing
+            // another application's clip to Moli's visual telemetry.
+            if clip_id.is_some()
+                && let Some(visual) = visual
+            {
+                visual.playing_at(ts);
+            }
+        })
+        .await
     }
 }
 
 /// Listens to the clip a little: a speaker that cannot fetch or play the
-/// sound says so only there, and tells when it starts saying it (`ACTIVE`).
-async fn follow(ws: &mut WebSocket, started: &moli_announce::Started) -> anyhow::Result<()> {
+/// sound says so only there.
+async fn follow(
+    ws: &mut WebSocket,
+    clip_id: Option<&str>,
+    pending: &mut VecDeque<ClipUpdate>,
+    started: impl Fn(u64),
+) -> anyhow::Result<()> {
     let until = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
         let left = until.saturating_duration_since(tokio::time::Instant::now());
         if left.is_zero() {
             return Ok(());
         }
-        let Ok(text) = ws.recv_text(left).await else {
-            return Ok(());
-        };
-        let event: Value = serde_json::from_str(&text).unwrap_or_default();
-        let clips = event
-            .get(1)
-            .and_then(|b| b.get("audioClips"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for clip in &clips {
-            let status = clip.get("status").and_then(Value::as_str).unwrap_or("");
-            tracing::info!(status, clip = %clip, "announcement status");
-            match status {
+        if pending.is_empty() {
+            let Ok(text) = ws.recv_text(left).await else {
+                return Ok(());
+            };
+            let event: Value = serde_json::from_str(&text).unwrap_or_default();
+            let _ = reply_of(&event, pending);
+        }
+        while let Some(clip) = take_clip(pending, clip_id) {
+            tracing::info!(status = %clip.status, "announcement status");
+            match clip.status.as_str() {
                 "ERROR" => bail!(moli_i18n::tr!(
                     "pilotes.sonos.lecture_impossible",
-                    reason = clip.get("errorCode").and_then(Value::as_str).map_or_else(
+                    reason = clip.error.as_deref().map_or_else(
                         || moli_i18n::tr!("pilotes.sonos.sans_raison"),
                         str::to_owned
                     )
                 )),
-                "ACTIVE" => started.now(),
-                "DONE" | "DISMISSED" => return Ok(()),
+                "ACTIVE" => started(clip.ts),
+                "DONE" | "DISMISSED" | "INTERRUPTED" => return Ok(()),
                 _ => {}
             }
         }
     }
 }
 
+#[derive(Debug)]
+struct ClipUpdate {
+    id: String,
+    status: String,
+    error: Option<String>,
+    ts: u64,
+}
+
+fn take_clip(pending: &mut VecDeque<ClipUpdate>, expected: Option<&str>) -> Option<ClipUpdate> {
+    std::iter::from_fn(|| pending.pop_front()).find(|clip| expected.is_none_or(|id| clip.id == id))
+}
+
+/// Keep only bounded clip metadata while a reply is in flight. The load reply
+/// identifies our clip; an earlier ACTIVE retains its original receipt time.
+fn reply_of(answer: &Value, pending: &mut VecDeque<ClipUpdate>) -> Option<(Value, Value)> {
+    let header = answer.get(0)?.clone();
+    let body = answer.get(1)?.clone();
+    if let Some(clips) = body.get("audioClips").and_then(Value::as_array) {
+        for clip in clips {
+            let Some(id) = clip
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| s.len() <= 256)
+            else {
+                continue;
+            };
+            let Some(status) = clip
+                .get("status")
+                .and_then(Value::as_str)
+                .filter(|s| s.len() <= 32)
+            else {
+                continue;
+            };
+            if pending.len() == 64 {
+                pending.pop_front();
+            }
+            pending.push_back(ClipUpdate {
+                id: id.to_owned(),
+                status: status.to_owned(),
+                error: clip
+                    .get("errorCode")
+                    .and_then(Value::as_str)
+                    .map(|s| s.chars().take(256).collect()),
+                ts: moli_core::now_ms(),
+            });
+        }
+        return None;
+    }
+    Some((header, body))
+}
+
 /// One request, one answer: `[header, body]`, a refusal being an error.
-async fn ask(ws: &mut WebSocket, request: Value) -> anyhow::Result<(Value, Value)> {
-    let (header, body) = exchange(ws, request).await?;
+async fn ask(
+    ws: &mut WebSocket,
+    request: Value,
+    pending: &mut VecDeque<ClipUpdate>,
+) -> anyhow::Result<(Value, Value)> {
+    let (header, body) = exchange(ws, request, pending).await?;
     refused(&header, &body)?;
     Ok((header, body))
 }
 
 /// One request, one answer, whatever it says.
-async fn exchange(ws: &mut WebSocket, request: Value) -> anyhow::Result<(Value, Value)> {
+async fn exchange(
+    ws: &mut WebSocket,
+    request: Value,
+    pending: &mut VecDeque<ClipUpdate>,
+) -> anyhow::Result<(Value, Value)> {
     ws.send_text(&request.to_string()).await?;
-    let answer: Value = serde_json::from_str(&ws.recv_text(Duration::from_secs(10)).await?)
-        .context("the speaker's answer is not JSON")?;
-    let header = answer.get(0).cloned().unwrap_or_default();
-    let body = answer.get(1).cloned().unwrap_or_default();
-    Ok((header, body))
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    for _ in 0..64 {
+        let left = until.saturating_duration_since(tokio::time::Instant::now());
+        ensure!(!left.is_zero(), "speaker reply timed out");
+        let answer: Value = serde_json::from_str(&ws.recv_text(left).await?)
+            .context("the speaker's answer is not JSON")?;
+        if let Some(reply) = reply_of(&answer, pending) {
+            return Ok(reply);
+        }
+    }
+    bail!("too many notifications before the speaker reply")
 }
 
 /// The speaker's way of saying no.
@@ -240,6 +334,37 @@ fn player_id(groups: &Value, udn: &str, host: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_feedback_belongs_to_the_loaded_clip_only() {
+        let mut pending = VecDeque::new();
+        for status in ["ACTIVE", "DONE", "ERROR", "DISMISSED", "INTERRUPTED"] {
+            let event = json!([{}, {"audioClips": [{"id":"old", "status":status}, {"status":status}, {"id":"current", "status":status}]}]);
+            assert!(reply_of(&event, &mut pending).is_none());
+            assert_eq!(
+                take_clip(&mut pending, Some("current")).unwrap().status,
+                status
+            );
+            assert!(take_clip(&mut pending, Some("current")).is_none());
+        }
+    }
+
+    #[test]
+    fn notification_before_load_reply_is_buffered_with_original_time() {
+        let mut pending = VecDeque::new();
+        let event = json!([{"type":"audioClipStatus"}, {"audioClips":[{"id":"current", "status":"ACTIVE"}]}]);
+        assert!(reply_of(&event, &mut pending).is_none());
+        let first_ts = pending[0].ts;
+        let (_, reply) =
+            reply_of(&json!([{"success":true}, {"id":"current"}]), &mut pending).unwrap();
+        let early = take_clip(&mut pending, reply["id"].as_str()).unwrap();
+        assert_eq!(early.status, "ACTIVE");
+        assert_eq!(early.ts, first_ts);
+        for _ in 0..100 {
+            let _ = reply_of(&event, &mut pending);
+        }
+        assert_eq!(pending.len(), 64);
+    }
 
     #[test]
     fn finds_this_player_and_reads_refusals() {

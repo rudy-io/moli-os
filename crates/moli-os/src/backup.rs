@@ -19,12 +19,13 @@ use anyhow::{Context as _, bail};
 /// SQLite databases: copied through SQLite itself.
 const DATABASES: [&str; 2] = ["history.db", "energy.db"];
 /// Everything else worth keeping (missing ones are skipped).
-const FILES: [&str; 21] = [
+const FILES: [&str; 22] = [
     "moli.toml",
     crate::managed_airzone::FILE,
     crate::managed_devices::FILE,
     "plan.json",
     "phones.json",
+    "vehicles.json",
     "former-emails.json",
     "secrets.enc",
     "private-state.enc",

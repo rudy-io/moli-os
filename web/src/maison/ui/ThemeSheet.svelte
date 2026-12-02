@@ -17,7 +17,7 @@
   } from '@mdi/js';
   import Icon from './Icon.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
-  import Orb from '../moli/Orb.svelte';
+  import Mascot from '../moli/Mascot.svelte';
   import { KEPT } from '../lib/tabs.js';
 
   /** This screen's theme: day or night, its colours, and which tabs the menu keeps.
@@ -163,7 +163,7 @@
         {@const name = tab.name ?? t(tab.label)}
         <li class:off={!on}>
           <span class="glyph">
-            {#if tab.orb}<Orb size={20} state="idle" />{:else}<Icon name={tab.icon} size={22} />{/if}
+            {#if tab.orb}<Mascot size={20} state="idle" />{:else}<Icon name={tab.icon} size={22} />{/if}
           </span>
           <span class="name">{name}</span>
           {#if tab.path === KEPT}

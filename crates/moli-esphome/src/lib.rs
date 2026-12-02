@@ -915,7 +915,7 @@ async fn session(
                     let _ = tx.send(api::DISCONNECT_REQUEST, &[]).await;
                     return Ok(());
                 };
-                let result = order(ctx, &mut tx, &entities, config.media_base.as_deref(), &command).await;
+                let result = order(ctx, &mut tx, &entities, config.media_base.as_deref(), &mut voice, &command).await;
                 command.reply(result);
             }
         }
@@ -1016,6 +1016,7 @@ async fn on_message(
                     Value::Float(f64::from((state.volume * 100.0).round())),
                 );
                 ctx.set_state(id, "muted", Value::Bool(state.muted));
+                voice.on_player_visual(state.state);
             }
         }
         api::SWITCH_STATE => {
@@ -1085,6 +1086,7 @@ async fn order(
     tx: &mut Outbox,
     entities: &Entities,
     media_base: Option<&str>,
+    voice: &mut satellite::Voice,
     command: &CommandRequest,
 ) -> Result<(), String> {
     if let (Some(switch), Value::Bool(on)) =
@@ -1127,12 +1129,13 @@ async fn order(
             if text.is_empty() || text.chars().count() > MAX_SAY {
                 return Err(moli_i18n::tr!("pilotes.esphome.phrase"));
             }
-            let url = ctx
+            let announcement = ctx
                 .voice_brain()
                 .zip(media_base)
-                .and_then(|(brain, base)| brain.announcement_url(base, text))
+                .and_then(|(brain, base)| brain.announcement_for(base, text, &command.device.id))
                 .ok_or_else(|| moli_i18n::tr!("pilotes.esphome.sans_voix"))?;
-            api::announce(key, &url)
+            voice.set_visual(announcement.visual);
+            api::announce(key, &announcement.url)
         }
         (point, _) => {
             return Err(moli_i18n::tr!(

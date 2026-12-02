@@ -5,7 +5,7 @@
   import { t } from '../../lib/i18n.svelte.js';
   import Thread from './Thread.svelte';
   import Composer from './Composer.svelte';
-  import Orb from './Orb.svelte';
+  import Mascot from './Mascot.svelte';
   import Icon from '../ui/Icon.svelte';
   import { talk, stopTalk } from '../lib/voice/conversation.svelte.js';
 
@@ -22,7 +22,7 @@
   let keep = false;
   onDestroy(() => keep || stopTalk());
 
-  const orbState = $derived(
+  const mascotPhase = $derived(
     talk.state !== 'off' ? talk.state : moli.voice === 'recording' ? 'listening' : moli.busy ? 'thinking' : 'idle',
   );
 
@@ -42,7 +42,7 @@
 <button class="scrim" onclick={onclose} aria-label={t('moli.bulle.fermer')}></button>
 <div class="sheet" role="dialog" aria-modal="true" aria-label="Moli">
   <header>
-    <Orb size={34} state={orbState} level={talk.level} />
+    <Mascot size={96} state={mascotPhase} animated level={talk.level} />
     <h2>Moli</h2>
     {#if moli.messages.length}
       <button class="ghost" onclick={reset} title={t('moli.nouvelle')}>{t('moli.bulle.effacer')}</button>

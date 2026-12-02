@@ -15,8 +15,9 @@ pub mod sun;
 mod value;
 
 pub use event::{
-    Action, ApprovalRequest, AutomationChange, Decision, DriverStatus, Event, JournalEntry, Notice,
-    Origin, Outcome,
+    Action, ApprovalRequest, AutomationChange, Decision, DriverStatus, Event, JournalEntry,
+    MascotAccent, MascotAction, MascotAppearance, MascotOutfit, Notice, Origin, Outcome,
+    VoicePhase,
 };
 pub use id::{DeviceId, InstanceId, PointId};
 pub use model::{Device, Label, Sample};

@@ -79,6 +79,12 @@ flottant : une carte détachée du bord) et **l'ordre** des onglets (flèches mo
 place d'origine après ceux qu'on a rangés. Retenu par écran (`maison-menu` dans le navigateur) ;
 sans choix, l'écran prend le `menu` de `home.json`, sinon le menu classique à gauche.
 
+La mascotte pixel de Moli accompagne la conversation sur téléphone et dans la bulle.
+Sa bouche suit le niveau sonore de la réponse. Dans les réglages de l’assistant, la
+tenue (classique ou Noël) et la couleur sont communes aux écrans. Les boutons Salto,
+Coucou et Danse déclenchent le même geste court qu’une demande vocale.
+Le dessin partagé se trouve dans `web/src/maison/lib/mascot/`.
+
 ## La mise en page de la maison : `data/home.json`
 
 Servie telle quelle par `/api/home` depuis le dossier de données (`data/home.json`, écrite à

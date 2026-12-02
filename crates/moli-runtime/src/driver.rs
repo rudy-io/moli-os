@@ -252,6 +252,15 @@ impl DriverCtx {
         MediaPublisher(self.hub.clone())
     }
 
+    /// Visual telemetry may describe only an output owned by this driver.
+    pub fn voice_visual_publisher(
+        &self,
+        device: &DeviceId,
+    ) -> Option<crate::voice_visual::Publisher> {
+        self.owns(device)
+            .then(|| crate::voice_visual::Publisher::new(self.hub.clone(), device.clone()))
+    }
+
     /// The home's assistant, for a voice satellite (once the binary set it).
     #[must_use]
     pub fn voice_brain(&self) -> Option<std::sync::Arc<dyn crate::voice::VoiceBrain>> {

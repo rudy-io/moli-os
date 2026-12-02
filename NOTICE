@@ -53,3 +53,13 @@ the message types and field names of the battery's local MQTT link, used by
 crates/moli-jackery/src/wire.rs. No code copied.
 Copyright (c) 2025 Jackery. Licensed under the MIT License; see
 licenses/jackery-MIT.txt.
+
+Optional live aircraft positions come from adsb.lol
+(https://www.adsb.lol/docs/open-data/api), licensed under ODbL 1.0
+(https://opendatacommons.org/licenses/odbl/1-0/). No aircraft database is
+distributed with Moli OS; the live response is transformed in memory.
+Optional flight routes come from adsbdb.com (https://www.adsbdb.com/),
+whose flight route data is credited to David Taylor and Jim Mason.
+Routes are queried for display and cached in memory, never bundled or
+exported as a database. These services' data licenses are separate from
+Moli OS's Apache-2.0 code license.

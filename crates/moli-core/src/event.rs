@@ -80,6 +80,74 @@ pub enum Event {
     Notice {
         notice: Notice,
     },
+    /// Shared appearance of the assistant's mascot.
+    MascotAppearance {
+        #[serde(flatten)]
+        appearance: MascotAppearance,
+    },
+    /// A live gesture on a screen. The id only identifies this event.
+    MascotAction {
+        id: String,
+        action: MascotAction,
+        ts: u64,
+    },
+    /// Ephemeral, quantised output-audio energy. Never persisted or replayed.
+    /// `clip` is unrelated to media URLs and confers no access to a recording.
+    VoiceVisual {
+        device: DeviceId,
+        clip: String,
+        phase: VoicePhase,
+        ts: u64,
+        offset_ms: u32,
+        step_ms: u32,
+        levels: Vec<u8>,
+        complete: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MascotOutfit {
+    #[default]
+    Classic,
+    Christmas,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MascotAccent {
+    #[default]
+    Amber,
+    Blue,
+    Mint,
+    Rose,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MascotAppearance {
+    pub outfit: MascotOutfit,
+    pub accent: MascotAccent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MascotAction {
+    Flip,
+    Wave,
+    Dance,
+}
+
+impl MascotAction {
+    pub const ALL: [Self; 3] = [Self::Flip, Self::Wave, Self::Dance];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoicePhase {
+    Audio,
+    Playing,
+    Stopped,
 }
 
 /// A message shown in the dashboard.

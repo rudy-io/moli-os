@@ -13,6 +13,7 @@ use moli_core::{DeviceId, Value};
 use moli_runtime::DriverCtx;
 use moli_runtime::media::Image;
 use moli_runtime::voice::{Answer, Said, Speaker, VoiceBrain};
+use moli_runtime::voice_visual::VoiceVisual;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -98,6 +99,8 @@ pub(crate) struct Voice {
     /// new request makes the old ones stale).
     generation: u64,
     thoughts_tx: mpsc::Sender<(u64, Thought)>,
+    visual: Option<VoiceVisual>,
+    media_state: u64,
 }
 
 /// Where the thinking task's steps arrive (kept apart: the session waits on it).
@@ -126,6 +129,8 @@ impl Voice {
             closing: false,
             generation: 0,
             thoughts_tx,
+            visual: None,
+            media_state: 0,
         };
         (voice, thoughts)
     }
@@ -156,6 +161,7 @@ impl Voice {
         request: &VoiceRequest,
     ) -> Sent {
         self.generation += 1;
+        self.stop_visual();
         if !request.start {
             self.forget();
             Self::state(ctx, id, "idle");
@@ -383,16 +389,17 @@ impl Voice {
         reply: &str,
         closes: bool,
     ) -> Sent {
-        let url = match (ctx.voice_brain(), &self.media_base) {
+        let announcement = match (ctx.voice_brain(), &self.media_base) {
             // TTS_END uses the firmware's announcement player too;
             // a conversation does not give it a separate WAV decoder.
-            (Some(brain), Some(base)) => brain.announcement_url(base, reply),
+            (Some(brain), Some(base)) => brain.announcement_for(base, reply, id),
             _ => None,
         };
-        let Some(url) = url else {
+        let Some(announcement) = announcement else {
             return self.fail(ctx, id, tx, "no voice for the answer").await;
         };
-        self.answered(ctx, id, tx, &url, closes).await
+        self.set_visual(announcement.visual);
+        self.answered(ctx, id, tx, &announcement.url, closes).await
     }
 
     /// The device plays `url` (the answer, or a silence once a speaker said
@@ -431,6 +438,7 @@ impl Voice {
 
     /// The answer (or the chime) has played.
     pub(crate) fn on_played(&mut self, ctx: &DriverCtx, id: &DeviceId) {
+        self.stop_visual();
         if self.continuing.is_some() {
             // The device asks to listen again now, or the conversation is over.
             self.continuing = Some(Instant::now() + CONTINUE_WAIT);
@@ -538,11 +546,45 @@ impl Voice {
     }
 
     fn forget(&mut self) {
+        self.stop_visual();
         self.run = None;
         self.spoken_by_speaker = None;
         self.continuing = None;
         self.closing = false;
         self.conversation.clear();
+    }
+
+    pub(crate) fn set_visual(&mut self, visual: Option<VoiceVisual>) {
+        self.stop_visual();
+        self.visual = visual;
+    }
+
+    fn stop_visual(&mut self) {
+        if let Some(visual) = self.visual.take() {
+            visual.stop();
+        }
+    }
+
+    /// An actual player transition, independent of the conversation's
+    /// `speaking` state. ESPHome reports its pipeline state, not DAC position.
+    pub(crate) fn on_player_visual(&mut self, state: u64) {
+        let previous = self.media_state;
+        self.media_state = state;
+        // Announcing (4) is distinct from music (2): an announcement may
+        // interrupt music, then return to it without an idle state in between.
+        if (state == 4 && previous != 4) || (state == 2 && !matches!(previous, 2 | 4)) {
+            if let Some(visual) = &self.visual {
+                visual.playing();
+            }
+        } else if (previous == 4 && state != 4) || (previous == 2 && state != 2) {
+            self.stop_visual();
+        }
+    }
+}
+
+impl Drop for Voice {
+    fn drop(&mut self) {
+        self.stop_visual();
     }
 }
 

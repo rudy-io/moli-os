@@ -6,7 +6,10 @@
 //!   the next day (wind, clouds, rain, Open-Meteo again), and the land under
 //!   it (the public « Terrain Tiles » of elevations, Terrarium PNG), from
 //!   which the dashboard draws its own map: relief, clouds, rain and the
-//!   wind flowing.
+//!   wind flowing;
+//! - the planes in the sky over that map, when someone asks to see them
+//!   (adsb.lol, the community's open ADS-B feed), and where a flight comes
+//!   from and goes to (adsbdb.com).
 //!
 //! Nothing is fetched until someone looks, then it is kept a while: a wall
 //! of tablets costs the services one request. The land never changes: asked
@@ -49,6 +52,18 @@ pub const WEATHER_GRID: [usize; 2] = [12, 9];
 const MAP_HOURS: u32 = 24;
 const KM_PER_DEGREE: f64 = 111.32;
 
+const PLANES_HOST: &str = "api.adsb.lol";
+/// Keyless adsb.lol access allows 500 requests/day/IP. Three minutes keeps
+/// one continuously viewed installation below that budget (480/day).
+const PLANES_KEEP: Duration = Duration::from_secs(180);
+const MAX_PLANES: usize = 4 * 1024 * 1024;
+const ROUTE_HOST: &str = "api.adsbdb.com";
+const MAX_ROUTE: usize = 64 * 1024;
+/// Flights whose route is remembered (the same ones pass every day).
+const ROUTES_KEPT: usize = 512;
+const KM_PER_NAUTICAL_MILE: f64 = 1.852;
+const METRES_PER_FOOT: f64 = 0.3048;
+
 #[derive(Clone, Debug)]
 pub struct Weather(Arc<Inner>);
 
@@ -62,6 +77,15 @@ struct Inner {
     forecast: Mutex<Option<(Instant, Json)>>,
     map: Mutex<Option<(Instant, Json)>>,
     land: Mutex<Land>,
+    planes: Mutex<Option<(Instant, Json)>>,
+    /// Call sign → route (null when the service knows none).
+    routes: Mutex<Routes>,
+}
+
+#[derive(Debug, Default)]
+struct Routes {
+    values: BTreeMap<String, Json>,
+    next_try: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -180,6 +204,8 @@ impl Weather {
             forecast: Mutex::new(None),
             map: Mutex::new(None),
             land: Mutex::new(Land::default()),
+            planes: Mutex::new(None),
+            routes: Mutex::new(Routes::default()),
         }))
     }
 
@@ -220,6 +246,7 @@ impl Weather {
     pub async fn forget(&self) {
         *self.0.forecast.lock().await = None;
         *self.0.map.lock().await = None;
+        *self.0.planes.lock().await = None;
     }
 
     /// The next 24 hours (hour by hour) and the next 7 days, as Open-Meteo's
@@ -253,6 +280,65 @@ impl Weather {
         }))
     }
 
+    /// The planes flying over the map right now: where each one is on it
+    /// (0..1 from the left, from the top), its heading, height and speed.
+    /// Asked only when someone looks, around the map's centre (a rounded
+    /// point, like the weather), never more than once every three minutes.
+    pub async fn planes(&self) -> anyhow::Result<Json> {
+        let (latitude, longitude) = self.position().ok_or(Unplaced)?;
+        let area = Area::around(latitude, longitude);
+        let mut slot = self.0.planes.lock().await;
+        if let Some((at, json)) = slot.as_ref()
+            && at.elapsed() < PLANES_KEEP
+        {
+            anyhow::ensure!(!json.is_null(), "aircraft feed temporarily unavailable");
+            return Ok(json.clone());
+        }
+        // Old planes are worse than none: a failure is said, not papered over.
+        // A failure also occupies the retry window, so concurrent screens
+        // cannot turn an upstream outage into a burst of retries.
+        let planes = match fetch_planes(area).await {
+            Ok(planes) => planes,
+            Err(error) => {
+                *slot = Some((Instant::now(), Json::Null));
+                return Err(error);
+            }
+        };
+        *slot = Some((Instant::now(), planes.clone()));
+        Ok(planes)
+    }
+
+    /// Where a flight comes from and goes to, by its call sign (null when
+    /// nobody knows): asked once, remembered.
+    pub async fn flight_route(&self, call: &str) -> anyhow::Result<Json> {
+        let call = call.trim().to_ascii_uppercase();
+        anyhow::ensure!(
+            (2..=8).contains(&call.len()) && call.bytes().all(|b| b.is_ascii_alphanumeric()),
+            "not a call sign"
+        );
+        let mut routes = self.0.routes.lock().await;
+        if let Some(route) = routes.values.get(&call) {
+            return Ok(route.clone());
+        }
+        anyhow::ensure!(
+            routes.next_try.is_none_or(|at| Instant::now() >= at),
+            "flight routes temporarily unavailable"
+        );
+        // Bound misses across different callsigns too; cached answers are free.
+        routes.next_try = Some(Instant::now() + Duration::from_secs(2));
+        let route = match fetch_route(&call).await {
+            Ok(route) => route,
+            Err(error) => {
+                routes.next_try = Some(Instant::now() + Duration::from_secs(60));
+                return Err(error);
+            }
+        };
+        if routes.values.len() >= ROUTES_KEPT {
+            routes.values.clear();
+        }
+        routes.values.insert(call, route.clone());
+        Ok(route)
+    }
     /// One land tile of the map (PNG), only those of the house's area.
     pub async fn land_tile(&self, z: u32, x: u32, y: u32) -> Option<Bytes> {
         if z != LAND_ZOOM {
@@ -446,9 +532,152 @@ async fn fetch_map(area: Area) -> anyhow::Result<Json> {
     }))
 }
 
+/// The planes inside the area, from the open feed's answer (readsb's
+/// columns: feet, knots, feet a minute) to the map's own units.
+fn planes_of(answer: &Json, area: &Area) -> Vec<Json> {
+    let text = |v: &Json| {
+        v.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    answer["ac"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|p| {
+            let (lat, lon) = (p["lat"].as_f64()?, p["lon"].as_f64()?);
+            let x = (lon - area.west) / (area.east - area.west);
+            let y = (area.north - lat) / (area.north - area.south);
+            if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+                return None;
+            }
+            // « ground » instead of a number: taxiing, of no interest in the sky.
+            let feet = p["alt_baro"].as_f64().or_else(|| p["alt_geom"].as_f64())?;
+            Some(json!({
+                "id": p["hex"].as_str()?,
+                "call": text(&p["flight"]),
+                "reg": text(&p["r"]),
+                "type": text(&p["t"]),
+                "x": (x * 10_000.0).round() / 10_000.0,
+                "y": (y * 10_000.0).round() / 10_000.0,
+                "track": p["track"].as_f64().map(f64::round),
+                "altitude": (feet * METRES_PER_FOOT / 10.0).round() * 10.0,
+                "speed": p["gs"].as_f64().map(|kt| (kt * KM_PER_NAUTICAL_MILE).round()),
+                // Metres a second, up or down.
+                "climb": p["baro_rate"].as_f64().map(|fpm| round1(fpm * METRES_PER_FOOT / 60.0)),
+            }))
+        })
+        .collect()
+}
+
+async fn fetch_planes(area: Area) -> anyhow::Result<Json> {
+    let latitude = f64::midpoint(area.south, area.north);
+    let longitude = f64::midpoint(area.west, area.east);
+    // The circle that holds the whole map.
+    let radius = (MAP_WIDTH_KM.hypot(MAP_HEIGHT_KM) / 2.0 / KM_PER_NAUTICAL_MILE).ceil();
+    let path = format!("/v2/lat/{latitude:.1}/lon/{longitude:.1}/dist/{radius:.0}");
+    let answer: Json = serde_json::from_slice(&get(PLANES_HOST, &path, MAX_PLANES).await?)?;
+    anyhow::ensure!(answer["ac"].is_array(), "{PLANES_HOST}: no planes");
+    Ok(json!({ "planes": planes_of(&answer, &area) }))
+}
+
+/// An airport as the dashboard shows it.
+fn airport(a: &Json) -> Json {
+    json!({ "code": a["iata_code"], "name": a["name"], "city": a["municipality"], "country": a["country_name"] })
+}
+
+async fn fetch_route(call: &str) -> anyhow::Result<Json> {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/v0/callsign/{call}"))
+        .body(Full::new(Bytes::new()))?;
+    let (status, body) = moli_net::web(ROUTE_HOST, 443, true, request, LIMIT, MAX_ROUTE).await?;
+    // Unknown flights are an answer, not a failure.
+    if status.as_u16() == 404 {
+        return Ok(Json::Null);
+    }
+    anyhow::ensure!(
+        status.is_success(),
+        "{ROUTE_HOST}: HTTP {}",
+        status.as_u16()
+    );
+    let answer: Json = serde_json::from_slice(&body)?;
+    let route = &answer["response"]["flightroute"];
+    if !route.is_object() {
+        return Ok(Json::Null);
+    }
+    Ok(json!({
+        "airline": route["airline"]["name"],
+        "from": airport(&route["origin"]),
+        "to": airport(&route["destination"]),
+    }))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn planes_outside_the_map_or_on_the_ground_are_left_out() {
+        let area = Area::around(48.86, 2.33);
+        let answer = json!({ "ac": [
+            { "hex": "aaaaaa", "flight": "TEST123 ", "lat": 48.86, "lon": 2.33, "alt_baro": 10000, "gs": 100, "track": 90.4, "baro_rate": -600 },
+            { "hex": "bbbbbb", "lat": 60.0, "lon": 2.33, "alt_baro": 10000 },
+            { "hex": "cccccc", "lat": 48.9, "lon": 2.4, "alt_baro": "ground" },
+            { "hex": "dddddd", "alt_baro": 3000 },
+        ] });
+        let planes = planes_of(&answer, &area);
+        assert_eq!(planes.len(), 1);
+        let p = &planes[0];
+        assert_eq!(p["id"], "aaaaaa");
+        assert_eq!(p["call"], "TEST123");
+        assert_eq!(p["altitude"], 3050.0);
+        assert_eq!(p["speed"], 185.0);
+        assert_eq!(p["track"], 90.0);
+        assert_eq!(p["climb"], -3.0);
+        let (x, y) = (p["x"].as_f64().unwrap(), p["y"].as_f64().unwrap());
+        assert!((x - area.house[0]).abs() < 0.001 && (y - area.house[1]).abs() < 0.001);
+    }
+
+    #[tokio::test]
+    async fn a_failed_aircraft_fetch_holds_the_retry_window() {
+        let weather = Weather::new(48.86, 2.33, None);
+        *weather.0.planes.lock().await = Some((Instant::now(), Json::Null));
+        for _ in 0..3 {
+            let error = weather.planes().await.unwrap_err();
+            assert_eq!(error.to_string(), "aircraft feed temporarily unavailable");
+        }
+    }
+
+    #[tokio::test]
+    async fn route_backoff_is_shared_across_callsigns_but_kept_answers_still_work() {
+        let weather = Weather::new(48.86, 2.33, None);
+        {
+            let mut routes = weather.0.routes.lock().await;
+            routes.next_try = Some(Instant::now() + Duration::from_secs(60));
+            routes
+                .values
+                .insert("KNOWN1".into(), json!({"airline":"Example"}));
+        }
+        for call in ["TEST1", "TEST2", "TEST1"] {
+            assert_eq!(
+                weather.flight_route(call).await.unwrap_err().to_string(),
+                "flight routes temporarily unavailable"
+            );
+        }
+        assert_eq!(
+            weather.flight_route("KNOWN1").await.unwrap()["airline"],
+            "Example"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_call_sign_that_is_not_one_is_refused_before_any_request() {
+        let weather = Weather::new(48.86, 2.33, None);
+        assert!(weather.flight_route("../x").await.is_err());
+        assert!(weather.flight_route("").await.is_err());
+    }
 
     #[tokio::test]
     async fn refreshing_forgets_what_is_kept_so_the_next_look_asks_again() {
