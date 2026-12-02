@@ -1283,6 +1283,196 @@ impl Live {
     }
 }
 
+#[tokio::test]
+async fn mascot_appearance_is_persisted_and_sent_after_the_snapshot() {
+    const PATH: &str = "/api/assistant/mascot";
+    let dir = std::env::temp_dir().join(format!("moli-mascot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let prefs_file = dir.join("assistant.json");
+    std::fs::write(
+        &prefs_file,
+        br#"{"voice":"nova","style":"doux","pace":"normal"}"#,
+    )
+    .unwrap();
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    let assistant = mascot_assistant(&hub);
+    assistant.load_voice_prefs(prefs_file.clone());
+    let addr = serve(
+        &hub,
+        &moli_api::Options {
+            assistant: Some(assistant.clone()),
+            ..moli_api::Options::default()
+        },
+    )
+    .await;
+    let (status, body) = request(&addr, "GET", PATH, None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Json>(&body).unwrap(),
+        json!({"outfit":"classic","accent":"amber"})
+    );
+    let patch = json!({"outfit":"christmas"});
+    let (_, mut household) = live(&addr, "/api/events", "").await;
+    assert_eq!(household.next().await.0, "snapshot");
+    assert_eq!(
+        household.next().await,
+        (
+            "event".into(),
+            json!({"type":"mascot_appearance","outfit":"classic","accent":"amber"})
+        )
+    );
+    let (status, body) = request(&addr, "PUT", PATH, Some(&patch)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        household.next().await,
+        (
+            "event".into(),
+            json!({"type":"mascot_appearance","outfit":"christmas","accent":"amber"})
+        )
+    );
+    assistant
+        .set_voice_prefs(Some("sage"), None, None)
+        .await
+        .unwrap();
+    let stored: Json = serde_json::from_slice(&std::fs::read(&prefs_file).unwrap()).unwrap();
+    assert_eq!(stored["voice"], "sage");
+    assert_eq!(stored["style"], "doux");
+    assert_eq!(stored["pace"], "normal");
+    let restarted = mascot_assistant(&hub);
+    restarted.load_voice_prefs(prefs_file);
+    assert_eq!(restarted.settings()["voice"], "sage");
+    let restarted_addr = serve(
+        &hub,
+        &moli_api::Options {
+            assistant: Some(restarted),
+            ..moli_api::Options::default()
+        },
+    )
+    .await;
+    let (_, mut household) = live(&restarted_addr, "/api/events", "").await;
+    assert_eq!(household.next().await.0, "snapshot");
+    assert_eq!(
+        household.next().await,
+        (
+            "event".into(),
+            json!({"type":"mascot_appearance","outfit":"christmas","accent":"amber"})
+        )
+    );
+    for patch in [
+        json!({"outfit":"summer"}),
+        json!({"color":"rose"}),
+        json!({"accent":null}),
+        json!(["classic", "amber"]),
+    ] {
+        let (status, body) = request(&addr, "PUT", PATH, Some(&patch)).await;
+        assert_eq!(status, 422, "{patch}: {body}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn mascot_assistant(hub: &Hub) -> moli_assistant::Assistant {
+    moli_assistant::Assistant::new(
+        hub.clone(),
+        None,
+        None,
+        None,
+        serde_json::from_value(json!({})).unwrap(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn mascot_actions_are_validated_throttled_and_never_replayed() {
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    let assistant = mascot_assistant(&hub);
+    let addr = serve(
+        &hub,
+        &moli_api::Options {
+            assistant: Some(assistant),
+            ..moli_api::Options::default()
+        },
+    )
+    .await;
+    let (_, mut stream) = live(&addr, "/api/events", "").await;
+    assert_eq!(stream.next().await.0, "snapshot");
+    assert_eq!(stream.next().await.1["type"], "mascot_appearance");
+    let path = "/api/assistant/mascot/action";
+    for patch in [
+        json!({"action":"fly"}),
+        json!({"action":"wave", "url":"https://example.com"}),
+        json!(["wave"]),
+    ] {
+        assert_eq!(request(&addr, "POST", path, Some(&patch)).await.0, 422);
+    }
+    let action = json!({"action":"flip"});
+    let mut raw = hub.subscribe();
+    assert_eq!(request(&addr, "POST", path, Some(&action)).await.0, 204);
+    let (kind, event) = stream.next().await;
+    assert_eq!(kind, "event");
+    assert_eq!(event["type"], "mascot_action");
+    assert_eq!(event["action"], "flip");
+    assert!(!event["id"].as_str().unwrap().is_empty());
+    assert!(event["ts"].as_u64().unwrap().abs_diff(moli_core::now_ms()) < 5_000);
+    assert_eq!(event.as_object().unwrap().len(), 4);
+    assert_eq!(request(&addr, "POST", path, Some(&action)).await.0, 429);
+    assert_eq!(
+        serde_json::to_value(raw.try_recv().unwrap()).unwrap(),
+        event
+    );
+    assert!(raw.try_recv().is_err());
+    drop(stream);
+    let (_, mut stream) = live(&addr, "/api/events", "Last-Event-ID: previous\r\n").await;
+    let (kind, snapshot) = stream.next().await;
+    assert_eq!(kind, "snapshot");
+    assert!(snapshot.get("mascot_action").is_none());
+    assert_eq!(stream.next().await.1["type"], "mascot_appearance");
+    hub.mascot_appearance_changed(moli_core::MascotAppearance::default());
+    assert_eq!(stream.next().await.1["type"], "mascot_appearance");
+}
+
+#[tokio::test]
+async fn guests_cannot_access_the_mascot() {
+    const PATH: &str = "/api/assistant/mascot";
+    let house = guest_house("mascot-guest", |_| {}).await;
+    for (method, path, body) in [
+        ("GET", PATH, None),
+        ("PUT", PATH, Some(json!({"accent":"mint"}))),
+        (
+            "POST",
+            "/api/assistant/mascot/action",
+            Some(json!({"action":"flip"})),
+        ),
+    ] {
+        assert_eq!(
+            request_with(&house.addr, method, path, body.as_ref(), &house.guest)
+                .await
+                .0,
+            403
+        );
+    }
+    let (status, mut guest) = live(&house.addr, "/api/events", &house.guest).await;
+    assert_eq!(status, 200);
+    assert_eq!(guest.next().await.0, "snapshot");
+    house
+        .hub
+        .mascot_appearance_changed(moli_core::MascotAppearance::default());
+    house
+        .hub
+        .mascot_action("opaque".into(), moli_core::MascotAction::Wave);
+    house
+        .hub
+        .command(
+            &"fake:lamp/state".into(),
+            Value::Bool(true),
+            moli_core::Origin::Ui,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(guest.next().await.1["type"], "state");
+    let _ = std::fs::remove_dir_all(&house.dir);
+}
+
 /// The live stream of a guest: its rooms' devices and changes, never the
 /// house's journal; a device moved into its room comes with a new snapshot.
 #[tokio::test]

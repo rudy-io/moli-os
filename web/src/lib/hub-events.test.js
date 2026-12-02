@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 let vite, hub, source;
 const original=new Map(['document','EventSource','fetch','setInterval'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
 before(async()=>{
-  globalThis.document={querySelector:()=>null,documentElement:{}};
+  globalThis.document={querySelector:()=>null,documentElement:{},addEventListener:()=>{}};
   globalThis.EventSource=class {
     listeners=new Map();
     constructor(url) {assert.equal(url,'/api/events');source=this;}

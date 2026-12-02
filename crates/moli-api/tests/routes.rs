@@ -176,6 +176,9 @@ async fn every_route_is_listed_and_holds_its_level() {
             "public" => outside != 403,
             "foyer" => outside == 403,
             "humain" => outside == 403 && household == 403,
+            "jeton" => {
+                [401, 403, 404, 503].contains(&outside) && [401, 403, 404, 503].contains(&household)
+            }
             other => panic!("routes.txt: unknown level {other:?} for {method} {path}"),
         };
         if !ok {

@@ -38,6 +38,10 @@ Measured on 2026-10-04, next to a real Home Assistant on the same machine
 - **Automations**: graphs drawn in a visual editor or by Moli, run by a deterministic engine,
   never active until a human validates the exact version.
 - **Mobile app** (`mobile/`, Expo): the dashboard, notifications, the phone as a sensor.
+- **Android companions**: [Moli TV](companions/tv/README.en.md), a read-only
+  screensaver with photos, floor plan, energy and voice animation; [Moli Auto](companions/auto/README.md),
+  a configurable car launcher with vehicle telemetry and explicitly shared house controls.
+  Both start without household data and include an offline synthetic demo.
 - **Surfaces**, one port: REST, server-sent events, **MCP** (streamable HTTP). Host
   allowlist on every route.
 

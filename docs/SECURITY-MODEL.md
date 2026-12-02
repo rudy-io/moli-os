@@ -57,6 +57,23 @@ qu'un intermédiaire lui passe en clair.
 | I9 | **Surface minimale** : Moli n'écoute jamais Internet directement ; garde `Host` sur toutes les routes (un nom que la maison n'a pas déclaré est refusé : le DNS rebinding passe par un nom, jamais par une IP) ; une écriture qu'un navigateur envoie depuis un autre site (`Origin`, `Sec-Fetch-Site`) est refusée. Le réseau de la maison fait confiance au tableau de bord, pas à toute page que ses navigateurs ouvrent (`crates/moli-api/src/guard.rs`, [api.md § 1.2](components/api.md)). | Garde `Host` : `foreign_host_is_rejected_everywhere` et tests de `guard.rs` ; écoute publique refusée : étape 2. |
 | I10 | **Révocable et limité dans le temps** : chaque session et chaque appareil, seul ou tous ensemble. | Sessions PIN de 30 jours (existant) ; par appareil : étape 3. |
 
+### Véhicules : jeton dédié, droits explicites, budgets séparés
+
+Le jeton d'un véhicule (seul son SHA-256 est configuré) ouvre uniquement ses envois Torque,
+son tableau de bord et les actions fixes que le propriétaire a déclarées. Il ne donne ni accès
+aux autres véhicules, ni au carnet complet, ni aux routes générales de la maison. Les actions
+passent par le hub avec `Origin::Household` : pièces protégées, appareils protégés et mode PIN
+restent sous la garde. Retirer ou remplacer le hash, puis redémarrer, révoque le jeton.
+
+Les quotas des véhicules authentifiés sont séparés de ceux des jetons refusés ; plusieurs
+voitures sur une même connexion gardent chacune leur budget. Les envois GET et POST partagent
+le même quota. Les horodatages des relevés sont contrôlés, et le dernier horodatage accepté
+est conservé avec le kilométrage pour ne pas recompter un lot après un redémarrage.
+
+Preuves : `crates/moli-api/tests/vehicles.rs` (jetons, périmètre, quotas, garde) et
+`crates/moli-vehicles/src/lib.rs` (rejeux, carnet et calcul des distances).
+Le jeton est dans l'URL pour Torque : le proxy ne doit pas journaliser ces URL complètes.
+
 ### TaHoma cloud : observation privée et déconnexion
 
 Les routes du complément cloud exigent un propriétaire authentifié ; elles restent classées

@@ -1231,7 +1231,9 @@ async fn dropping(regulation: &str, tune: impl FnOnce(&mut Heating)) -> (Hub, Ca
 #[tokio::test]
 async fn a_fast_fall_is_an_open_window_until_the_room_warms_again() {
     for (regulation, heating) in [("shift", 22.0), ("force", 26.0)] {
-        let (hub, cancel) = dropping(regulation, |_| {}).await;
+        // Recovery must come from warming, not a 600 ms timeout under test load.
+        // The maximum duration and cooldown are exercised separately below.
+        let (hub, cancel) = dropping(regulation, |h| h.minute = Duration::from_secs(1)).await;
         let opening = "chauffage:bureau/opening";
         until(&hub, "vannes:v/sp", heating).await;
         until_bool(&hub, "chauffage:bureau/heat_demand", true).await;

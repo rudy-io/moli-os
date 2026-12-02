@@ -1663,6 +1663,7 @@ dependencies = [
  "moli-overkiz",
  "moli-phones",
  "moli-runtime",
+ "moli-vehicles",
  "moli-weather",
  "ring",
  "rmcp",
@@ -2339,6 +2340,7 @@ dependencies = [
  "moli-tapo",
  "moli-telegram",
  "moli-tuya",
+ "moli-vehicles",
  "moli-vicare",
  "moli-voltalis",
  "moli-weather",
@@ -2731,6 +2733,23 @@ dependencies = [
  "serde_json",
  "socket2",
  "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "moli-vehicles"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff 0.2.46",
+ "moli-core",
+ "moli-i18n",
+ "moli-runtime",
+ "ring",
+ "serde",
+ "serde_json",
  "tokio",
  "tokio-util",
  "tracing",

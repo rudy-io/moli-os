@@ -1,3 +1,4 @@
+import { receiveAppearance, receiveGesture, resetGesture } from '../maison/lib/mascot/store.svelte.js';
 import { setLanguage, t } from './i18n.svelte.js';
 import { applyDriverStatus, applyDriverRegistration, applyDriverUnregistration } from './driver-status.js';
 
@@ -124,6 +125,12 @@ function applyEvent(e) {
       applyDriverStatus(hub.drivers, e);
       break;
     }
+    case 'mascot_appearance':
+      receiveAppearance(e);
+      break;
+    case 'mascot_action':
+      receiveGesture(e);
+      break;
     case 'journal':
       mergeJournal([e.entry]);
       break;
@@ -162,16 +169,23 @@ let linked = false;
 export function connect() {
   if (linked) return;
   linked = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetGesture();
+  });
   const source = new EventSource('/api/events');
   // Every snapshot (first connection, reconnection, catch-up after lag)
   // may follow a gap: reload the journal too.
   source.addEventListener('snapshot', (m) => {
+    resetGesture();
     hub.connected = true;
     applySnapshot(JSON.parse(m.data));
     loadJournal();
   });
   source.addEventListener('event', (m) => applyEvent(JSON.parse(m.data)));
-  source.onerror = () => (hub.connected = false); // EventSource reconnects on its own
+  source.onerror = () => {
+    resetGesture();
+    hub.connected = false;
+  }; // EventSource reconnects on its own
 
   const refresh = async () => {
     try {

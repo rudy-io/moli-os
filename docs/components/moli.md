@@ -317,6 +317,13 @@ masqué raccroche.
   `rapide` (1,2, le défaut de `speech_speed`), `tres_rapide` (1,4). Gardés dans
   `data/assistant.json` ; sans ce fichier, `speech_voice`/`speech_style` de `moli.toml`.
   ▶ à côté de chaque voix pour l'écouter.
+- **Mascotte** : `GET|PUT /api/assistant/mascot` choisit la tenue et l'accent de couleur
+  pour les écrans du foyer. Les préférences sont enregistrées dans `data/assistant.json`
+  avec celles de la voix. L'outil `mascot_action` et `POST /api/assistant/mascot/action`
+  déclenchent un salto, un coucou ou une danse à l'écran, à raison d'un geste toutes
+  les 2,5 secondes au plus, toutes sources confondues. Un fournisseur au contrat figé
+  conserve son schéma : Moli traite les demandes directes comme « Fais un salto »
+  localement. [Contrat REST et SSE](api.md#3-sse).
 - **Moli toujours présent** : sans `[assistant]` dans `moli.toml`, il démarre avec ses
   défauts et attend une clé (nouvelle installation).
 
@@ -344,6 +351,14 @@ le carillon avec un véritable décodeur FLAC.
 Un journal `voice spoken` ne prouve pas que le haut-parleur a joué la phrase : il est
 aussi émis lorsque le destinataire ferme le flux. La validation physique demande de
 vérifier la lecture sur le boîtier, après les tests de protocole et de format.
+
+`VoiceBrain::announcement_for` associe désormais le média préparé à un appareil
+de sortie et à un identifiant visuel sans droit de téléchargement. Sa méthode
+par défaut conserve la compatibilité des autres implémentations du cerveau.
+Le PCM de sortie alimente une enveloppe temporaire `voice_visual` destinée aux
+écrans : elle n'est ni une transcription ni un enregistrement. La production du
+son ne signale jamais le début de lecture. Les événements et les limites de
+synchronisation sont décrits dans [satellite-vocal.md](satellite-vocal.md#animation-vocale-des-écrans).
 
 ## Côté dashboard
 

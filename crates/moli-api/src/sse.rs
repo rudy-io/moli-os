@@ -23,6 +23,7 @@ use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 
+use crate::assistant::Moli;
 use crate::caller::Caller;
 use crate::people::PersonRef;
 
@@ -88,6 +89,7 @@ pub(crate) async fn events(
     State(hub): State<Hub>,
     Extension(shutdown): Extension<CancellationToken>,
     Extension(streams): Extension<Streams>,
+    Extension(Moli(moli)): Extension<Moli>,
     caller: Caller,
 ) -> Response {
     let Some(seat) = streams.take(&caller.key) else {
@@ -100,34 +102,54 @@ pub(crate) async fn events(
     };
     // Subscribe before the snapshot: nothing can fall between the two.
     let rx = hub.subscribe();
-    let first = view.snapshot(&hub);
+    let first = view.snapshot(&hub, moli.as_ref());
     // The seat goes with the stream, and comes back when it ends.
-    let state = (hub, rx, view, seat);
-    let rest = stream::unfold(state, |(hub, mut rx, mut view, seat)| async move {
-        let event = loop {
+    let state = (hub, rx, view, seat, moli);
+    let rest = stream::unfold(state, |(hub, mut rx, mut view, seat, moli)| async move {
+        let events = loop {
             match rx.recv().await {
                 Ok(event) => match view.pass(&hub, &event) {
                     Pass::Event => {
-                        break SseEvent::default().event("event").json_data(&event).ok()?;
+                        // Read the latest appearance so a save queued while taking
+                        // the first snapshot cannot overwrite a newer appearance.
+                        let event = if matches!(event, Event::MascotAppearance { .. }) {
+                            let Some(appearance) = moli.as_ref().and_then(appearance_event) else {
+                                continue;
+                            };
+                            appearance
+                        } else {
+                            SseEvent::default().event("event").json_data(&event).ok()?
+                        };
+                        break [Some(event), None];
                     }
-                    Pass::Snapshot => break view.snapshot(&hub),
+                    Pass::Snapshot => break view.snapshot(&hub, moli.as_ref()),
                     Pass::Drop => {}
                 },
                 Err(RecvError::Lagged(missed)) => {
                     tracing::debug!(missed, "sse subscriber lagged, resending snapshot");
-                    break view.snapshot(&hub);
+                    break view.snapshot(&hub, moli.as_ref());
                 }
                 Err(RecvError::Closed) => return None,
             }
         };
-        Some((Ok::<_, Infallible>(event), (hub, rx, view, seat)))
+        Some((events, (hub, rx, view, seat, moli)))
     });
-    let stream = stream::once(async { Ok(first) })
+    let stream = stream::once(async { first })
         .chain(rest)
+        .flat_map(|events| stream::iter(events.into_iter().flatten().map(Ok::<_, Infallible>)))
         .take_until(shutdown.cancelled_owned());
     Sse::new(stream)
         .keep_alive(KeepAlive::default())
         .into_response()
+}
+
+fn appearance_event(moli: &moli_assistant::Assistant) -> Option<SseEvent> {
+    SseEvent::default()
+        .event("event")
+        .json_data(Event::MascotAppearance {
+            appearance: moli.mascot_appearance(),
+        })
+        .ok()
 }
 
 /// What one subscriber may see: the whole house, or a guest's rooms.
@@ -148,7 +170,11 @@ enum Pass {
 }
 
 impl View {
-    fn snapshot(&mut self, hub: &Hub) -> SseEvent {
+    fn snapshot(
+        &mut self,
+        hub: &Hub,
+        moli: Option<&moli_assistant::Assistant>,
+    ) -> [Option<SseEvent>; 2] {
         let snapshot = match &self.guest {
             Some(guest) => {
                 let (snapshot, sight) = guest.guest_view(hub);
@@ -157,10 +183,14 @@ impl View {
             }
             None => hub.snapshot(),
         };
-        SseEvent::default()
+        let snapshot = SseEvent::default()
             .event("snapshot")
             .json_data(snapshot)
-            .unwrap_or_else(|_| SseEvent::default().event("error"))
+            .unwrap_or_else(|_| SseEvent::default().event("error"));
+        let appearance = moli
+            .filter(|_| self.guest.is_none())
+            .and_then(appearance_event);
+        [Some(snapshot), appearance]
     }
 
     /// Whether `event` goes to this subscriber.
@@ -171,6 +201,11 @@ impl View {
             return Pass::Drop;
         }
         let Some(guest) = &self.guest else {
+            if let Event::MascotAction { ts, .. } = event
+                && moli_core::now_ms().saturating_sub(*ts) > 5_000
+            {
+                return Pass::Drop;
+            }
             return Pass::Event;
         };
         let (device, moved) = match event {
@@ -194,7 +229,13 @@ impl View {
             | Event::ApprovalResolved { .. }
             | Event::LayoutChanged {} => return Pass::Event,
             // The house's journal and notices are the household's.
-            Event::Journal { .. } | Event::Notice { .. } => return Pass::Drop,
+            Event::Journal { .. }
+            | Event::Notice { .. }
+            | Event::MascotAppearance { .. }
+            | Event::MascotAction { .. }
+            | Event::VoiceVisual { .. } => {
+                return Pass::Drop;
+            }
         };
         // Described anew, moved, gone: what the guest sees may have changed.
         if moved && guest.guest_devices(hub, &hub.snapshot()) != self.sight {
@@ -210,6 +251,64 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::people::Role;
+
+    #[test]
+    fn a_stale_mascot_action_is_dropped_from_a_lagging_stream() {
+        let hub = Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let view = View {
+            asker: "household".into(),
+            guest: None,
+            sight: HashSet::new(),
+        };
+        let action = |ts| Event::MascotAction {
+            id: "opaque".into(),
+            action: moli_core::MascotAction::Wave,
+            ts,
+        };
+        let now = moli_core::now_ms();
+        assert!(matches!(view.pass(&hub, &action(now)), Pass::Event));
+        assert!(matches!(view.pass(&hub, &action(now - 6_000)), Pass::Drop));
+    }
+
+    #[test]
+    fn no_voice_visual_phase_reaches_a_guest_even_for_a_visible_device() {
+        let hub = Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let device = DeviceId::from("voice:test");
+        let household = View {
+            asker: "household".into(),
+            guest: None,
+            sight: HashSet::new(),
+        };
+        let guest = View {
+            asker: "guest".into(),
+            guest: Some(PersonRef {
+                id: "guest".into(),
+                name: "Guest".into(),
+                role: Role::Guest,
+                rooms: vec![],
+            }),
+            sight: HashSet::from([device.clone()]),
+        };
+        for phase in [
+            moli_core::VoicePhase::Audio,
+            moli_core::VoicePhase::Playing,
+            moli_core::VoicePhase::Stopped,
+        ] {
+            let event = Event::VoiceVisual {
+                device: device.clone(),
+                clip: "opaque".into(),
+                phase,
+                ts: 1,
+                offset_ms: 0,
+                step_ms: 40,
+                levels: vec![0, 12],
+                complete: true,
+            };
+            assert!(matches!(household.pass(&hub, &event), Pass::Event));
+            assert!(matches!(guest.pass(&hub, &event), Pass::Drop));
+        }
+    }
 
     #[test]
     fn an_answer_for_one_person_is_shown_to_them_only() {

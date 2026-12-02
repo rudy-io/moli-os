@@ -4,7 +4,7 @@
   import Canvas from './Canvas.svelte';
   import Inspector from './Inspector.svelte';
   import Palette from './Palette.svelte';
-  import Orb from '../moli/Orb.svelte';
+  import Mascot from '../moli/Mascot.svelte';
   import { home, note, relative, clock } from '../lib/home.svelte.js';
   import { api, asHuman, layout, needsLayout, newNode, isTrigger, liveRuns, pending, renamedIn, NODE_W } from '../lib/auto.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
@@ -413,7 +413,7 @@
             onclose={() => (selected = null)} />
         {:else}
           <form class="card moli" onsubmit={askMoli}>
-            <div class="moli-head"><Orb size={30} state={thinking ? 'thinking' : 'idle'} /><b>{a.graph.nodes.length ? t('automatismes.editeur.moli_modifier') : t('automatismes.editeur.moli_decrire')}</b></div>
+            <div class="moli-head"><Mascot size={30} state={thinking ? 'thinking' : 'idle'} /><b>{a.graph.nodes.length ? t('automatismes.editeur.moli_modifier') : t('automatismes.editeur.moli_decrire')}</b></div>
             <textarea
               rows="3"
               bind:value={ask}

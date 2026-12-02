@@ -66,6 +66,8 @@ fn budget(method: &Method, path: &str, from_dashboard: bool) -> Option<(&'static
     if path == "/api/session" || path == "/api/session/pin" || path == "/api/session/setup" {
         return Some(("session", 10));
     }
+    // Vehicle routes enforce their budgets after checking the token,
+    // including Torque GET uploads (which write too).
     if path.starts_with("/api/phones/") || path == "/api/mobile/register" {
         return Some(("phone", 20));
     }

@@ -310,6 +310,7 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                 media_base: settings.media_base.clone(),
                 pin: speaker_pin(host, ctx).await,
                 publisher: ctx.media_publisher(),
+                visual: ctx.voice_visual_publisher(&id),
             },
             settings.speech(),
             settings.volume,

@@ -29,7 +29,7 @@
   import Automatismes from './pages/Automatismes.svelte';
   import Systeme from './pages/Systeme.svelte';
   import Parler from './pages/Parler.svelte';
-  import Orb from './moli/Orb.svelte';
+  import Mascot from './moli/Mascot.svelte';
   import { moli } from './lib/moli.svelte.js';
   import { airzonePresent } from './lib/airzone.js';
   import { printersPresent, camerasUseful, readHidden, toggleHidden, menuTabs } from './lib/tabs.js';
@@ -241,7 +241,7 @@
             title={menu.shape === 'compact' ? (item.name ?? t(item.label)) : undefined}
           >
             <span class="glyph">
-              {#if item.orb}<Orb size={22} state={moli.busy ? 'thinking' : 'idle'} />{:else}<Icon name={item.icon} size={24} />{/if}
+              {#if item.orb}<Mascot size={22} state={moli.busy ? 'thinking' : 'idle'} />{:else}<Icon name={item.icon} size={24} />{/if}
             </span>
             <span class="label">{item.name ?? t(item.label)}</span>
           </a>
@@ -332,7 +332,7 @@
 
   {#if page !== 'moli'}
     <button class="orb" onclick={() => (moliOpen = true)} aria-label={t('commun.demander_moli')}>
-      <Orb size={38} state={moli.busy ? 'thinking' : 'idle'} />
+      <Mascot size={38} state={moli.busy ? 'thinking' : 'idle'} />
       <span class="orb-text">{t('commun.demander_moli')}</span>
     </button>
   {/if}

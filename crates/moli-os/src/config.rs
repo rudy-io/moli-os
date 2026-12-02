@@ -458,6 +458,9 @@ impl Config {
             );
         }
         let mut seen = std::collections::HashSet::new();
+        if self.drivers.iter().filter(|d| d.kind == "vehicles").count() > 1 {
+            bail!("one vehicles driver at most: its vehicles share one gateway and garage book");
+        }
         for driver in &self.drivers {
             if driver.id.is_empty() || driver.id.contains([':', '/']) {
                 bail!(
@@ -589,6 +592,21 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vehicles_have_one_gateway_and_book() {
+        let text = "[[driver]]\nid='cars'\nkind='vehicles'\n";
+        let one: Config = toml::from_str(text).unwrap();
+        one.check().unwrap();
+        let two: Config =
+            toml::from_str(&format!("{text}[[driver]]\nid='other'\nkind='vehicles'\n")).unwrap();
+        assert!(
+            two.check()
+                .unwrap_err()
+                .to_string()
+                .contains("one vehicles driver")
+        );
+    }
 
     #[test]
     fn mcp_tools_switched_off_must_exist() {

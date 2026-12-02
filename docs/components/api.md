@@ -520,6 +520,8 @@ ni second superviseur ni seconde entrée de journal.
 | GET | `/api/energy/series` | libre | `?step=hour\|day\|month` (obligatoire), `count` (défaut 24 / 30 / 12 ; borné 1 → 8 784 / 3 660 / 600) | `Report` `{step, from, to, currency, timezone, meters, buckets:[{start, meters:{<id>:{kwh, cost?}}}]}` | `400` pas invalide ; `404` ; `500` |
 | GET | `/api/weather/forecast` | libre | aucune | Prévisions Open-Meteo (gardées 15 min) : `{timezone, utc_offset_seconds, hourly:{time, temperature_2m, weather_code, precipitation_probability, precipitation, cloud_cover, wind_speed_10m, is_day}, daily:{time, weather_code, temperature_2m_max/min, precipitation_sum, precipitation_probability_max, wind_speed_10m_max, sunrise, sunset}}` : 25 heures, 7 jours | `404` maison sans position ; `502` |
 | GET | `/api/weather/map` | libre | aucune | Carte météo, 400 × 300 km autour de la maison (centre arrondi au dixième de degré) : `{area:{south, west, north, east}, house:[x, y] (0..1), km:[400, 300], weather:{grid:[12, 9], hours, utc_offset_seconds, u, v, cloud, rain}, land:{z, x0, y0, x1, y1}\|null}`. Vent (km/h, est/nord), nuages (%), pluie (mm) en tableaux plats `[heure × points + point]` sur 24 h (Open-Meteo, une requête, gardée 1 h) ; `land` = tuiles d'altitude à lire (null tant qu'elles ne sont pas là) | `404` maison sans position ; `502` |
+| GET | `/api/weather/planes` | le foyer | aucune | `{planes:[{id,call,reg,type,x,y,track,altitude,speed,climb}]}` : positions 0..1 dans la carte, mètres, km/h, m/s ; [adsb.lol](https://www.adsb.lol/docs/open-data/api), ODbL 1.0, cache commun de 3 min même en cas d'erreur (quota sans clé) | `404` maison sans position ; `502` |
+| GET | `/api/weather/planes/{call}/route` | le foyer | aucune | compagnie et aéroports `{airline,from,to}`, ou `null` ; [adsbdb](https://www.adsbdb.com/), cache mémoire borné, aucune base embarquée | `400` indicatif invalide ; `502` |
 | GET | `/api/weather/land/{z}/{x}/{y}.png` | libre | aucune | Une tuile d'altitude (Terrain Tiles, Terrarium : altitude = R·256 + G + B/256 − 32768), seulement celles de la maison, demandées une fois et gardées dans `data/weather-land/` | `404` |
 
 **Assistant (Moli)**
@@ -564,6 +566,14 @@ Limites de `Turn` : 14 derniers messages renvoyés au modèle, 2 000 caractères
 | GET | `/api/automations/runs` | libre | `?automation=<id>&limit=` (défaut 50, max 500) | `[Run]`, plus récente d'abord | `503` |
 | GET | `/api/automations/live` | libre | aucune | flux SSE (§ 3.2) | `503` (dont trop de flux ouverts, § 3.1) |
 
+**Mascotte de l'assistant**
+
+| Méthode | Chemin | Accès | Entrée | Réponse | Erreurs |
+|---|---|---|---|---|---|
+| GET | `/api/assistant/mascot` | le foyer | aucune | `{outfit, accent}` (défaut `classic`, `amber`) | `403` invité ; `503` assistant indisponible |
+| PUT | `/api/assistant/mascot` | le foyer | `{outfit?, accent?}` ; tenue `classic\|christmas`, accent `amber\|blue\|mint\|rose` | les préférences enregistrées | `403` invité ; `422` valeur ou champ inconnu ; `503` assistant indisponible |
+| POST | `/api/assistant/mascot/action` | le foyer | `{action}` ; geste `flip\|wave\|dance` | `204` après émission | `403` invité ; `422` valeur ou champ inconnu ; `429` demande trop rapprochée ; `503` assistant indisponible |
+
 **Flux et MCP**
 
 | Méthode | Chemin | Accès | Entrée | Réponse | Erreurs |
@@ -582,6 +592,10 @@ Limites de `Turn` : 14 derniers messages renvoyés au modèle, 2 000 caractères
 | PUT | `/api/plan` | **session humaine** | même forme ; 8 étages, 400 appareils, 400 murs/ouvertures/éléments, 100 pièces (3 à 64 points) par étage au plus ; tout dans l'étage (100 cm de marge), 100 m de côté au plus ; types connus (`skin` : plan, blueprint, nuit, aquarelle, reel ; `kind` de pièce, d'ouverture, d'élément : listes de `plan.rs`) ; couleurs `#rrggbb` seulement (`facade` et `trim` d'un étage, `color` et `accent` d'un mur, d'une ouverture ou d'un élément) ; `finish` d'une pièce : `floor` (tile, wood, wood_dark, concrete, stone, carpet, grass, deck, gravel), `tint`, `paint`, `raise` (cm), `accents` (16 au plus : `edge` = côté du contour, `color`, `from`/`to` en cm, `pattern` leaves ou stripes) ; ids `[a-z0-9-]`, noms ≤ 60 ; image connue ; écriture atomique (nom temporaire unique) de `data/plan.json` |
 | POST | `/api/mobile/register` | **une personne** : une session avec le code, ou quelqu'un que Moli connaît (Cloudflare Access, mot de passe), ou la machine elle-même ; jamais un invité. Sinon `403` (« entrer le code d'abord ») | appairage d'un téléphone (`{ name, platform: ios|android, model, push_token? }`) → `{ id, token, home }` ; le jeton n'est montré qu'ici, Moli n'en garde que le SHA-256 (`data/phones.json`) ; 20 téléphones au plus. La maison reçoit un avis à chaque appairage (le nom du téléphone, son id, et qui l'a appairé : la personne, l'e-mail Access ou l'adresse) |
 | POST | `/api/phones/{id}/report` | **jeton du téléphone** (`Authorization: Bearer`) ; seule route joignable sans réseau de la maison ni Access (`Via::Phone`, application Access « bypass » sur `/api/phones`) | `{ battery?, charging?, latitude?, longitude?, accuracy?, wifi?, app?, reason?, push_token? }` bornés → `{ home }` (la maison, apprise sur son Wi-Fi) ; 401 = jeton refusé, l'appli se réappaire ; 403 = sa personne n'est plus de la maison (retirée, séjour d'invité terminé), qui ne lui envoie plus de notification non plus. Retirer une personne oublie ses téléphones |
+| GET, POST | `/api/torque/{token}` | **jeton du véhicule** dans l'adresse (Torque ne sait pas envoyer d'en-tête) ; joignable sans réseau de la maison ni Access (`Via::Vehicle`, application Access « bypass » sur `/api/torque`) | envoi web de Torque Pro (requête ou corps de formulaire, 32 Kio au plus) → `OK!` (aussi quand l'envoi est illisible : il est jeté, journalisé) ; 404 = jeton inconnu |
+| GET | `/api/vehicles` | foyer | `{ vehicles: [{ id, name, odometer, calibration, maintenance: [{ id, name, every_km, every_months, km_left, days_left, due }], records, dtc }] }` |
+| GET | `/api/car/{token}/dashboard` | **jeton du véhicule** (même règle d'accès que `/api/torque`, application Access « bypass » sur `/api/car`) | l'écran de la voiture : `{ car: { <point>: valeur }, shared: { <id>: valeur }, actions: [{ id, name }], at }` ; de la maison, seulement les points listés dans `share` |
+| POST | `/api/car/{token}/action/{id}` | **jeton du véhicule** | lance une commande listée dans `action` (point et valeur fixés par la config), comme le tableau de bord sans code (`Origin::Household`) : 202 si la garde attend une personne (pièce protégée) |
 | GET | `/api/phones/{id}/app`, `/api/phones/{id}/app.apk` | **jeton du téléphone** (`Via::Phone`, comme `report`) | la mise à jour de l'appli Android que la maison garde (`data/app/android.json` et `data/app/moli.apk`, déposés par `mobile/publish-android.sh`) : `{ version_code, version_name, size, sha256 }` puis le fichier ; 404 sans version déposée. L'appli propose la mise à jour (téléphone) ou l'installe quand l'écran dort (tablette murale dont Moli est propriétaire) |
 | GET | `/api/mobile/handoff?challenge=…&back=moli://handoff` | **une personne que Cloudflare Access vient de connecter** (jamais un invité) | fin de la connexion Google faite dans un onglet du navigateur de l'appli (Google refuse les vues web) : le jeton Access est gardé 2 min sous un code à usage unique, l'onglet revient à l'appli (`back` : un schéma d'appli, jamais une adresse web) |
 | POST | `/api/phones/handoff` | **public** : le code et le secret dont le `challenge` est le SHA-256 (PKCE, RFC 7636) sont la preuve | `{ code, verifier }` → `{ token, expires }` (une fois, dans les 2 min) ; l'appli le pose comme cookie `CF_Authorization` de sa vue web |
@@ -795,6 +809,11 @@ rend sa place.
 | `approval_requested` | `request` : `ApprovalRequest` (`id`, `ts`, `expires`, `point`, `value`, `origin`, `actor?`, `reason`, `device_name`, `native_name`, `rooms`) | un ordre attend un humain |
 | `approval_resolved` | `id`, `decision` : `approved` \| `denied` \| `expired` | décision ou expiration |
 | `notice` | `notice` : `{title?, message, from?, ts}` (`from` = nom de l'automatisme) | message pour la maison (nœud `notify`, canal `maison`) |
+| `mascot_appearance` | `outfit`, `accent` | apparence de la mascotte, émise après chaque `snapshot` du foyer et après chaque enregistrement |
+| `mascot_action` | `id` opaque, `action`, `ts` en millisecondes Unix | geste en direct, sans rejeu à la reconnexion. Ne jamais jouer deux fois un même id, ni un événement de plus de cinq secondes. |
+
+Les événements de mascotte sont réservés au foyer. Le geste tient dans les quatre champs
+ci-dessus (type inclus) et ne figure jamais dans le snapshot.
 
 Exemple :
 
