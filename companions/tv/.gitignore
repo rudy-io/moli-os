@@ -1,0 +1,15 @@
+.gradle/
+**/build/
+web/node_modules/
+app/src/main/assets/tv/
+local.properties
+.venv/
+**/__pycache__/
+**/.pytest_cache/
+out/
+config.json
+device-config.json
+*.apk
+*.jks
+*.keystore
+*.enc

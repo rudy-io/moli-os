@@ -1,0 +1,17 @@
+<resources>
+    <string name="demo">Synthetic demo · no network</string>
+    <string name="setup_help">Moli TV · Enter your local Moli server origin. Optional display settings use JSON; see the companion README. No password belongs here.</string>
+    <string name="save_config">Save configuration</string>
+    <string name="config_saved">Saved. Preview below, then choose Moli in Android screensaver settings.</string>
+    <string name="invalid_config">Configuration missing or invalid</string>
+    <string name="preview">Preview</string>
+    <string name="app_name">Moli Ambient</string>
+    <string name="channel_name">Photo screensaver</string>
+    <string name="notification_text">Home information during the photo screensaver</string>
+    <string name="house">Home</string>
+    <string name="now">Now</string>
+    <string name="today">Today</string>
+    <string name="variable_cost">excluding subscription</string>
+    <string name="unavailable">Updating…</string>
+    <string name="connection_lost">Moli unavailable</string>
+</resources>
