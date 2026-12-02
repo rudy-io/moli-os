@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { home, device, value, reachable, act, num } from '../lib/home.svelte.js';
   import { energy, useEnergy, kwh, watts, euros } from '../lib/energy-live.svelte.js';
-  import { phaseOf, PHASE_TONE, cop, dayCop, deltaT, stepped, DEFAULT_PRESETS, followsRoom } from '../lib/heatpump.js';
+  import { phaseOf, PHASE_TONE, cop, dayCop, deltaT, stepped, DEFAULT_PRESETS, followsRoom, dailyTotal, periodCop } from '../lib/heatpump.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from '../ui/Icon.svelte';
 
@@ -11,7 +11,11 @@
    *  compressor), the water circuit, hot water, the bill, and its settings.
    *  `heatpump` in home.json: `device` (the controller), `power` (a point
    *  measuring its electricity, W), `meter` (its `[energy]` meter id),
-   *  `presets`. Every order goes through the hub. */
+   *  `presets`, `hot_water` (false: the hot water is made elsewhere, no
+   *  card for it). The last twelve months' COP needs the two "yesterday"
+   *  counters kept for ever (`[server] history_hourly`: `<device>/
+   *  heating_energy_production_yesterday` and `…_consumption_yesterday`).
+   *  Every order goes through the hub. */
   onMount(useEnergy);
 
   const cfg = $derived(home.config?.heatpump ?? {});
@@ -46,6 +50,24 @@
   const byRoom = $derived(followsRoom(v('mode')));
   const month = $derived(cfg.meter ? energy.summary?.month?.meters?.[cfg.meter] : null);
   const cur = $derived(energy.summary?.currency ?? '€');
+  const hotWater = $derived(cfg.hot_water !== false);
+
+  // The last twelve months, from the two "yesterday" counters' history.
+  let year = $state(null);
+  $effect(() => {
+    const dev = id;
+    year = null;
+    if (!dev) return;
+    let gone = false;
+    const read = (k) =>
+      fetch(`/api/history?point=${encodeURIComponent(`${dev}/${k}`)}&hours=${24 * 365}&points=400`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+    Promise.all([read('heating_energy_production_yesterday'), read('heating_energy_consumption_yesterday')]).then(([made, used]) => {
+      if (!gone) year = periodCop(dailyTotal(made), dailyTotal(used));
+    });
+    return () => (gone = true);
+  });
 
   // The controller's own words for its modes, said in the house's language.
   const MODE_KEYS = {
@@ -163,7 +185,7 @@
     </section>
 
     <div class="cards">
-      <section class="card">
+      <section class="card" class:wide={!hotWater}>
         <h2><Icon name="flash" size={18} />{t('pac.maintenant')}</h2>
         <div class="trio">
           <div><small>{t('pac.electricite')}</small><b class="num">{electric == null ? '—' : watts(electric)}</b></div>
@@ -173,6 +195,7 @@
         <p class="muted small">{moment}</p>
       </section>
 
+      {#if hotWater}
       <section class="card">
         <h2><Icon name="fire" size={18} />{t('pac.eau_chaude')}</h2>
         <p class="tank"><b class="num">{deg(v('hot_water_temperature'))}</b> <span class="muted">{t('pac.dans_ballon')}</span></p>
@@ -200,8 +223,9 @@
           </button>
         {/if}
       </section>
+      {/if}
 
-      <section class="card">
+      <section class="card" class:wide={!hotWater}>
         <h2><Icon name="bolt" size={18} />{t('pac.bilan')}</h2>
         <div class="stack">
           <small class="label">{t('pac.hier')}</small>
@@ -221,6 +245,12 @@
           <div class="row month">
             <small class="label">{t('pac.ce_mois')}</small>
             <span><b class="num">{kwh(month.kwh)} kWh</b>{#if month.cost != null} · <b class="num">{euros(month.cost, cur)}</b>{/if}</span>
+          </div>
+        {/if}
+        {#if year}
+          <div class="row month">
+            <small class="label">{year.days >= 330 ? t('pac.douze_mois') : t('pac.sur_jours', { n: num(year.days, 0) })}</small>
+            <span>{t('pac.periode', { used: kwh(year.used), made: kwh(year.made) })} · <b class="num good">{t('pac.cop')} {num(year.cop, 1)}</b></span>
           </div>
         {/if}
       </section>

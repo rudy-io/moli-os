@@ -60,3 +60,43 @@ export const DEFAULT_PRESETS = [
 
 /** The mode follows the room, or the water? (`Heating Room Temp`…) */
 export const followsRoom = (mode) => typeof mode === 'string' && /room/i.test(mode);
+
+const HOUR_MS = 3_600_000;
+
+/** What a "yesterday" counter (`heating_energy_production_yesterday`: the
+ *  kWh of the day before, held all day) adds up to over a `/api/history`
+ *  window. Its value holds about 24 h, so the sum of the days is its time
+ *  integral over 24 h — whatever the buckets' width and the days missing.
+ *  Reads the hours of a point kept for ever (`[server] history_hourly`:
+ *  buckets on whole hours, `count` hours each) or its raw changes; buckets
+ *  of changes (a point not kept, read too far back) give no total.
+ *  `{ kwh, days }` (`days`: how long the counter was known), or `null`. */
+export function dailyTotal(series) {
+  if (!series) return null;
+  let kwhHours = 0;
+  let hours = 0;
+  if (series.buckets?.length) {
+    for (const b of series.buckets) {
+      if (b.ts % HOUR_MS !== 0 || !Number.isFinite(b.avg)) return null;
+      kwhHours += b.avg * b.count;
+      hours += b.count;
+    }
+  } else {
+    const changes = [...(series.before ? [[series.from, series.before[1]]] : []), ...(series.raw ?? [])];
+    changes.forEach(([at, value], i) => {
+      const start = Math.max(at, series.from);
+      const end = i + 1 < changes.length ? changes[i + 1][0] : series.to;
+      if (typeof value === 'number' && end > start) {
+        kwhHours += (value * (end - start)) / HOUR_MS;
+        hours += (end - start) / HOUR_MS;
+      }
+    });
+  }
+  return hours > 0 ? { kwh: kwhHours / 24, days: hours / 24 } : null;
+}
+
+/** The COP over a long window, from the two "yesterday" counters' totals. */
+export function periodCop(made, used) {
+  if (!made || !used || !(used.kwh > 0)) return null;
+  return { made: made.kwh, used: used.kwh, days: Math.min(made.days, used.days), cop: Math.round((made.kwh / used.kwh) * 100) / 100 };
+}
