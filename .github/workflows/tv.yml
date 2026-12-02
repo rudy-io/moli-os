@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   companion:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
       run:
@@ -40,7 +40,7 @@ jobs:
       - run: python -m unittest -q
         working-directory: companions/tv/cameras
       - name: Android SDK
-        run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"'
       - name: APK and Android lint
         run: python scripts/gradle-ci.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
