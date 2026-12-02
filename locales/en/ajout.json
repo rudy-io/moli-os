@@ -50,7 +50,7 @@
   "ajout.aide.titre": "Which devices?",
   "ajout.aide.connus": "For now, Meross plugs and power strips (MSS110, MSS210, MSS310, MSS315, MSS425, MSS620). More will come.",
   "ajout.aide.autres": "Zigbee devices arrive by themselves through Zigbee2MQTT, Matter ones through their pairing code.",
-  "ajout.erreur.invalid_host": "An address of the home network, such as 192.168.1.20.",
+  "ajout.erreur.invalid_host": "An address of the home network, such as 192.168.50.20.",
   "ajout.erreur.invalid_key": "This key is not in the right form.",
   "ajout.erreur.invalid_name": "Give it a name (60 characters at most).",
   "ajout.erreur.invalid_room": "This room name is too long.",

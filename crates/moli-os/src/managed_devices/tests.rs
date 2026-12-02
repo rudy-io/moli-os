@@ -287,7 +287,7 @@ async fn what_the_person_did_not_see_is_not_added() {
 #[tokio::test]
 async fn a_file_moli_did_not_write_is_never_rewritten() {
     let (dir, config) = house(
-        "[[driver]]\nid = \"meross-mss310-1\"\nkind = \"profile\"\n[driver.options]\nprofile = \"meross-mss310\"\nhost = \"192.168.1.20\"\n",
+        "[[driver]]\nid = \"meross-mss310-1\"\nkind = \"profile\"\n[driver.options]\nprofile = \"meross-mss310\"\nhost = \"192.168.50.20\"\n",
     );
     let path = dir.join(FILE);
     assert_eq!(read_store(&path), (Vec::new(), true));
@@ -298,9 +298,9 @@ async fn a_file_moli_did_not_write_is_never_rewritten() {
     std::fs::write(
         &path,
         r#"{"version":1,"devices":[
-            {"instance":"meross-mss310-1","profile":"meross-mss310","host":"192.168.1.21"},
-            {"instance":"meteo-2","profile":"open-meteo","host":"192.168.1.22"},
-            {"instance":"meross-mss310-2","profile":"meross-mss310","host":"192.168.1.23"}]}"#,
+            {"instance":"meross-mss310-1","profile":"meross-mss310","host":"192.168.50.21"},
+            {"instance":"meteo-2","profile":"open-meteo","host":"192.168.50.22"},
+            {"instance":"meross-mss310-2","profile":"meross-mss310","host":"192.168.50.23"}]}"#,
     )
     .unwrap();
     let cancel = CancellationToken::new();
@@ -315,11 +315,11 @@ async fn a_file_moli_did_not_write_is_never_rewritten() {
 
 #[test]
 fn only_private_addresses_written_plainly() {
-    assert!(private_host("192.168.1.20").is_some());
+    assert!(private_host("192.168.50.20").is_some());
     assert!(private_host("10.0.0.7").is_some());
     assert!(private_host("192.168.001.020").is_none());
     assert!(private_host("1.1.1.1").is_none());
-    assert!(private_host("192.168.1.255x").is_none());
+    assert!(private_host("192.168.50.255x").is_none());
 }
 
 /// A configured device that moved leaves its configured address free:
@@ -341,7 +341,7 @@ async fn an_address_a_followed_device_left_is_free() {
         &InstanceId::from("meross-multi-9"),
         moli_runtime::KnownAddress {
             configured: LOOPBACK.into(),
-            host: "192.168.1.9".into(),
+            host: "192.168.50.9".into(),
             mac: None,
             identity: None,
         },
