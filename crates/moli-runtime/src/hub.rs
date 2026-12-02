@@ -684,6 +684,25 @@ impl Hub {
         model.devices.get(id).map(|d| model.view(d))
     }
 
+    /// Every device as its driver last described it (kept across restarts,
+    /// so known before the drivers start again), with its label. Dormant
+    /// instances included: the caller keeps the ones it runs.
+    #[must_use]
+    pub fn known_devices(&self) -> Vec<(Arc<Device>, Label)> {
+        let model = self.read();
+        model
+            .cached_devices
+            .values()
+            .map(|cached| {
+                let id = &cached.device.id;
+                (
+                    Arc::clone(&cached.device),
+                    model.labels.get(id).cloned().unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
     /// A device's description and label, without copying its state: for
     /// callers after names and points only (the automation checker reads
     /// hundreds at each listing).

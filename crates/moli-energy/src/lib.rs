@@ -11,6 +11,7 @@ mod estimate;
 pub mod latest;
 pub mod load;
 pub mod meter;
+pub mod plugs;
 pub mod points;
 mod price;
 pub mod report;
