@@ -334,6 +334,8 @@
   "automatismes.carte.agit_dans": "Agit dans : {pieces}",
   "automatismes.carte.valider": "Valider",
   "automatismes.carte.voir": "Voir le schéma",
+  "automatismes.resume.lire_suite": "Lire la suite",
+  "automatismes.resume.reduire": "Réduire",
   "automatismes.carte.change_entre_temps": "Il a changé entre-temps : relis-le avant de valider.",
   "automatismes.routines.titre": "Routines",
   "automatismes.routines.tous": "Tous les automatismes",
