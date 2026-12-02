@@ -1,0 +1,10 @@
+{
+  "moli": "https://home.example.org",
+  "language": "fr",
+  "vehicleName": "",
+  "shared": [{"id": "inside_temperature", "name": "", "unit": "°C"}],
+  "apps": {"navigation": "com.waze", "music": "com.google.android.apps.youtube.music", "phone": "", "radio": "", "diagnostics": "", "vpn": ""},
+  "copilot": {"enabled": false, "url": "http://127.0.0.1:11434", "model": ""},
+  "wakeApps": [],
+  "homeRedirect": {"enabled": false, "package": "", "activity": ""}
+}
