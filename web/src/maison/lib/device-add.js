@@ -15,7 +15,7 @@ const MAX_LABEL = 60;
 const text = (value, max = 128) => typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
 const optional = (value, max) => value === undefined || text(value, max);
 
-/** A private IPv4 written plainly (`192.168.1.20`), or null. */
+/** A private IPv4 written plainly (`192.168.50.20`), or null. */
 export function privateHost(input) {
   const host = String(input ?? '').trim();
   const pieces = host.split('.');

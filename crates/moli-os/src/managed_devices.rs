@@ -75,7 +75,7 @@ struct Store {
     devices: Vec<Added>,
 }
 
-/// A private IPv4 of the home network, written plainly (`192.168.1.20`).
+/// A private IPv4 of the home network, written plainly (`192.168.50.20`).
 fn private_host(host: &str) -> Option<Ipv4Addr> {
     let ip: Ipv4Addr = host.trim().parse().ok()?;
     // The loopback only for the fake devices of the unit tests.

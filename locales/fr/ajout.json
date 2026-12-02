@@ -50,7 +50,7 @@
   "ajout.aide.titre": "Quels appareils ?",
   "ajout.aide.connus": "Pour l’instant, les prises et multiprises Meross (MSS110, MSS210, MSS310, MSS315, MSS425, MSS620). D’autres viendront.",
   "ajout.aide.autres": "Les appareils Zigbee arrivent seuls par Zigbee2MQTT, et ceux de Matter par leur code d’association.",
-  "ajout.erreur.invalid_host": "Une adresse du réseau de la maison, comme 192.168.1.20.",
+  "ajout.erreur.invalid_host": "Une adresse du réseau de la maison, comme 192.168.50.20.",
   "ajout.erreur.invalid_key": "Cette clé n’a pas la bonne forme.",
   "ajout.erreur.invalid_name": "Donnez-lui un nom (60 caractères au plus).",
   "ajout.erreur.invalid_room": "Ce nom de pièce est trop long.",

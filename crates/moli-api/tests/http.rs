@@ -3410,8 +3410,8 @@ async fn only_a_person_adds_a_device_never_an_agent_nor_the_tablet_without_its_c
         device_setup: Some(setup.clone()),
         ..moli_api::Options::default()
     };
-    let probe = json!({"host":"192.168.1.40"});
-    let install = json!({"host":"192.168.1.40","identity":"abc","name":"Lampe"});
+    let probe = json!({"host":"192.168.50.40"});
+    let install = json!({"host":"192.168.50.40","identity":"abc","name":"Lampe"});
     let routes = [
         ("/api/integrations/devices/probe", &probe),
         ("/api/integrations/devices", &install),
