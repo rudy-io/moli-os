@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const forge = require('node-forge');
 const spawn = require('cross-spawn');
-const expoSpawn = require('@expo/spawn-async').default;
+const expoSpawn = require('@expo/spawn-async');
 
 async function main() {
   const keys = forge.pki.rsa.generateKeyPair(2048);
