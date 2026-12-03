@@ -413,9 +413,16 @@ keepalive = 15                  # minutes : l'état est renvoyé à ce rythme, m
 - **Démarrer, arrêter** : au moins `min_rooms` pièces demandent depuis `delay` secondes, la source
   démarre ; aucune (ou moins de `min_rooms`), elle s'arrête. Jamais moins de `min_on` minutes en
   marche ni `min_off` minutes à l'arrêt : une demande qui revient trop tôt attend. Ces durées
-  comptent depuis l'ordre que le relais a **accepté** : un démarrage refusé puis accepté à la
-  répétition suivante court ensuite ses `min_on` minutes entières.
-- **Points** (en lecture) : `on` (l'état que le relais a pris : son dernier ordre accepté), `demand` (assez de pièces demandent),
+  comptent depuis que le relais a **basculé** : l'ordre qu'il a accepté, ou plus tard son rapport
+  de cet état (le hub renvoie l'ordre d'un interrupteur tant qu'il ne dit pas avoir obéi). Un
+  ordre qui revient en erreur sans être un refus net (pilote indisponible, occupé, en erreur, sans
+  réponse, issue inconnue) a pu être exécuté quand même, en retard ou renvoyé par le hub : le
+  relais est alors tenu pour basculé à cet instant, et rien ne le défait avant ses `min_on` /
+  `min_off`. Le doute est levé par un ordre accepté (les durées repartent de là) ou par le relais
+  qui rapporte cet état (elles partent de son rapport). Un redémarrage de Moli fait aussi repartir
+  les durées : on ne sait pas depuis quand le relais est dans son état.
+- **Points** (en lecture) : `on` (l'état que le relais a pris : son dernier ordre accepté, ou
+  celui qu'il rapporte après un ordre revenu en erreur), `demand` (assez de pièces demandent),
   `demanding` (les noms des pièces qui demandent, séparés par des virgules), `runtime_today`
   (minutes de marche depuis minuit, d'après `on`), `starts_today` (démarrages depuis
   minuit). L'historique garde `on` et `demand` : combien de temps la chaudière a tourné, et pour qui.
@@ -424,22 +431,27 @@ keepalive = 15                  # minutes : l'état est renvoyé à ce rythme, m
 - **Les compteurs du jour** (`runtime_today`, `starts_today`, `heating_minutes_today`) repartent
   de zéro à minuit, heure de la maison. Un redémarrage de Moli le même jour les reprend là où ils
   étaient (la valeur gardée dans le cache d'état, si elle a été écrite aujourd'hui), à la minute
-  près. L'état du relais (`on`) est repris aussi : une chaudière en marche avant le redémarrage ne
-  compte pas un démarrage de plus.
+  près. L'état du relais (`on`) est repris aussi, tel qu'il le rapporte s'il le fait : une
+  chaudière en marche avant le redémarrage ne compte pas un démarrage de plus.
 - **Les ordres** passent par le hub au nom de la maison (`system`), acteur « Chauffage · <nom> »
   au journal, sous la garde comme ceux des vannes. En **mode miroir**, ils sont refusés et
-  journalisés comme tout ordre, et `on` ne bouge pas. Rien n'est décidé ni envoyé dans les 3 min qui suivent un
-  démarrage (comme pour les vannes) ; ensuite, l'état voulu est envoyé une fois, puis à chaque
-  changement.
+  journalisés comme tout ordre, et `on` ne bouge pas. Rien n'est décidé ni envoyé dans les 3 min
+  qui suivent un démarrage (comme pour les vannes) ; ensuite, l'état voulu est envoyé une fois,
+  puis à chaque changement.
 - **Le maintien** (`keepalive`) : beaucoup de récepteurs de chaudière (un Secure SRT322 en
   Z-Wave, de nombreux contacts secs sans fil) se mettent en sécurité s'ils n'ont reçu aucun ordre
   depuis un moment (une vingtaine de minutes pour le SRT322) : l'état est renvoyé toutes les
   `keepalive` minutes, même inchangé. 15 par défaut ; 0 pour un relais qui n'en a pas besoin.
-- **Un relais refusé ou injoignable** est réessayé au rythme de `keepalive` (15 min avec
-  `keepalive = 0`), avec l'état voulu du moment (une demande finie entre-temps n'est plus
-  envoyée) ; tant qu'aucun ordre n'est accepté, `on`, `runtime_today` et `starts_today` ne
-  bougent pas. Le journal le dit une fois, puis une fois encore quand le relais répond de
-  nouveau.
+  Seule exception : un ordre en doute que plus aucune demande ne veut n'est plus renvoyé par la
+  source, et rien n'est envoyé jusqu'à ce que `min_on` / `min_off` permette l'ordre contraire (le
+  récepteur qui se met en sécurité s'arrête, ce qui est l'état voulu). Le hub peut encore le
+  relancer de lui-même (toutes les 30 s, 5 envois au plus) : la chaudière peut alors démarrer
+  jusqu'à 2 min après l'erreur, et tourne ses `min_on`.
+- **Un relais refusé ou injoignable** est réessayé au rythme de `keepalive`, 15 min au plus,
+  avec l'état voulu du moment (une demande finie entre-temps n'est plus envoyée) ; tant qu'aucun
+  ordre n'est accepté (ou que le relais ne rapporte pas l'état d'un ordre en doute), `on`,
+  `runtime_today` et `starts_today` ne bougent pas. Le journal le dit une fois, puis une fois
+  encore quand le relais répond de nouveau.
 - **Plusieurs sources** (deux circuits, une chaudière et une pompe à chaleur) : chacune ses
   pièces. `moli-os check-config` refuse une pièce dans deux sources (une source sans `rooms` les
   prend toutes), une pièce inconnue dans `rooms` ou nommée deux fois, un `id` déjà pris par une

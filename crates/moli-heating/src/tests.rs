@@ -2308,16 +2308,60 @@ fn a_bad_house_is_refused() {
 }
 
 /// Two boiler relays, `a` and `b`, each a writable `on`. Every order is
-/// counted; with `refuse`, refused.
+/// counted, and what `a` was told and did is kept. With `refuse`, refused;
+/// with `fail`, answered by an error. Once, for an ON: with `late`, an error
+/// too, but carried out 150 ms later; with `slow`, accepted, but carried out
+/// 150 ms later; with `unknown`, carried out unreported, its outcome unknown.
 #[derive(Clone, Debug, Default)]
 struct Relays {
     orders: Arc<std::sync::atomic::AtomicUsize>,
     refuse: Arc<std::sync::atomic::AtomicBool>,
+    fail: Arc<std::sync::atomic::AtomicBool>,
+    late: Arc<std::sync::atomic::AtomicBool>,
+    slow: Arc<std::sync::atomic::AtomicBool>,
+    unknown: Arc<std::sync::atomic::AtomicBool>,
+    told: Arc<std::sync::Mutex<Vec<(std::time::Instant, bool)>>>,
+    done: Arc<std::sync::Mutex<Vec<(std::time::Instant, bool)>>>,
 }
 
 impl Relays {
     fn orders(&self) -> usize {
         self.orders.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn set(flag: &std::sync::atomic::AtomicBool, on: bool) {
+        flag.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn take(flag: &std::sync::atomic::AtomicBool) -> bool {
+        flag.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// When `a` switched, from off, and to what.
+    fn switches(&self) -> Vec<(std::time::Instant, bool)> {
+        let mut last = false;
+        let mut switches = Vec::new();
+        for &(at, on) in self.done.lock().unwrap().iter() {
+            if on != last {
+                switches.push((at, on));
+                last = on;
+            }
+        }
+        switches
+    }
+
+    fn did(&self) -> Vec<bool> {
+        self.switches().iter().map(|&(_, on)| on).collect()
+    }
+
+    /// The shortest time `a` stayed on or off between two switches.
+    fn shortest(&self) -> Option<Duration> {
+        self.switches().windows(2).map(|w| w[1].0 - w[0].0).min()
+    }
+
+    /// The values `a` was told, with when.
+    fn told(&self) -> Vec<(std::time::Instant, bool)> {
+        self.told.lock().unwrap().clone()
     }
 }
 
@@ -2354,15 +2398,52 @@ impl Driver for Relays {
                 ctx.set_state(&id, "on", Value::Bool(false));
             }
             ctx.ready();
+            let a = ctx.device_id("a");
             while let Some(command) = ctx.next_command().await {
                 self.orders
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let (id, key, value) = (
+                    command.device.id.clone(),
+                    command.key.clone(),
+                    command.value.clone(),
+                );
+                let on = match value {
+                    Value::Bool(on) if id == a => Some(on),
+                    _ => None,
+                };
+                if let Some(on) = on {
+                    self.told
+                        .lock()
+                        .unwrap()
+                        .push((std::time::Instant::now(), on));
+                }
+                let did = |at| {
+                    if let Some(on) = on {
+                        self.done.lock().unwrap().push((at, on));
+                    }
+                };
                 if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
                     command.reply_refused("asleep".into());
-                    continue;
+                } else if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+                    command.reply(Err("no answer".into()));
+                } else if on == Some(true) && Self::take(&self.late) {
+                    command.reply(Err("no answer".into()));
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    did(std::time::Instant::now());
+                    ctx.set_state(&id, &key, value);
+                } else if on == Some(true) && Self::take(&self.slow) {
+                    command.reply(Ok(()));
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    did(std::time::Instant::now());
+                    ctx.set_state(&id, &key, value);
+                } else if on == Some(true) && Self::take(&self.unknown) {
+                    did(std::time::Instant::now());
+                    command.reply_outcome_unknown();
+                } else {
+                    did(std::time::Instant::now());
+                    ctx.set_state(&id, &key, value);
+                    command.reply(Ok(()));
                 }
-                ctx.set_state(&command.device.id, &command.key, command.value.clone());
-                command.reply(Ok(()));
             }
             Ok(())
         })
@@ -2529,6 +2610,7 @@ async fn the_source_waits_its_delay_and_never_short_cycles() {
     )
     .await;
     until_bool(&hub, "relais:a/on", false).await;
+    tokio::time::sleep(Duration::from_millis(450)).await;
     let asked = std::time::Instant::now();
     sensor(&hub, "maison:piece/value", 19.5).await;
     until_bool(&hub, "relais:a/on", true).await;
@@ -2657,6 +2739,218 @@ keepalive = 2
         "min_off: {:?}",
         off.elapsed()
     );
+    cancel.cancel();
+}
+
+/// The house's relay, its source off and past the start's `min_off`.
+async fn cycling_house(times: &str) -> (Hub, CancellationToken, Relays) {
+    let (hub, cancel, relays) =
+        boiler_house(rooms(), sources(&format!("{BOILER}{times}")), |_| {}).await;
+    until_bool(&hub, "relais:a/on", false).await;
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    (hub, cancel, relays)
+}
+
+/// The first ON `a` was told from its `from`th order on: its index, when.
+async fn first_on(relays: &Relays, from: usize) -> (usize, std::time::Instant) {
+    for _ in 0..600 {
+        let told = relays.told();
+        if let Some(i) = told[from..].iter().position(|&(_, on)| on) {
+            return (from + i, told[from + i].0);
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("relais:a never told ON: {:?}", relays.told());
+}
+
+#[tokio::test]
+async fn an_order_carried_out_after_an_error_is_not_undone_before_min_on() {
+    // An error, then the relay obeys and says so (the hub sent it again,
+    // or it was slow): it runs its min_on, counted from its report.
+    let (hub, cancel, relays) = cycling_house("min_on = 4\nmin_off = 4\nkeepalive = 2\n").await;
+    Relays::set(&relays.late, true);
+    sensor(&hub, "maison:piece/value", 19.5).await;
+    until_bool(&hub, "relais:a/on", true).await;
+    sensor(&hub, "maison:piece/value", 21.0).await;
+    until(&hub, "chauffage:chaudiere/starts_today", 1.0).await;
+    until_bool(&hub, "relais:a/on", false).await;
+    sensor(&hub, "maison:piece/value", 19.5).await;
+    until_bool(&hub, "relais:a/on", true).await;
+    assert_eq!(relays.did(), [true, false, true]);
+    let shortest = relays.shortest().unwrap();
+    assert!(shortest >= Duration::from_millis(330), "{shortest:?}");
+    until(&hub, "chauffage:chaudiere/starts_today", 2.0).await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn an_order_accepted_but_carried_out_late_counts_from_the_relay_s_report() {
+    // Accepted, then carried out late (a bridge that took it while
+    // restarting, the hub sending it again): min_on from the relay's report.
+    let (hub, cancel, relays) = cycling_house("min_on = 4\nmin_off = 4\nkeepalive = 2\n").await;
+    Relays::set(&relays.slow, true);
+    sensor(&hub, "maison:piece/value", 19.5).await;
+    until_bool(&hub, "relais:a/on", true).await;
+    sensor(&hub, "maison:piece/value", 21.0).await;
+    until_bool(&hub, "relais:a/on", false).await;
+    Relays::set(&relays.slow, true);
+    sensor(&hub, "maison:piece/value", 19.5).await;
+    until_bool(&hub, "relais:a/on", true).await;
+    assert_eq!(relays.did(), [true, false, true]);
+    let shortest = relays.shortest().unwrap();
+    assert!(shortest >= Duration::from_millis(330), "{shortest:?}");
+    until(&hub, "chauffage:chaudiere/starts_today", 2.0).await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn an_order_carried_out_unreported_is_not_undone_before_min_on() {
+    // Carried out, its outcome unknown, the relay saying nothing.
+    let (hub, cancel, relays) = cycling_house("min_on = 4\nmin_off = 4\nkeepalive = 1\n").await;
+    Relays::set(&relays.unknown, true);
+    let from = relays.told().len();
+    sensor(&hub, "maison:piece/value", 19.5).await;
+    first_on(&relays, from).await;
+    sensor(&hub, "maison:piece/value", 21.0).await;
+    for _ in 0..300 {
+        if relays.did().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(relays.did(), [true, false]);
+    let switches = relays.switches();
+    let ran = switches[1].0 - switches[0].0;
+    assert!(ran >= Duration::from_millis(330), "{ran:?}");
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn an_order_in_doubt_no_longer_asked_for_is_neither_sent_again_nor_undone() {
+    // An error, not carried out; the demand is over at once: the source
+    // does not send it again (the hub's own follow-up may), and OFF waits
+    // min_on all the same.
+    let (hub, cancel, relays) = cycling_house("min_on = 4\nmin_off = 4\nkeepalive = 1\n").await;
+    Relays::set(&relays.fail, true);
+    let from = relays.told().len();
+    sensor(&hub, "maison:piece/value", 19.5).await;
+    let (on, failed) = first_on(&relays, from).await;
+    Relays::set(&relays.fail, false);
+    sensor(&hub, "maison:piece/value", 21.0).await;
+    until_bool(&hub, "chauffage:chaudiere/demand", false).await;
+    for _ in 0..300 {
+        if relays.told().len() > on + 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let told = relays.told().split_off(on);
+    assert!(!told[1].1, "{told:?}");
+    let waited = told[1].0 - failed;
+    assert!(waited >= Duration::from_millis(330), "{waited:?}");
+    assert!(!relays.did().contains(&true));
+    assert_eq!(number(&hub, "chauffage:chaudiere/starts_today"), 0.0);
+    // That OFF taken, the doubt is over: ON again only after min_off.
+    sensor(&hub, "maison:piece/value", 19.5).await;
+    until_bool(&hub, "relais:a/on", true).await;
+    let again = relays
+        .told()
+        .into_iter()
+        .find(|&(at, on)| on && at > told[1].0)
+        .unwrap();
+    let rested = again.0 - told[1].0;
+    assert!(rested >= Duration::from_millis(330), "{rested:?}");
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn an_order_in_doubt_still_asked_for_is_tried_again() {
+    let (hub, cancel, relays) = cycling_house("min_on = 4\nmin_off = 40\nkeepalive = 1\n").await;
+    Relays::set(&relays.fail, true);
+    let from = relays.told().len();
+    sensor(&hub, "maison:piece/value", 19.5).await;
+    let (on, failed) = first_on(&relays, from).await;
+    Relays::set(&relays.fail, false);
+    until_bool(&hub, "relais:a/on", true).await;
+    // At the keepalive pace, not after min_off.
+    let waited = failed.elapsed();
+    assert!(waited < Duration::from_secs(2), "{waited:?}");
+    assert!(relays.told()[on..].iter().all(|&(_, on)| on));
+    until(&hub, "chauffage:chaudiere/starts_today", 1.0).await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_restart_counts_as_a_switch() {
+    // A room asks from the start: the relay waits min_off all the same.
+    let (hub, cancel, _) = boiler_house(
+        rooms(),
+        sources(&format!("{BOILER}min_on = 0\nmin_off = 4\nkeepalive = 0\n")),
+        |_| {},
+    )
+    .await;
+    until_bool(&hub, "chauffage:chaudiere/on", false).await;
+    sensor(&hub, "maison:piece/value", 19.5).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(
+        hub.state(&point("relais:a/on")).map(|s| s.value),
+        Some(Value::Bool(false))
+    );
+    until_bool(&hub, "relais:a/on", true).await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_restart_takes_the_relay_s_reported_state() {
+    // The relay runs when Moli starts: on, no start counted, and it runs
+    // min_on all the same though nobody asks.
+    let (hub, cancel) = stand_ins_running().await;
+    let relays = relays_on(&hub, &cancel).await;
+    hub.command(&point("relais:a/on"), Value::Bool(true), Origin::Ui, None)
+        .await
+        .unwrap();
+    start(
+        &hub,
+        rooms(),
+        None,
+        |h| quick(h, sources(&format!("{BOILER}min_on = 4\nkeepalive = 0\n"))),
+        &cancel,
+    );
+    until_bool(&hub, "chauffage:chaudiere/on", true).await;
+    assert_eq!(number(&hub, "chauffage:chaudiere/starts_today"), 0.0);
+    let restored = std::time::Instant::now();
+    until_bool(&hub, "relais:a/on", false).await;
+    assert!(
+        restored.elapsed() >= Duration::from_millis(250),
+        "{:?}",
+        restored.elapsed()
+    );
+    assert_eq!(relays.did(), [true, false]);
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_refused_order_is_tried_again_within_retry_whatever_the_keepalive() {
+    let (hub, cancel, relays) = boiler_house(
+        rooms(),
+        sources(&format!(
+            "{BOILER}min_on = 0\nmin_off = 0\nkeepalive = 240\n"
+        )),
+        |_| {},
+    )
+    .await;
+    until_bool(&hub, "chauffage:chaudiere/on", false).await;
+    refuse(&relays, true);
+    let from = relays.told().len();
+    sensor(&hub, "maison:piece/value", 19.5).await;
+    first_on(&relays, from).await;
+    assert_eq!(
+        hub.state(&point("chauffage:chaudiere/on")).map(|s| s.value),
+        Some(Value::Bool(false))
+    );
+    refuse(&relays, false);
+    // RETRY, 15 minutes, is 1.5 s; the keepalive would be 24 s.
+    until_bool(&hub, "relais:a/on", true).await;
     cancel.cancel();
 }
 

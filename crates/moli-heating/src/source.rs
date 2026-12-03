@@ -3,7 +3,8 @@
 //!
 //! With `[[heating_source]]`, Moli adds a device `chauffage:<id>`:
 //!
-//! - `on`: the state the relay took (its last order accepted).
+//! - `on`: the state the relay took: its last order accepted, or the one
+//!   it reports after an order answered by an error.
 //! - `demand`: at least `min_rooms` of its rooms ask for heat.
 //! - `demanding`: the names of those rooms.
 //! - `runtime_today`, `starts_today`: minutes on and starts since local
@@ -12,11 +13,16 @@
 //! The rooms' demand is theirs, on their own sensor (`heat_demand`), never
 //! what a valve says of itself. The relay starts after `delay` seconds of
 //! demand, and never runs nor rests for less than `min_on` / `min_off`
-//! minutes, counted from the order it accepted. Its state is sent again
-//! every `keepalive` minutes, unchanged too: many boiler receivers fall back
-//! to safe mode when no thermostat spoke for a while. An order refused or
-//! not answered is tried again at that pace ([`RETRY`] with
-//! `keepalive = 0`); until one is taken, the relay keeps its state.
+//! minutes, counted from when it switched: an order accepted, or later the
+//! relay's report of that state (the hub sends a switch's order again while
+//! the relay does not say it obeyed). An order answered by an error may
+//! still have been carried out (late, or sent again by the hub): the relay is
+//! taken as switched then, and nothing undoes it before its `min_on` /
+//! `min_off`, until an order is taken or the relay reports that state. Its
+//! state is sent again every `keepalive` minutes, unchanged too: many boiler
+//! receivers fall back to safe mode when no thermostat spoke for a while. An
+//! order refused or not answered is tried again at that pace, [`RETRY`] at
+//! most.
 //!
 //! ```toml
 //! [[heating_source]]
@@ -36,9 +42,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::ensure;
 use moli_core::{
-    Access, Device, DeviceId, Kind, Origin, PointId, PointSpec, Semantic, Unit, Value,
+    Access, Device, DeviceId, Kind, Origin, PointId, PointSpec, Semantic, Unit, Value, now_ms,
 };
-use moli_runtime::DriverCtx;
+use moli_runtime::{CommandError, DriverCtx};
 use serde::Deserialize;
 
 use crate::{Heating, House, INSTANCE, Room, RoomRun, house, is_point};
@@ -50,7 +56,7 @@ pub const MAX_DELAY: u32 = 3600;
 pub const MAX_CYCLE: u32 = 120;
 /// `keepalive`: minutes, at most.
 pub const MAX_KEEPALIVE: u32 = 240;
-/// With `keepalive = 0`, a refused order is tried again this often (minutes).
+/// A refused order is tried again at least this often (minutes).
 pub const RETRY: u32 = 15;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -211,10 +217,13 @@ pub(crate) struct SourceRun {
     id: DeviceId,
     rooms: Vec<usize>,
     /// The state the relay took, and since when; `pending`, another one
-    /// ordered and not taken yet.
+    /// ordered and not taken yet; `unheard`, the state of the last order to
+    /// switch it, when it was sent (ms and instant), until the relay reports
+    /// it. Another state than `on`: answered by an error, in doubt.
     on: bool,
     switched: Option<Instant>,
     pending: Option<bool>,
+    unheard: Option<(bool, u64, Instant)>,
     asking: Option<Instant>,
     /// The last order tried, and whether the state changed since.
     sent: Option<Instant>,
@@ -223,6 +232,28 @@ pub(crate) struct SourceRun {
     failing: bool,
     runtime: Duration,
     starts: u32,
+}
+
+impl SourceRun {
+    /// The state an order answered by an error may have switched the relay
+    /// to.
+    fn doubt(&self) -> Option<bool> {
+        self.unheard.map(|(on, ..)| on).filter(|&on| on != self.on)
+    }
+
+    /// Switched (or still as it was, after a doubt) at `at`.
+    fn switch(&mut self, ctx: &DriverCtx, source: &Source, on: bool, at: Instant, asking: &[&str]) {
+        self.switched = Some(at);
+        if on == std::mem::replace(&mut self.on, on) {
+            return;
+        }
+        if on {
+            self.starts += 1;
+            ctx.set_state(&self.id, "starts_today", count(self.starts));
+        }
+        ctx.set_state(&self.id, "on", Value::Bool(on));
+        tracing::info!(source = %source.id, on, rooms = %asking.join(", "), "heating: heat source switched");
+    }
 }
 
 /// The local day the counters are of, and when time was last counted.
@@ -310,6 +341,29 @@ fn source_device(ctx: &DriverCtx, source: &Source) -> Device {
     }
 }
 
+/// A switch's state, `ON` / `OFF` as text too.
+fn truth(value: &Value) -> Option<bool> {
+    match value {
+        Value::Bool(b) => Some(*b),
+        Value::Text(t) if t.eq_ignore_ascii_case("on") => Some(true),
+        Value::Text(t) if t.eq_ignore_ascii_case("off") => Some(false),
+        _ => None,
+    }
+}
+
+/// An error after which the relay may still have switched: the hub sends a
+/// switch's order again by itself, or the device may have carried it out.
+fn doubtful(e: &CommandError) -> bool {
+    matches!(
+        e,
+        CommandError::DriverUnavailable
+            | CommandError::Busy
+            | CommandError::Driver(_)
+            | CommandError::Timeout
+            | CommandError::OutcomeUnknown
+    )
+}
+
 fn count(value: u32) -> Value {
     Value::Int(i64::from(value))
 }
@@ -364,12 +418,18 @@ impl Heating {
     pub(crate) fn restore_source(&self, ctx: &DriverCtx, source: &Source) -> SourceRun {
         ctx.upsert_device(source_device(ctx, source));
         let id = ctx.device_id(&source.id);
-        let on = ctx.current(&id, "on") == Some(Value::Bool(true));
+        let on = self
+            .hub
+            .current_state(&PointId::from(source.switch.as_str()))
+            .and_then(|s| truth(&s.value))
+            .unwrap_or(ctx.current(&id, "on") == Some(Value::Bool(true)));
+        // Not known when it last switched: as if just now.
         let run = SourceRun {
             rooms: covered(source, &self.rooms),
             on,
-            switched: None,
+            switched: Some(Instant::now()),
             pending: None,
+            unheard: None,
             asking: None,
             sent: None,
             unsent: false,
@@ -466,27 +526,34 @@ impl Heating {
         } else {
             srun.asking = None;
         }
+        self.heard(ctx, source, srun, &asking);
         if !settled {
             return;
         }
-        let want = wanted(
-            srun.on,
-            srun.asking.map(|t| now - t),
-            srun.switched.map(|t| now - t),
-            (
-                self.minute * source.delay / 60,
-                self.minute * source.min_on,
-                self.minute * source.min_off,
-            ),
+        let times = (
+            self.minute * source.delay / 60,
+            self.minute * source.min_on,
+            self.minute * source.min_off,
         );
+        let asked = srun.asking.map(|t| now - t);
+        let doubt = srun.doubt();
+        let state = doubt.unwrap_or(srun.on);
+        let want = wanted(state, asked, srun.switched.map(|t| now - t), times);
+        // An order in doubt no longer asked for is not sent again by the
+        // source (the hub's own follow-up may), nor undone before its
+        // min_on / min_off.
+        if doubt.is_some() && want == state && wanted(state, asked, None, times) != state {
+            return;
+        }
         if want != srun.pending.unwrap_or(srun.on) {
             srun.unsent = true;
         }
-        srun.pending = (want != srun.on).then_some(want);
+        srun.pending = (want != srun.on || doubt.is_some()).then_some(want);
         let pace = match (source.keepalive, srun.failing) {
             (0, false) => None,
             (0, true) => Some(self.minute * RETRY),
-            (minutes, _) => Some(self.minute * minutes),
+            (minutes, false) => Some(self.minute * minutes),
+            (minutes, true) => Some(self.minute * minutes.min(RETRY)),
         };
         let due = srun.unsent || srun.sent.is_none_or(|t| pace.is_some_and(|p| now - t >= p));
         if !due {
@@ -494,6 +561,7 @@ impl Heating {
         }
         srun.sent = Some(now);
         srun.unsent = false;
+        let sent = (want, now_ms(), now);
         let actor = moli_i18n::tr!("pilotes.chauffage.source.acteur", source = source.name);
         let point = PointId::from(source.switch.as_str());
         match self
@@ -506,23 +574,42 @@ impl Heating {
                     tracing::info!(source = %source.id, "heating: heat source relay answers again");
                 }
                 if srun.pending.take().is_some() {
-                    srun.on = want;
-                    srun.switched = Some(Instant::now());
-                    if want {
-                        srun.starts += 1;
-                        ctx.set_state(&srun.id, "starts_today", count(srun.starts));
-                    }
-                    ctx.set_state(&srun.id, "on", Value::Bool(want));
-                    tracing::info!(source = %source.id, on = want, rooms = %asking.join(", "), "heating: heat source switched");
+                    srun.unheard = Some(sent);
+                    srun.switch(ctx, source, want, Instant::now(), &asking);
                 }
             }
             Err(e) => {
+                if srun.pending.is_some() && doubtful(&e) {
+                    srun.unheard = Some(sent);
+                    srun.switched = Some(Instant::now());
+                }
                 if !std::mem::replace(&mut srun.failing, true) {
                     let minutes = pace.unwrap_or(self.minute * RETRY).as_secs_f64()
                         / self.minute.as_secs_f64();
-                    tracing::warn!(source = %source.id, error = %e, retry_minutes = minutes, "heating: heat source order refused, tried again at the keepalive pace");
+                    tracing::warn!(source = %source.id, error = %e, retry_minutes = minutes, "heating: heat source order refused, tried again every retry_minutes");
                 }
             }
+        }
+    }
+
+    /// The relay reports the state its last order asked for: switched then,
+    /// if later than counted (an order carried out late, or sent again).
+    fn heard(&self, ctx: &DriverCtx, source: &Source, srun: &mut SourceRun, asking: &[&str]) {
+        let Some((on, since, sent)) = srun.unheard else {
+            return;
+        };
+        let Some(sample) = self
+            .hub
+            .current_state(&PointId::from(source.switch.as_str()))
+            .filter(|s| s.ts >= since && truth(&s.value) == Some(on))
+        else {
+            return;
+        };
+        srun.unheard = None;
+        let ago = Duration::from_millis(now_ms().saturating_sub(sample.ts));
+        let at = Instant::now().checked_sub(ago).unwrap_or(sent).max(sent);
+        if on != srun.on || srun.switched.is_none_or(|t| at > t) {
+            srun.switch(ctx, source, on, at, asking);
         }
     }
 }
