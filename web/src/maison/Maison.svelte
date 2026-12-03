@@ -32,6 +32,7 @@
   import Mascot from './moli/Mascot.svelte';
   import { moli } from './lib/moli.svelte.js';
   import { airzonePresent } from './lib/airzone.js';
+  import { somfyPresent } from './lib/somfy-cloud.js';
   import { printersPresent, camerasUseful, readHidden, toggleHidden, menuTabs } from './lib/tabs.js';
   import { mapUseful } from './lib/map-tab.js';
   import { isValve } from './lib/capabilities.js';
@@ -61,7 +62,7 @@
     { path: 'moli', name: 'Moli', orb: true },
     { path: 'salon', label: 'commun.nav.salon', icon: 'remote' },
     { path: 'pieces', label: 'commun.nav.pieces', icon: 'light-group' },
-    { path: 'somfy', label: 'systeme.somfy.page_title', icon: 'shutter', shown: () => hub.drivers.some(d => d.integration === 'overkiz') },
+    { path: 'somfy', label: 'systeme.somfy.page_title', icon: 'shutter', shown: () => somfyPresent(hub.drivers) },
     { path: 'airzone', label: 'airzone_ui.title', icon: 'air-conditioner', shown: () => airzonePresent(hub.drivers) },
     { path: 'plan', label: 'commun.nav.plan', icon: 'home-roof' },
     // Where people are needs their phones: no phone and nobody located, no empty map.
