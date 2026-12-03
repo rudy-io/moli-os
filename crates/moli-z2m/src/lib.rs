@@ -7,6 +7,7 @@
 //! become devices `z2m:group-<id>` that take one order for all their
 //! members ([`groups`]).
 
+mod adapt;
 mod catalog;
 mod flame;
 mod groups;
@@ -49,6 +50,20 @@ pub struct Config {
     /// order instead of an on/off state that falls back to off.
     #[serde(default)]
     pub impulse_points: Vec<String>,
+    /// Friendly names Moli may command. Absent: every device. Empty: none
+    /// (Moli only listens, e.g. next to another controller of the same bridge).
+    #[serde(default)]
+    pub writable: Option<Vec<String>>,
+    /// Z2M models Moli ignores altogether (e.g. a double switch whose two
+    /// buttons it cannot model yet).
+    #[serde(default)]
+    pub exclude_models: Vec<String>,
+    /// Air conditioner (friendly name) → the sensor (friendly name) whose
+    /// temperature and humidity it shows. The temperature probe of an IR
+    /// controller sits in its holder, near the unit's heat: it reads several
+    /// degrees high and its humidity far too low.
+    #[serde(default)]
+    pub climate_sensors: HashMap<String, String>,
 }
 
 fn default_host() -> String {
@@ -162,7 +177,16 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             command = ctx.next_command() => match command {
                 Some(command) if !connected => command.reply(Err(UNREACHABLE.into())),
                 Some(command) => {
-                    on_command(ctx, &client, base, &catalog, &groups, &mut flames, command);
+                    on_command(
+                        ctx,
+                        &client,
+                        base,
+                        &catalog,
+                        &groups,
+                        &mut flames,
+                        config.writable.as_deref(),
+                        command,
+                    );
                 }
                 None => return Ok(()),
             },
@@ -192,10 +216,14 @@ fn on_publish(
             ctx.instance(),
             &publish.payload,
             &config.impulse_points,
+            &config.exclude_models,
         ) {
             Ok(fresh) => {
                 apply_catalog(ctx, catalog, groups, fresh);
                 refresh_groups(ctx, catalog, groups);
+                for (clim, sensor) in &config.climate_sensors {
+                    lend(ctx, catalog, clim, sensor);
+                }
                 true
             }
             Err(e) => {
@@ -249,7 +277,11 @@ fn on_publish(
             Some(mode) => mode == "event",
             None => ctx.current(id, "operation_mode") == Some(Value::from("event")),
         };
+        let borrows = config.climate_sensors.contains_key(&entry.friendly_name);
         for (key, value) in entry.decode(&payload) {
+            if borrows && BORROWED.contains(&&*key) {
+                continue; // the controller's own probe is not trusted
+            }
             // The lamp knows nothing of the flame: what plays is ours to say.
             if entry.flame && &*key == "effect" {
                 continue;
@@ -282,10 +314,34 @@ fn on_publish(
             }
             ctx.set_state(id, &key, value);
         }
+        for (clim, sensor) in &config.climate_sensors {
+            if *clim == entry.friendly_name || *sensor == entry.friendly_name {
+                lend(ctx, catalog, clim, sensor);
+            }
+        }
     } else {
         tracing::debug!(topic = %publish.topic, "non-object state payload ignored");
     }
     false
+}
+
+/// What an air conditioner takes from its room sensor (`climate_sensors`).
+const BORROWED: [&str; 3] = ["temperature", "local_temperature", "humidity"];
+
+/// Copies the sensor's last temperature and humidity onto the air conditioner.
+fn lend(ctx: &DriverCtx, catalog: &Catalog, clim: &str, sensor: &str) {
+    let (Some(clim), Some(sensor)) = (catalog.by_name(clim), catalog.by_name(sensor)) else {
+        return;
+    };
+    for (own, from) in [
+        ("temperature", "temperature"),
+        ("local_temperature", "temperature"),
+        ("humidity", "humidity"),
+    ] {
+        if let Some(value) = ctx.current(&sensor.device.id, from) {
+            ctx.set_state(&clim.device.id, own, value);
+        }
+    }
 }
 
 /// Z2M does not replay known states to new subscribers. Listening
@@ -312,6 +368,13 @@ const READ_PACE: Duration = Duration::from_millis(500);
 
 /// Answer to a command received while the broker is not connected.
 const UNREACHABLE: &str = "broker injoignable";
+
+/// Answer to a command on a device outside the `writable` list.
+const READ_ONLY: &str = "appareil en lecture seule (options.writable)";
+
+fn is_writable(writable: Option<&[String]>, friendly_name: &str) -> bool {
+    writable.is_none_or(|names| names.iter().any(|n| n == friendly_name))
+}
 
 /// Our own (and others') requests to Z2M echo back through `#`.
 fn is_request(rest: &str) -> bool {
@@ -573,6 +636,7 @@ fn on_command(
     catalog: &Catalog,
     groups: &Groups,
     flames: &mut Flames,
+    writable: Option<&[String]>,
     command: CommandRequest,
 ) {
     let Some(entry) = catalog.by_id(&command.device.id) else {
@@ -582,6 +646,9 @@ fn on_command(
             .iter()
             .find(|g| g.device.id == command.device.id)
         {
+            if !is_writable(writable, &group.name) {
+                return command.reply(Err(READ_ONLY.into()));
+            }
             // A member playing the flame: the order goes member by member,
             // as each would take it (the flame stopped, or its level moved),
             // or the next fade would undo it.
@@ -620,6 +687,10 @@ fn on_command(
         command.reply(Err("device no longer known to zigbee2mqtt".into()));
         return;
     };
+    if !is_writable(writable, &entry.friendly_name) {
+        command.reply(Err(READ_ONLY.into()));
+        return;
+    }
     let result = to_bulb(
         ctx,
         client,
@@ -643,7 +714,13 @@ fn to_bulb(
     key: &str,
     value: &Value,
 ) -> Result<(), String> {
-    let payload = if entry.flame {
+    let mode = match ctx.current(&entry.device.id, "mode") {
+        Some(Value::Text(mode)) => Some(mode),
+        _ => None,
+    };
+    let payload = if let Some(moli) = entry.encode_moli(key, value, mode.as_deref()) {
+        moli?.to_string()
+    } else if entry.flame {
         match flame_order(ctx, entry, flames, key, value) {
             Some(payload) => payload.to_string(),
             None => return Ok(()),
@@ -676,6 +753,22 @@ mod tests {
         // A variable named but missing is an error, never the vault behind it.
         let missing = config(Some("MOLI_Z2M_TEST_ABSENT"));
         assert!(password(&missing, || Some("coffre".into())).is_err());
+    }
+
+    #[test]
+    fn writable_list() {
+        let names = ["lamp".to_owned()];
+        assert!(is_writable(None, "any"));
+        assert!(is_writable(Some(&names), "lamp"));
+        assert!(!is_writable(Some(&names), "other"));
+        assert!(!is_writable(Some(&[]), "lamp"));
+    }
+
+    #[test]
+    fn climate_sensors_are_read_from_the_config() {
+        let config: Config = toml_like(r#"{"climate_sensors": {"Clim": "Capteur"}}"#);
+        assert_eq!(config.climate_sensors["Clim"], "Capteur");
+        assert!(toml_like("{}").climate_sensors.is_empty());
     }
 
     #[test]
