@@ -45,7 +45,11 @@ timezone = "Europe/Paris"
 # proxies: addresses of reverse proxies (this machine or the home network):
 # what they relay is a stranger's until a person signs in with a password,
 # known by the client address the proxy adds last to X-Forwarded-For. Add the
-# public name to allowed_hosts. A public subnet or proxy is refused.
+# public name to allowed_hosts. Everything from a proxy's address is from
+# outside, whatever headers it carries; the proxy must add X-Forwarded-For
+# (nginx: proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;).
+# A public subnet or proxy is refused, a subnet is written with its network
+# address, and 127.0.0.1 cannot be both a proxy and [server.access]'s tunnel.
 # [server.remote]
 # vpn = ["10.6.0.0/24", "100.64.0.0/10"]
 # proxies = ["127.0.0.1"]

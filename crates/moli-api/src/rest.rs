@@ -1279,6 +1279,7 @@ mod home_tests {
                 via: crate::caller::Via::Lan,
                 key: "192.168.0.20".into(),
                 person: None,
+                remote: false,
             },
             Extension(HomeFile(Some(path.clone()))),
             Extension(PlanDir(None)),

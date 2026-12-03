@@ -72,8 +72,22 @@ Ne jamais ouvrir le port 8790 sur Internet. Les règles sont dans
 - **Un proxy inverse déclaré** (Nginx, Caddy, Traefik…, sur cette machine ou une autre du réseau) :
   son adresse dans `[server.remote] proxies`, le nom public dans `allowed_hosts`. Ce qu'il relaie est un
   inconnu jusqu'à la connexion par mot de passe, reconnu par l'adresse que le proxy ajoute en dernier à
-  `X-Forwarded-For` ; ce qui reste à la maison est refusé. Bloquer les abus devant Moli (CrowdSec,
+  `X-Forwarded-For` ; ce qui reste à la maison est refusé. **Tout ce qui arrive de l'adresse d'un proxy
+  déclaré vient de l'extérieur, quels que soient ses en-têtes** (`CF-Ray`, `Forwarded`, `X-Real-IP`
+  n'y changent rien) ; on n'ouvre donc pas le tableau de bord depuis la machine du proxy. **Le proxy doit
+  ajouter `X-Forwarded-For`**, sinon ses clients n'ont plus qu'une clé commune (`proxy:<adresse>`) et un
+  seul peut verrouiller les autres : Nginx
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, Caddy `reverse_proxy` l'ajoute seul,
+  Traefik aussi (sans `forwardedHeaders.insecure`). **Proxy sur cette machine (`127.0.0.1`) : sans ce
+  réglage, une requête sans aucun en-tête de relais passe pour la ligne de commande** (le foyer).
+  `cloudflared` (`[server.access]`) et un proxy déclaré ne peuvent pas être tous deux sur `127.0.0.1` :
+  refusé au démarrage, mettre le proxy sur une autre adresse. Un sous-réseau `vpn` s'écrit avec son
+  adresse de réseau (`10.6.0.0/24`, pas `10.6.0.7/24`). Une adresse `listen` publique est signalée au
+  démarrage et par `moli-os check-config`, pas refusée. Bloquer les abus devant Moli (CrowdSec,
   fail2ban).
+
+- **À venir : Pangolin** (accès par un VPS qu'on possède, sans passer par un tiers) ; voir la piste
+  dans [SECURITY-MODEL.md](../SECURITY-MODEL.md). Pas encore disponible.
 
 Un proxy non déclaré ne fait passer personne pour la maison : toute requête qui dit avoir été relayée
 (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) d'une adresse non déclarée est traitée comme venue de

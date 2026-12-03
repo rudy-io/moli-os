@@ -246,6 +246,21 @@ pub(crate) fn classify(
 ) -> Caller {
     // `::ffff:192.168.0.20` is the home network too.
     let mapped = peer.to_canonical();
+    // Whatever comes from a declared proxy's address comes from outside, the
+    // headers it carries (Cloudflare's included) changing nothing: a stranger
+    // until a person signs in, known by the client address the proxy added
+    // (never one the client wrote). Only a proxy on this machine may also be
+    // a local tool, the command line, which relays nothing.
+    if remote.is_proxy(mapped)
+        && (!mapped.is_loopback() || relayed(headers) || through_cloudflare(headers))
+    {
+        return Caller {
+            via: Via::Outside,
+            key: RemoteConfig::client_of(mapped, headers),
+            person: None,
+            remote: true,
+        };
+    }
     if through_cloudflare(headers) {
         // The tunnel ends on this very machine: only from there are
         // Cloudflare's headers Cloudflare's. Keys never come from a header
@@ -274,16 +289,6 @@ pub(crate) fn classify(
                 via: Via::Outside,
                 person: None,
             },
-        };
-    }
-    // A declared proxy relaying: a stranger until a person signs in, known
-    // by the client address the proxy added (never one the client wrote).
-    if let Some(key) = remote.proxied(mapped, headers) {
-        return Caller {
-            via: Via::Outside,
-            key,
-            person: None,
-            remote: true,
         };
     }
     let in_vpn = !mapped.is_loopback() && remote.in_vpn(mapped);
@@ -788,17 +793,51 @@ mod tests {
         other.insert("x-forwarded-for", "198.51.100.4".parse().unwrap());
         let other = classify("192.168.1.5".parse().unwrap(), &other, None, &remote);
         assert_ne!(other.key, client.key);
-        // The proxy's machine itself, relaying nothing: the home network.
-        let itself = classify(
+        // The same proxy, relaying nothing, is still a stranger's.
+        let silent = classify(
             "192.168.1.5".parse().unwrap(),
             &HeaderMap::new(),
             None,
             &remote,
         );
-        assert!(itself.is_household() && !itself.remote);
+        assert!(silent.remote && !silent.is_household());
+        assert_eq!(silent.key, "proxy:192.168.1.5");
         // Another address of the network relaying: a stranger, not remote.
         let undeclared = classify("192.168.1.6".parse().unwrap(), &headers, None, &remote);
         assert_eq!(undeclared.via, Via::Outside);
         assert_eq!(undeclared.key, "192.168.1.6");
+    }
+
+    #[test]
+    fn nothing_a_proxy_forwards_brings_the_client_home() {
+        let remote = remote();
+        let proxy: IpAddr = "192.168.1.5".parse().unwrap();
+        for (name, value) in [
+            ("cf-ray", "x"),
+            ("cf-connecting-ip", "198.51.100.4"),
+            ("forwarded", "for=198.51.100.4"),
+            ("x-real-ip", "198.51.100.4"),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            let caller = classify(proxy, &headers, None, &remote);
+            assert!(caller.remote && !caller.is_household(), "{name}");
+            assert_eq!(caller.via, Via::Outside, "{name}");
+            assert_eq!(caller.key, "proxy:192.168.1.5", "{name}");
+        }
+        // On this machine: the same once it relays; a local tool does not.
+        let local = RemoteConfig {
+            vpn: Vec::new(),
+            proxies: vec!["127.0.0.1".parse().unwrap()],
+        };
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("cf-ray", "x".parse().unwrap());
+        headers.insert("cf-connecting-ip", "10.0.0.1".parse().unwrap());
+        let caller = classify(loopback, &headers, None, &local);
+        assert!(caller.remote && caller.via == Via::Outside);
+        assert_eq!(caller.key, "proxy:127.0.0.1", "never the client's own key");
+        let tool = classify(loopback, &HeaderMap::new(), None, &local);
+        assert_eq!(tool.via, Via::Loopback);
     }
 }

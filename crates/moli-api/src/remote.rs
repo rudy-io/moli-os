@@ -44,14 +44,40 @@ impl TryFrom<String> for Net {
         if prefix > max {
             return Err(bad());
         }
-        Ok(Self {
+        let net = Self {
             addr: addr.to_canonical(),
             prefix,
-        })
+        };
+        // `172.31.0.0/11` would reach public ranges below its written start.
+        if !net.contains(net.addr) || net.network() != net.addr {
+            return Err(format!(
+                "{text:?} has host bits set: write the network address ({}/{prefix})",
+                net.network()
+            ));
+        }
+        Ok(net)
     }
 }
 
 impl Net {
+    /// The first address of the subnet.
+    fn network(&self) -> IpAddr {
+        match self.addr {
+            IpAddr::V4(v4) => {
+                let mask = u32::MAX
+                    .checked_shl(32 - u32::from(self.prefix))
+                    .unwrap_or(0);
+                IpAddr::V4((u32::from(v4) & mask).into())
+            }
+            IpAddr::V6(v6) => {
+                let mask = u128::MAX
+                    .checked_shl(128 - u32::from(self.prefix))
+                    .unwrap_or(0);
+                IpAddr::V6((u128::from(v6) & mask).into())
+            }
+        }
+    }
+
     pub fn contains(&self, ip: IpAddr) -> bool {
         let bits = |ip: IpAddr| match ip.to_canonical() {
             IpAddr::V4(v4) => (u128::from(u32::from(v4)) << 96, true),
@@ -146,29 +172,40 @@ impl RemoteConfig {
         self.vpn.iter().any(|n| n.contains(ip))
     }
 
-    /// What a client behind a declared proxy is known by: the last hop of
-    /// `X-Forwarded-For`, or `proxy:<address>` when that hop is not an
-    /// address. `None`: not a declared proxy, or nothing relayed (a request
-    /// of the proxy's machine itself).
-    pub(crate) fn proxied(&self, peer: IpAddr, headers: &HeaderMap) -> Option<String> {
-        if !self.proxies.iter().any(|p| p.to_canonical() == peer) {
-            return None;
-        }
-        let last = headers.get_all("x-forwarded-for").iter().next_back()?;
-        let client = last
-            .to_str()
-            .ok()
+    pub(crate) fn is_proxy(&self, peer: IpAddr) -> bool {
+        self.proxies.iter().any(|p| p.to_canonical() == peer)
+    }
+
+    /// What a client behind the declared proxy `peer` is known by: the last
+    /// hop of `X-Forwarded-For` (the one the proxy added), or
+    /// `proxy:<address>` when there is none or it is not an address.
+    pub(crate) fn client_of(peer: IpAddr, headers: &HeaderMap) -> String {
+        headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()
+            .and_then(|v| v.to_str().ok())
             .and_then(|v| v.rsplit(',').next())
-            .and_then(|hop| hop.trim().parse::<IpAddr>().ok());
-        Some(client.map_or_else(
-            || format!("proxy:{peer}"),
-            |ip| ip.to_canonical().to_string(),
-        ))
+            .and_then(hop_ip)
+            .map_or_else(
+                || format!("proxy:{peer}"),
+                |ip| ip.to_canonical().to_string(),
+            )
     }
 }
 
+/// A hop as a proxy writes it: `203.0.113.9`, `203.0.113.9:4711`,
+/// `2001:db8::1`, `[2001:db8::1]` or `[2001:db8::1]:4711`.
+fn hop_ip(hop: &str) -> Option<IpAddr> {
+    let hop = hop.trim();
+    hop.parse::<IpAddr>()
+        .ok()
+        .or_else(|| hop.parse::<std::net::SocketAddr>().ok().map(|s| s.ip()))
+        .or_else(|| hop.strip_prefix('[')?.strip_suffix(']')?.parse().ok())
+}
+
 /// What stays at home (I4): agents (MCP), the house's machines and
-/// satellites, the installation and the integrations' setup, and what
+/// satellites, the past of the cameras (review), the installation and the integrations' setup, and what
 /// writes secrets or the house's code. Refused to whoever comes in through `[server.remote]`; mirrored by
 /// the `distant` column of `tests/routes.txt`.
 #[doc(hidden)]
@@ -182,6 +219,10 @@ pub fn home_only(path: &str) -> bool {
         || under("/api/integrations")
         || path.starts_with("/api/machines/")
         || path.starts_with("/api/voice/")
+        || path
+            .strip_prefix("/api/devices/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(_, tail)| tail == "review" || tail.starts_with("review/"))
         || matches!(
             path,
             "/api/infra"
@@ -216,7 +257,16 @@ mod tests {
         assert!(ts.contains(ip("fd7a:115c:a1e0:ab12::1")));
         assert!(!ts.contains(ip("fd7a:115c:a1e1::1")));
         assert!(net("0.0.0.0/0").contains(ip("8.8.8.8")));
-        for bad in ["10.6.0.0", "10.6.0.0/33", "fd00::/129", "maison/24"] {
+        for bad in [
+            "10.6.0.0",
+            "10.6.0.0/33",
+            "fd00::/129",
+            "maison/24",
+            // Host bits: the subnet is the network address's.
+            "172.31.0.0/11",
+            "100.127.0.0/9",
+            "10.6.0.7/24",
+        ] {
             assert!(Net::try_from(bad.to_owned()).is_err(), "{bad}");
         }
     }
@@ -259,26 +309,23 @@ mod tests {
 
     #[test]
     fn only_the_hop_the_proxy_added_is_believed() {
-        let config = RemoteConfig {
-            vpn: Vec::new(),
-            proxies: vec![ip("192.168.1.5")],
+        let peer = ip("192.168.1.5");
+        let key = |xff: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            if let Some(xff) = xff {
+                // The client wrote the first hop; the proxy appended the last.
+                headers.insert("x-forwarded-for", xff.parse().unwrap());
+            }
+            headers.insert("x-real-ip", "192.168.0.20".parse().unwrap());
+            RemoteConfig::client_of(peer, &headers)
         };
-        let mut headers = HeaderMap::new();
-        // The client wrote the first one; the proxy appended the last.
-        headers.insert("x-forwarded-for", "10.0.0.1, 203.0.113.9".parse().unwrap());
-        headers.insert("x-real-ip", "192.168.0.20".parse().unwrap());
-        assert_eq!(
-            config.proxied(ip("192.168.1.5"), &headers),
-            Some("203.0.113.9".to_owned())
-        );
-        assert_eq!(config.proxied(ip("192.168.1.6"), &headers), None);
-        assert_eq!(config.proxied(ip("192.168.1.5"), &HeaderMap::new()), None);
-        let mut garbled = HeaderMap::new();
-        garbled.insert("x-forwarded-for", "nobody".parse().unwrap());
-        assert_eq!(
-            config.proxied(ip("192.168.1.5"), &garbled),
-            Some("proxy:192.168.1.5".to_owned())
-        );
+        assert_eq!(key(Some("10.0.0.1, 203.0.113.9")), "203.0.113.9");
+        // With a port, or bracketed: still the address.
+        assert_eq!(key(Some("203.0.113.9:4711")), "203.0.113.9");
+        assert_eq!(key(Some("[2001:db8::1]:4711")), "2001:db8::1");
+        assert_eq!(key(Some("[2001:db8::1]")), "2001:db8::1");
+        assert_eq!(key(Some("nobody")), "proxy:192.168.1.5");
+        assert_eq!(key(None), "proxy:192.168.1.5");
     }
 
     #[test]
@@ -295,6 +342,8 @@ mod tests {
             "/api/infra",
             "/api/integrations/tuya-cloud",
             "/api/integrations/airzone/discover",
+            "/api/devices/cam/review",
+            "/api/devices/cam/review/events/e1/clip",
         ] {
             assert!(home_only(path), "{path}");
         }
@@ -303,6 +352,8 @@ mod tests {
             "/mcpx",
             "/api/integrationsx",
             "/api/devices",
+            "/api/devices/cam",
+            "/api/devices/cam/reviewed",
             "/api/session",
             "/api/command",
             "/api/assistant",
