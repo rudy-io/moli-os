@@ -1448,5 +1448,14 @@
   "pilotes.calendar.premiere_lecture": "Calendrier « {nom} » : première lecture en cours, ses événements arrivent dans la minute",
   "pilotes.calendar.famille_illisible": "Calendrier : le carnet de la famille ({fichier}) ne se lit pas ({erreur}) ; ses jours calmes lus avant restent comptés",
   "pilotes.calendar.vacances_absentes": "Calendrier : les vacances scolaires de la zone {zone} ne sont pas encore là ({fichier}) : ouvrir la page Famille une fois pour les télécharger",
-  "pilotes.calendar.vacances_illisibles": "Calendrier : les vacances scolaires ({fichier}) ne se lisent pas ({erreur})"
+  "pilotes.calendar.vacances_illisibles": "Calendrier : les vacances scolaires ({fichier}) ne se lisent pas ({erreur})",
+  "pilotes.matter_server.etat": "État",
+  "pilotes.matter_server.luminosite": "Luminosité",
+  "pilotes.matter_server.temperature_couleur": "Température de couleur",
+  "pilotes.matter_server.temperature": "Température",
+  "pilotes.matter_server.humidite": "Humidité",
+  "pilotes.matter_server.eclairement": "Éclairement",
+  "pilotes.matter_server.presence": "Présence",
+  "pilotes.matter_server.contact": "Contact",
+  "pilotes.matter_server.couleur": "Couleur"
 }
