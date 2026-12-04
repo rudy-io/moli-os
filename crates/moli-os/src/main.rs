@@ -449,7 +449,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
     // History first: it must be listening before drivers publish anything.
     let (history, recorder) = start_history(&config, &hub, &cancel)?.unzip();
     // Energy too: a reading missed is energy filed in the wrong hour.
-    let (energy, metering) = start_energy(&config, &hub, &cancel)?.unzip();
+    let (energy, metering) = start_energy(&config, &hub, &cancel, history.clone())?.unzip();
 
     let (mut tasks, gates) = spawn_drivers(&config, &hub, &cancel, &airzone_setup)?;
     let device_setup = managed_devices::Manager::start(hub.clone(), &config, cancel.clone());
@@ -1381,16 +1381,18 @@ fn start_energy(
     config: &Config,
     hub: &Hub,
     cancel: &CancellationToken,
+    history: Option<moli_history::History>,
 ) -> anyhow::Result<Option<(moli_energy::Energy, tokio::task::JoinHandle<()>)>> {
     config
         .energy
         .as_ref()
         .map(|energy| {
-            moli_energy::Energy::start(
+            moli_energy::Energy::start_with_history(
                 hub,
                 &config.server.data_dir.join("energy.db"),
                 energy.clone(),
                 cancel.clone(),
+                history,
             )
             .context("cannot open the energy database")
         })
