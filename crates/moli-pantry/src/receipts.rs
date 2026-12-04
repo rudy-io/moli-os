@@ -672,6 +672,22 @@ pub(crate) fn photo_file(dir: &Path, id: i64, n: usize) -> PathBuf {
     dir.join(format!("{id}-{n}.jpg"))
 }
 
+/// Whether `name` is a photo of a receipt as [`photo_file`] names it
+/// (`<id>-<n>.jpg`): what a backup copies from the receipts folder (never a
+/// half-written `.jpg.tmp`, never a path chosen by someone else).
+#[must_use]
+pub fn photo_name_ok(name: &str) -> bool {
+    let Some((id, n)) = name.strip_suffix(".jpg").and_then(|s| s.split_once('-')) else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.len() <= 19 && s.bytes().all(|b| b.is_ascii_digit());
+    digits(id)
+        && digits(n)
+        && id.parse::<i64>().is_ok_and(|id| id > 0)
+        && n.parse::<usize>()
+            .is_ok_and(|n| (1..=MAX_PHOTOS).contains(&n))
+}
+
 /// Erases every photo of a receipt (and any half-written one). A file that is
 /// already missing counts as erased; any other failure is returned (the first
 /// one) after the other files were tried.
@@ -1613,6 +1629,27 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn only_photo_names_are_photos() {
+        for ok in ["1-1.jpg", "42-4.jpg"] {
+            assert!(photo_name_ok(ok), "{ok}");
+        }
+        for odd in [
+            "1-1.jpg.tmp",
+            "1-0.jpg",
+            "1-5.jpg",
+            "0-1.jpg",
+            "-1-1.jpg",
+            "a-1.jpg",
+            "1-1.png",
+            "1.jpg",
+            "../1-1.jpg",
+            "stuck",
+        ] {
+            assert!(!photo_name_ok(odd), "{odd}");
+        }
     }
 
     #[tokio::test]

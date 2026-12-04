@@ -40,7 +40,7 @@ pub use model::{
     ReceiptDraft, ReceiptStatus,
 };
 pub use providers::PROVIDERS;
-pub use receipts::MAX_PHOTOS;
+pub use receipts::{MAX_PHOTOS, photo_name_ok as receipt_photo_name_ok};
 pub use store::{PantryError, Store};
 
 /// The database's file in the data folder.
