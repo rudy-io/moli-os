@@ -35,6 +35,7 @@
   "commun.commande": "Commande",
   "commun.appareil": "Appareil",
   "commun.appareil_injoignable": "appareil injoignable",
+  "commun.appareil_trop_lent": "l’appareil n’a pas répondu à temps, réessaie",
   "commun.non_pilotable": "non pilotable",
   "commun.pilote_indisponible": "son pilote ne répond pas pour l’instant",
   "commun.maison_miroir": "maison miroir : l’ordre n’est pas envoyé, c’est la vraie maison qui agit",

@@ -1299,5 +1299,20 @@
   "pilotes.calendar.prochain_jours": "Prochain événement : dans (jours)",
   "pilotes.calendar.lecture_seule": "le calendrier se lit seulement",
   "pilotes.calendar.fichier_absent": "Calendrier « {nom} » : le fichier {fichier} n'est pas là ({erreur}) : le déposer dans le dossier data",
-  "pilotes.calendar.fichier_illisible": "Calendrier « {nom} » : le fichier {fichier} ne se lit pas ({erreur})"
+  "pilotes.calendar.fichier_illisible": "Calendrier « {nom} » : le fichier {fichier} ne se lit pas ({erreur})",
+  "pilotes.sonos.surround_enabled": "Enceintes arrière",
+  "pilotes.sonos.surround_tv": "Niveau arrière · TV",
+  "pilotes.sonos.surround_music": "Niveau arrière · musique",
+  "pilotes.sonos.surround_music_mode": "Diffusion musicale à l’arrière",
+  "pilotes.sonos.night_mode": "Mode nuit",
+  "pilotes.sonos.speech_enhancement": "Dialogues plus clairs",
+  "pilotes.sonos.bass": "Graves",
+  "pilotes.sonos.treble": "Aigus",
+  "pilotes.sonos.loudness": "Loudness · relief à faible volume",
+  "pilotes.sonos.audio_format": "Format audio reçu",
+  "pilotes.sonos.surround_left": "Arrière gauche",
+  "pilotes.sonos.surround_right": "Arrière droite",
+  "pilotes.sonos.trueplay_available": "Calibrage Trueplay disponible",
+  "pilotes.sonos.trueplay_enabled": "Trueplay activé",
+  "pilotes.sonos.reglage_invalide": "Valeur de réglage Sonos invalide"
 }
