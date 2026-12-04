@@ -559,6 +559,19 @@ mod tests {
             Some(&home),
         );
         assert_eq!((w.zone.as_deref(), w.located), (Some("Travail"), Some(7)));
+        // A phone that spoke last (its battery) but gave its position long
+        // ago does not hide a newer position from another phone.
+        let chatty = Phone {
+            located: Some(2),
+            ..phone(Some(false), Some((43.02, 3.02)), 9)
+        };
+        let w = locate(
+            &[chatty, phone(Some(false), Some((43.01, 3.0)), 5)],
+            None,
+            &zones,
+            Some(&home),
+        );
+        assert_eq!((w.zone.as_deref(), w.located), (Some("Travail"), Some(5)));
         // Nothing known.
         assert_eq!(locate(&[], None, &zones, None), Where::default());
     }
