@@ -153,6 +153,11 @@ pub struct GuardConfig {
     /// `[[guard.agents_may]] point = "alarme:maison/mode", values = ["home", "night"]`.
     #[serde(default)]
     pub agents_may: Vec<moli_runtime::guard::PointValues>,
+    /// A light switched on or off by voice, from a physical satellite, is
+    /// judged as the household's: quiet hours no longer hold it (protected
+    /// rooms and devices, `pin` and the code each time still do). Off by default.
+    #[serde(default)]
+    pub voice_lights: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -194,6 +199,7 @@ impl GuardConfig {
             dashboard: self.dashboard,
             code_each_time: self.code_each_time.clone(),
             agents_may: self.agents_may.clone(),
+            voice_lights: self.voice_lights,
         })
     }
 }
