@@ -1380,7 +1380,16 @@ kind = "frigate"
 # go2rtc = "http://nvr.example:1984"      # images ET direct par go2rtc, au lieu de l'API
 # streams = { jardin = "camera-jardin" }  # caméra Frigate → flux go2rtc, si les noms diffèrent
 # review = { host = "nvr.example", port = 8971, user = "moli" }  # le passé (frise, événements, clips, zones)
+# h264 = { url = "http://nvr.example:5011", cameras = ["jardin"] }  # enregistrements H.265 convertis
 ```
+
+- **H.264** (facultatif, `h264`, avec `review`) : pour une caméra qui enregistre en H.265, que
+  certains navigateurs ne lisent pas. La page le teste (`canPlayType` de `hvc1`/`hev1`) et demande l'enregistrement avec `h264=true` ;
+  pour une caméra de `cameras`, Moli le prend alors au convertisseur (`GET /<caméra>/<début>/<fin>.mp4`,
+  MP4 fragmenté au fil de l'encodage : pas de longueur, pas d'avance dans le clip), sinon à Frigate
+  comme avant. Le convertisseur est dans `integrations/frigate/h264/` (`converter.py`, un exemple de
+  service compose) : à côté de Frigate, dans son image, VAAPI sinon processeur, deux conversions à
+  la fois, une heure au plus. HTTP sans mot de passe : son port pour Moli seul.
 
 - **go2rtc** (facultatif) : un go2rtc qui lit les mêmes caméras (celui de Frigate quand son port
   est ouvert, ou un autre). Images par `GET /api/frame.jpeg?src=<flux>` ; **direct** WebRTC joué
