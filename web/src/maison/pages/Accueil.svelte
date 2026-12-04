@@ -1,4 +1,5 @@
 <script>
+  import AppVersion from '../ui/AppVersion.svelte';
   import { onMount } from 'svelte';
   import { home, hub, value, device, isOn, clock, num, relative, lastSeen, roomList, lampsOf, nameOf, doorOpen, leak, lowBattery, deviceKind, hidden, alarmDevices, act, pending, roomOf, protectedRoom } from '../lib/home.svelte.js';
   import { isPrinter, phase } from '../lib/printers.js';
@@ -366,6 +367,8 @@
       </div>
     </a>{/if}
   </div>
+  <!-- In the Moli app: its version, and Play's update when one waits. -->
+  <AppVersion />
 </div>
 
 <style>

@@ -29,15 +29,31 @@ pub(crate) fn message(text: &str) -> Option<(String, String)> {
     Some((title.chars().take(80).collect(), body))
 }
 
-/// Sends one notification; the error says why it did not leave.
-pub(crate) async fn send(token: &str, title: &str, body: &str) -> Result<(), String> {
-    let payload = json!({
+/// How long an alert may wait for a phone out of reach: later, opening the
+/// app would only be a surprise.
+const ALERT_TTL_S: u64 = 120;
+
+/// What goes to Expo. An alert carries `moli: alert` (the Android app opens
+/// itself full screen, modules/moli-alert); an app too old to know it shows
+/// a plain notification.
+fn payload(token: &str, title: &str, body: &str, alert: bool) -> Json {
+    let mut payload = json!({
         "to": token,
         "title": title,
         "body": body,
         "sound": "default",
         "priority": "high",
     });
+    if alert {
+        payload["data"] = json!({ "moli": "alert" });
+        payload["ttl"] = json!(ALERT_TTL_S);
+    }
+    payload
+}
+
+/// Sends one notification; the error says why it did not leave.
+pub(crate) async fn send(token: &str, title: &str, body: &str, alert: bool) -> Result<(), String> {
+    let payload = payload(token, title, body, alert);
     let request = Request::builder()
         .method(Method::POST)
         .uri(PATH)
@@ -98,5 +114,15 @@ mod tests {
         assert_eq!(message("  "), None);
         let long = "x".repeat(2000);
         assert_eq!(message(&long).unwrap().1.chars().count(), MAX_BODY + 1);
+    }
+
+    #[test]
+    fn an_alert_says_so_and_does_not_wait_long() {
+        let plain = payload("t", "Moli", "Bonjour", false);
+        assert!(plain.get("data").is_none() && plain.get("ttl").is_none());
+        let alert = payload("t", "ALARME", "Portail", true);
+        assert_eq!(alert["data"]["moli"], "alert");
+        assert_eq!(alert["ttl"], ALERT_TTL_S);
+        assert_eq!(alert["title"], "ALARME");
     }
 }

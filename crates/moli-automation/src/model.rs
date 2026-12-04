@@ -253,6 +253,10 @@ pub enum Step {
         message: String,
         #[serde(default = "home_channel")]
         channels: Vec<Channel>,
+        /// On the phone, the Moli app opens by itself (full screen, even
+        /// locked): for what cannot wait, like the alarm going off.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open_app: bool,
     },
     /// Moli writes a text (`{{texte}}` afterwards). Words only: never a
     /// decision.

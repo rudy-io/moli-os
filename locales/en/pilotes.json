@@ -599,6 +599,7 @@
   "pilotes.phones.distance": "Distance from home",
   "pilotes.phones.version_appli": "App version",
   "pilotes.phones.notifier": "Notify",
+  "pilotes.phones.alerter": "Alert (opens the app)",
   "pilotes.phones.du_texte": "{point}: must be text",
   "pilotes.phones.se_notifie": "a phone can’t be controlled, only notified",
   "pilotes.phones.sans_jeton": "this phone hasn’t provided a notification token (notifications turned off in the app?)",

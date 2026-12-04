@@ -142,6 +142,7 @@
   "automatismes.texte.canal.telegram": "Telegram",
   "automatismes.texte.canal.voix": "out loud",
   "automatismes.texte.canal.telephone": "phone",
+  "automatismes.texte.canal.telephone_ouvert": "the phone (the app opens)",
   "automatismes.texte.canal.maison": "house",
   "automatismes.texte.notifier": "{canaux}: {message}",
 
@@ -235,6 +236,8 @@
   "automatismes.inspecteur.canal.maison": "In the house",
   "automatismes.inspecteur.canal.voix": "Out loud",
   "automatismes.inspecteur.canal.telephone": "On your phone",
+  "automatismes.inspecteur.ouvrir_appli": "Open the app on the phone",
+  "automatismes.inspecteur.aide_ouvrir_appli": "On Android, Moli opens by itself, even on a locked phone (like a call). Keep it for what cannot wait, like the alarm.",
   "automatismes.inspecteur.canal.telegram": "Telegram",
   "automatismes.inspecteur.titre": "Title",
   "automatismes.inspecteur.facultatif": "(optional)",

@@ -242,7 +242,9 @@ export function nodeText(node) {
     case 'wait_for':
       return t('automatismes.texte.attendre_max', { regle: ruleText(node.rule ?? {}), duree: duration(node.timeout_s) });
     case 'notify': {
-      const where = (node.channels ?? []).map((c) => t(`automatismes.texte.canal.${SPOKEN_CHANNELS.includes(c) ? c : 'maison'}`)).join(' + ');
+      const where = (node.channels ?? [])
+        .map((c) => (c === 'telephone' && node.open_app ? t('automatismes.texte.canal.telephone_ouvert') : t(`automatismes.texte.canal.${SPOKEN_CHANNELS.includes(c) ? c : 'maison'}`)))
+        .join(' + ');
       return t('automatismes.texte.notifier', { canaux: where, message: node.message || '…' });
     }
     case 'write':

@@ -344,13 +344,14 @@ async fn step(
             title,
             message,
             channels,
+            open_app,
         } => {
             let text = render(autos, message, ctx);
             let title = title.as_deref().map(|t| render(autos, t, ctx));
             if dry {
                 return (StepStatus::Simulated, Some(text), Some("out"));
             }
-            match notify(autos, a, title, &text, channels).await {
+            match notify(autos, a, title, &text, channels, *open_app).await {
                 Ok(()) => (StepStatus::Done, Some(text), Some("out")),
                 Err(e) => (StepStatus::Failed, Some(e.to_string()), Some("out")),
             }
@@ -749,9 +750,15 @@ async fn notify(
     title: Option<String>,
     message: &str,
     channels: &[Channel],
+    open_app: bool,
 ) -> anyhow::Result<()> {
     let messengers = autos.messengers();
-    let phones = autos.phones();
+    // The same phones; `push_alert` also opens the app on them.
+    let phones = if open_app {
+        autos.phones_alert()
+    } else {
+        autos.phones()
+    };
     // The house sees it when asked, or when a channel asked has nobody to
     // reach (no Telegram bot, no paired phone, no speaker): a message is
     // never lost. A message that reaches the phone is not shown twice.

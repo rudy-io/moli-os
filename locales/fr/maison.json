@@ -66,6 +66,8 @@
   "maison.accueil.air": "Air",
   "maison.accueil.humidite": "Humidité",
   "maison.accueil.piscine": "Piscine",
+  "maison.accueil.version_appli": "Appli Moli {version}",
+  "maison.accueil.mettre_a_jour": "Mettre à jour",
 
   "maison.air.tres_bon": "Très bon",
   "maison.air.bon": "Bon",

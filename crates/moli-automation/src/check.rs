@@ -463,10 +463,16 @@ fn check_node(
             }
         }
         Step::Notify {
-            message, channels, ..
+            message,
+            channels,
+            open_app,
+            ..
         } => {
             if message.trim().is_empty() {
                 c.push(Level::Error, tr!("moteur.verif.message_vide"));
+            }
+            if *open_app && !channels.contains(&Channel::Telephone) {
+                c.push(Level::Warning, tr!("moteur.verif.ouvrir_sans_telephone"));
             }
             if channels.is_empty() {
                 c.push(Level::Error, tr!("moteur.verif.canal_manquant"));
@@ -1076,7 +1082,10 @@ fn action_words(step: &Step, hub: &Hub) -> String {
             duree = duration(*timeout_s)
         ),
         Step::Notify {
-            message, channels, ..
+            message,
+            channels,
+            open_app,
+            ..
         } => {
             let mut places = Vec::new();
             if channels.contains(&Channel::Maison) {
@@ -1089,7 +1098,11 @@ fn action_words(step: &Step, hub: &Hub) -> String {
                 places.push("Telegram".to_owned());
             }
             if channels.contains(&Channel::Telephone) {
-                places.push(tr!("moteur.lieu.telephone"));
+                places.push(if *open_app {
+                    tr!("moteur.lieu.telephone_ouvert")
+                } else {
+                    tr!("moteur.lieu.telephone")
+                });
             }
             let to = if places.is_empty() {
                 tr!("moteur.lieu.maison")

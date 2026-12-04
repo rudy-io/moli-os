@@ -195,6 +195,13 @@
             }}>{t('automatismes.inspecteur.canal.' + c)}</button>
         {/each}
       </div>
+      {#if (node.channels ?? []).includes('telephone')}
+        <label class="check">
+          <input type="checkbox" checked={!!node.open_app} onchange={(e) => set({ open_app: e.currentTarget.checked })} />
+          {t('automatismes.inspecteur.ouvrir_appli')}
+        </label>
+        {#if node.open_app}<p class="hint">{t('automatismes.inspecteur.aide_ouvrir_appli')}</p>{/if}
+      {/if}
       <span class="lbl">{t('automatismes.inspecteur.titre')} <small>{t('automatismes.inspecteur.facultatif')}</small></span>
       <input value={node.title ?? ''} onchange={(e) => set({ title: e.currentTarget.value || null })} />
       <span class="lbl">{t('automatismes.inspecteur.message')}</span>
@@ -379,6 +386,19 @@
 
   .link.danger {
     color: var(--alert);
+  }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+  }
+
+  .check input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--warm);
   }
 
   .hint {
