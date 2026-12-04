@@ -1198,40 +1198,17 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "jiff"
-version = "0.2.46"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
 dependencies = [
- "jiff-core 0.1.8",
- "jiff-static 0.2.46",
+ "jiff-core",
+ "jiff-static",
  "jiff-tzdb",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
-]
-
-[[package]]
-name = "jiff"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
-dependencies = [
- "jiff-core 1.1.0",
- "jiff-static 1.1.0",
- "log",
- "portable-atomic",
- "portable-atomic-util",
- "serde_core",
-]
-
-[[package]]
-name = "jiff-core"
-version = "0.1.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
-dependencies = [
- "log",
 ]
 
 [[package]]
@@ -1245,23 +1222,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "0.2.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
-dependencies = [
- "jiff-core 0.1.8",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "jiff-static"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
 dependencies = [
- "jiff-core 1.1.0",
+ "jiff-core",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -1269,9 +1234,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-tzdb"
-version = "0.1.10"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
 
 [[package]]
 name = "js-sys"
@@ -1703,7 +1668,7 @@ dependencies = [
  "anyhow",
  "http",
  "http-body-util",
- "jiff 0.2.46",
+ "jiff",
  "moli-ambiance",
  "moli-audio",
  "moli-automation",
@@ -1741,7 +1706,7 @@ name = "moli-automation"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-runtime",
@@ -1776,7 +1741,7 @@ name = "moli-calendar"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-runtime",
@@ -1801,7 +1766,7 @@ name = "moli-demo"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-runtime",
  "serde",
@@ -1819,7 +1784,7 @@ dependencies = [
  "http",
  "http-body-util",
  "hyper",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-net",
@@ -1840,7 +1805,7 @@ dependencies = [
  "bytes",
  "http",
  "http-body-util",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-net",
@@ -1856,7 +1821,7 @@ name = "moli-energy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-history",
  "moli-i18n",
@@ -1878,7 +1843,7 @@ dependencies = [
  "anyhow",
  "http",
  "http-body-util",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-net",
@@ -1968,7 +1933,7 @@ dependencies = [
  "bytes",
  "http",
  "http-body-util",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-net",
@@ -1984,7 +1949,7 @@ name = "moli-heating"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-helpers",
  "moli-i18n",
@@ -2296,7 +2261,7 @@ dependencies = [
  "axum",
  "clap",
  "http",
- "jiff 0.2.46",
+ "jiff",
  "md-5",
  "moli-airplay",
  "moli-airzone",
@@ -2383,7 +2348,7 @@ name = "moli-outdoor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-history",
  "moli-i18n",
@@ -2400,7 +2365,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "http",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-net",
@@ -2420,7 +2385,7 @@ name = "moli-pantry"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-runtime",
  "rusqlite",
@@ -2552,7 +2517,7 @@ dependencies = [
  "anyhow",
  "http",
  "http-body-util",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-net",
@@ -2602,7 +2567,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "futures",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "ring",
@@ -2621,7 +2586,7 @@ name = "moli-scenes"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff 0.2.46",
+ "jiff",
  "moli-ambiance",
  "moli-core",
  "moli-i18n",
@@ -2653,7 +2618,7 @@ name = "moli-solarman"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-net",
@@ -2670,7 +2635,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "http",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-net",
@@ -2782,7 +2747,7 @@ name = "moli-vehicles"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-runtime",
@@ -2819,7 +2784,7 @@ dependencies = [
  "anyhow",
  "http",
  "http-body-util",
- "jiff 0.2.46",
+ "jiff",
  "moli-core",
  "moli-i18n",
  "moli-net",
@@ -3249,7 +3214,7 @@ dependencies = [
  "http-body",
  "http-body-util",
  "indexmap",
- "jiff 1.1.0",
+ "jiff",
  "libc",
  "pastey",
  "percent-encoding",
