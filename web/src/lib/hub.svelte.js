@@ -176,38 +176,132 @@ function loadJournal() {
 
 let linked = false;
 
-/** Opens the live link (once: both faces of the dashboard share it). */
+/** The hub sends a `ping` on connect, then after 15 s without anything else:
+ *  this long without anything, the link is dead even if the browser still
+ *  holds it open. */
+const SILENCE = 45 * 1000;
+/** Back on screen after this long without anything: reopen without waiting. */
+const WAKE_SILENCE = 20 * 1000;
+/** Every hub opens with a snapshot: a link that has said nothing after this
+ *  long never started, whether or not the hub pings. */
+const FIRST_WORD = 20 * 1000;
+/** This many links in a row that never spoke, on a hub that answers
+ *  otherwise: the page itself is stuck, it is loaded again. */
+const MUTE_LINKS = 3;
+/** Never two such reloads closer than this. */
+const RELOAD_EVERY = 10 * 60 * 1000;
+
+/** Something the person would lose in a reload: an edit not saved yet (the
+ *  plan, an automation, pages being sent) or words left in a field. */
+function unsaved() {
+  if (document.querySelector?.('[data-unsaved]')) return true;
+  return [...(document.querySelectorAll?.('textarea, input[type="text"], input[type="search"], input:not([type])') ?? [])].some((e) => e.value.trim());
+}
+
+/** Opens the live link (once: both faces of the dashboard share it).
+ *  A wall tablet waking from sleep keeps a connection that no longer
+ *  receives anything, with no error: the page would show a frozen house and
+ *  every order would be decided on it (2026-11-23, the charging station).
+ *  So the link is watched, and reopened when it falls silent.
+ *  The same tablet was then found with no link at all and nothing asking
+ *  for one (2026-11-25): a link is also reopened when it never says its
+ *  first word, and the page reloaded when none of them does. */
 export function connect() {
   if (linked) return;
   linked = true;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) resetGesture();
   });
-  const source = new EventSource('/api/events');
-  // Every snapshot (first connection, reconnection, catch-up after lag)
-  // may follow a gap: reload the journal too.
-  source.addEventListener('snapshot', (m) => {
-    resetGesture();
-    hub.connected = true;
-    applySnapshot(JSON.parse(m.data));
-    loadJournal();
-  });
-  source.addEventListener('event', (m) => applyEvent(JSON.parse(m.data)));
-  source.onerror = () => {
-    resetGesture();
+  let source = null;
+  let heard = Date.now();
+  // Only a hub that pings can be judged by its silence.
+  let pings = false;
+  let retry = null;
+  // Whether the current link has said anything, and how many before it
+  // in a row never did.
+  let spoke = false;
+  let mute = 0;
+  // Whether the hub answered the last plain request.
+  let reachable = false;
+
+  const open = () => {
+    clearTimeout(retry);
+    if (source && !spoke) mute += 1;
+    spoke = false;
+    source?.close?.();
+    heard = Date.now();
+    const s = new EventSource('/api/events');
+    source = s;
+    const live = () => {
+      if (source !== s) return;
+      heard = Date.now();
+      spoke = true;
+      mute = 0;
+    };
+    // Every snapshot (first connection, reconnection, catch-up after lag)
+    // may follow a gap: reload the journal too.
+    s.addEventListener('snapshot', (m) => {
+      live();
+      resetGesture();
+      hub.connected = true;
+      applySnapshot(JSON.parse(m.data));
+      loadJournal();
+    });
+    s.addEventListener('event', (m) => {
+      live();
+      applyEvent(JSON.parse(m.data));
+    });
+    s.addEventListener('ping', () => {
+      live();
+      pings = true;
+    });
+    s.onerror = () => {
+      if (source !== s) return;
+      resetGesture();
+      hub.connected = false;
+      // EventSource reconnects on its own, except after an answer it does
+      // not take (a 502 from the proxy, a 503): then it gives up for good.
+      if (s.readyState === 2) retry = setTimeout(open, 5000);
+    };
+  };
+  const reopenIfQuiet = (limit) => {
+    if (Date.now() - heard < limit) return;
     hub.connected = false;
-  }; // EventSource reconnects on its own
+    open();
+  };
+  open();
+  const reloadIfStuck = () => {
+    if (mute < MUTE_LINKS || !reachable || unsaved()) return;
+    try {
+      const last = Number(sessionStorage.getItem('moli-link-reload')) || 0;
+      if (Date.now() - last < RELOAD_EVERY) return;
+      sessionStorage.setItem('moli-link-reload', String(Date.now()));
+    } catch {
+      return; // nothing to remember the last reload by: no loop risked
+    }
+    globalThis.location?.reload();
+  };
+  setInterval(() => {
+    if (!spoke) reopenIfQuiet(FIRST_WORD);
+    else if (pings) reopenIfQuiet(SILENCE);
+    reloadIfStuck();
+  }, 5000);
+  document.addEventListener?.('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && pings) reopenIfQuiet(WAKE_SILENCE);
+  });
+  globalThis.addEventListener?.('online', () => reopenIfQuiet(0));
 
   const refresh = async () => {
     try {
       const res = await fetch('/api/health');
+      reachable = res.ok;
       if (res.ok) {
         const health = await res.json();
         hub.stats = health.stats;
         hub.guard = health.guard; // quiet hours start and end on their own
       }
     } catch {
-      /* next tick */
+      reachable = false;
     }
   };
   refresh();
@@ -242,13 +336,10 @@ function watchBuild() {
     addEventListener(ev, () => (touched = Date.now()), { passive: true, capture: true });
   }
   const typing = () => document.activeElement?.matches?.('input, textarea, select, [contenteditable]') ?? false;
-  // Words left in a field (a message to the assistant, a name being changed).
-  const drafted = () =>
-    [...document.querySelectorAll('textarea, input[type="text"], input[type="search"], input:not([type])')].some((e) => e.value.trim());
   const reloadIfQuiet = () => {
     // An edit not saved yet (the plan, an automation, pages being sent) or
     // a draft waits: hidden or not, nobody loses what they were doing.
-    if (!stale || document.querySelector('[data-unsaved]') || drafted()) return;
+    if (!stale || unsaved()) return;
     if (document.visibilityState === 'hidden' || (Date.now() - touched > IDLE_RELOAD && !typing())) location.reload();
   };
   const check = async () => {
