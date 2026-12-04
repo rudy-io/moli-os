@@ -361,7 +361,11 @@ impl Whereabouts {
         if !same {
             return None;
         }
-        let since = self.hub.state(&moli_core::PointId::new(id, "since"))?.value.as_f64()?;
+        let since = self
+            .hub
+            .state(&moli_core::PointId::new(id, "since"))?
+            .value
+            .as_f64()?;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         (since > 0.0).then_some(since as u64)
     }
@@ -384,7 +388,11 @@ impl Whereabouts {
             );
             let previous = published.get(&person.id);
             // Read before the device is declared again.
-            let kept = if previous.is_none() { self.kept_since(&id, now.zone.as_deref()) } else { None };
+            let kept = if previous.is_none() {
+                self.kept_since(&id, now.zone.as_deref())
+            } else {
+                None
+            };
             if previous.is_none_or(|(name, _)| *name != person.name) {
                 ctx.upsert_device(person_device(ctx, &person.id, &person.name));
                 ctx.set_availability(&id, true);
@@ -546,6 +554,7 @@ mod tests {
                 phone(Some(false), Some((43.01, 3.0)), 7),
                 phone(Some(false), Some((43.02, 3.02)), 3),
             ],
+            None,
             &zones,
             Some(&home),
         );
@@ -566,6 +575,7 @@ mod tests {
             accuracy: Some(2787.0),
             battery: Some(70.0),
             ts: 1,
+            located: Some(1),
         };
         let w = locate(
             std::slice::from_ref(&stale),
