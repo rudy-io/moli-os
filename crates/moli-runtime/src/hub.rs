@@ -820,6 +820,36 @@ impl Hub {
         actor: Option<String>,
         caller: Option<&str>,
     ) -> Result<(), CommandError> {
+        self.command_judged(point, value, origin, actor, caller, false)
+            .await
+    }
+
+    /// [`Hub::command_from`] for an order heard by a physical voice
+    /// satellite (the assistant knows it from the turn's server-side origin,
+    /// never from what a client declares). With `[guard] voice_lights`, a
+    /// light switched on or off is judged as the household's at its
+    /// dashboard (see [`Hub::voice_light`]); any other order, or without the
+    /// setting, is the assistant's as usual. Journaled as the assistant's.
+    pub async fn voice_command(
+        &self,
+        point: &PointId,
+        value: Value,
+        actor: Option<String>,
+        caller: Option<&str>,
+    ) -> Result<(), CommandError> {
+        self.command_judged(point, value, Origin::Assistant, actor, caller, true)
+            .await
+    }
+
+    async fn command_judged(
+        &self,
+        point: &PointId,
+        value: Value,
+        origin: Origin,
+        actor: Option<String>,
+        caller: Option<&str>,
+        voice: bool,
+    ) -> Result<(), CommandError> {
         let started = Instant::now();
         // Absurd inputs are refused before anything, and journaled without
         // their bulk (the journal is not a place to store what an agent sent).
@@ -844,7 +874,15 @@ impl Hub {
         // `0` and `0.0` are one number), not as it was spelt.
         let result = match self.prepare(point, &value) {
             Err(e) => Err(e),
-            Ok(prepared) => match self.verdict_for(point, &prepared.value, origin) {
+            Ok(prepared) => match self.verdict_for(
+                point,
+                &prepared.value,
+                if voice && self.voice_light(point, &prepared.value) {
+                    Origin::Household
+                } else {
+                    origin
+                },
+            ) {
                 Verdict::Allow => self.send_followed(prepared, origin, actor.as_ref()).await,
                 Verdict::Approval(reason) => {
                     let id = self.hold(
@@ -964,6 +1002,58 @@ impl Hub {
             .opts
             .guard
             .check(&rooms, origin, jiff::Timestamp::now())
+    }
+
+    /// Whether a voice order is a light switched on or off, that
+    /// `[guard] voice_lights` lets through as the household's. A light is
+    /// known by what it can do (a level, a colour, a white), never by its
+    /// name; only its on/off point, with `true` or `false`. A group counts
+    /// only if no member, however deep, is a lock or a machine at work.
+    /// Protection is not decided here: the household's verdict still holds
+    /// it in a protected room, on a protected device, with `pin`.
+    fn voice_light(&self, point: &PointId, value: &Value) -> bool {
+        if !self.0.opts.guard.voice_lights || !matches!(value, Value::Bool(_)) {
+            return false;
+        }
+        let Some((id, key)) = point.split() else {
+            return false;
+        };
+        let model = self.read();
+        let Some(device) = model.devices.get(&id) else {
+            return false;
+        };
+        let light = device.points.iter().any(|p| {
+            matches!(
+                p.semantic,
+                Semantic::Brightness | Semantic::Color | Semantic::ColorTemp
+            )
+        });
+        if !light
+            || !device
+                .point(key)
+                .is_some_and(|p| p.semantic == Semantic::OnOff)
+        {
+            return false;
+        }
+        let mut pending = vec![&id];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(member) = model.devices.get(id) else {
+                return false;
+            };
+            if member
+                .points
+                .iter()
+                .any(|p| matches!(p.semantic, Semantic::Lock | Semantic::Control))
+            {
+                return false;
+            }
+            pending.extend(&member.members);
+        }
+        true
     }
 
     /// The verdict on this very order: opening a lock, a garage door or a gate is a

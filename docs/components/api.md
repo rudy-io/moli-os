@@ -248,6 +248,10 @@ Règles, dans l'ordre :
 4. **Heures calmes** (`quiet_hours` : `from`, `to` en `HH:MM` dans le fuseau de la maison
    (`[server] timezone`), `rooms` facultatif ; liste vide = toute la maison) : la fenêtre peut passer minuit, `from == to`
    = toute la journée, l'heure d'été est suivie. Raison `heures calmes (21:00 → 07:30)`.
+   Exception, coupée par défaut : `voice_lights = true` laisse un satellite vocal physique
+   allumer ou éteindre une lumière pendant les heures calmes ; les règles 0 à 3 valent
+   toujours ([SECURITY-MODEL.md](../SECURITY-MODEL.md), « les lumières à la voix »).
+   `guard.voice_lights` n'apparaît dans l'état de la garde que s'il est allumé.
 
 Règles annexes :
 

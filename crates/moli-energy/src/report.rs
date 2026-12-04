@@ -130,6 +130,24 @@ pub fn buckets(
     step: Step,
     tz: &TimeZone,
 ) -> Result<Vec<Bucket>, EnergyError> {
+    let mut out = exact_buckets(rows, from, to, step, tz)?;
+    for bucket in &mut out {
+        for amount in bucket.meters.values_mut() {
+            *amount = amount.rounded();
+        }
+    }
+    Ok(out)
+}
+
+/// Keep precision for subsequent sums. Rounding each hour before summing a
+/// week can accumulate several cents of error on small standby consumption.
+pub(crate) fn exact_buckets(
+    rows: &[HourRow],
+    from: u64,
+    to: u64,
+    step: Step,
+    tz: &TimeZone,
+) -> Result<Vec<Bucket>, EnergyError> {
     let mut starts = Vec::new();
     let mut start = floor(from, step, tz)?;
     while start < to {
@@ -157,11 +175,6 @@ pub fn buckets(
                 .entry(row.meter.clone())
                 .or_default()
                 .add(row.kwh, row.cost);
-        }
-    }
-    for bucket in &mut out {
-        for amount in bucket.meters.values_mut() {
-            *amount = amount.rounded();
         }
     }
     Ok(out)
@@ -397,6 +410,33 @@ mod tests {
             next(month, Step::Month, &tz).unwrap(),
             at("2025-11-01T00:00[Europe/Paris]")
         );
+    }
+
+    #[test]
+    fn weekly_analysis_rounds_once_and_keeps_unknown_hourly_tariffs() {
+        let tz = paris();
+        let mut rows: Vec<_> = (0..168)
+            .map(|hour| HourRow {
+                meter: "charger".into(),
+                hour: hour * HOUR_MS,
+                kwh: 0.0036,
+                cost: Some(0.0006),
+            })
+            .collect();
+        let exact = exact_buckets(&rows, 0, 168 * HOUR_MS, Step::Hour, &tz).unwrap();
+        let sum = Amount::sum(exact.iter().map(|b| &b.meters["charger"])).rounded();
+        assert_eq!(sum.cost, Some(0.101));
+        assert_eq!(sum.kwh, 0.605);
+        let displayed = buckets(&rows, 0, 168 * HOUR_MS, Step::Hour, &tz).unwrap();
+        let premature = Amount::sum(displayed.iter().map(|b| &b.meters["charger"])).rounded();
+        assert_eq!(
+            premature.cost,
+            Some(0.168),
+            "display rounding must not feed an analysis"
+        );
+        rows[12].cost = None;
+        let exact = exact_buckets(&rows, 0, 168 * HOUR_MS, Step::Hour, &tz).unwrap();
+        assert_eq!(exact[12].meters["charger"].cost, None);
     }
 
     #[test]
