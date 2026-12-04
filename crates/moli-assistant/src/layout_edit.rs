@@ -96,6 +96,32 @@ pub fn set_hidden(path: &Path, device: &str, hidden: bool) -> Result<()> {
     write(path, &document)
 }
 
+/// Turns one brick of the dashboard on or off for the whole house: the ids
+/// switched off are listed in `bricks.off`. Only the dashboard reads it; the
+/// drivers behind a brick keep running.
+pub fn set_brick(path: &Path, brick: &str, on: bool) -> Result<()> {
+    let _one_at_a_time = EDITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut document = read(path)?;
+    let root = document
+        .as_object_mut()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "home.json is not an object"))?;
+    let bricks = root.entry("bricks").or_insert_with(|| json!({}));
+    let bricks = bricks
+        .as_object_mut()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "`bricks` is not an object"))?;
+    let off = bricks.entry("off").or_insert_with(|| json!([]));
+    let off = off
+        .as_array_mut()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "`bricks.off` is not a list"))?;
+    off.retain(|b| b.as_str() != Some(brick));
+    if !on {
+        off.push(json!(brick));
+    }
+    write(path, &document)
+}
+
 /// Renames a room, the old name kept as an alias (so labels and devices that
 /// still say the old name keep resolving to the room). A room the file does
 /// not list yet (the devices name it) is added.
@@ -235,6 +261,25 @@ mod tests {
             !path.with_extension("json.tmp").exists(),
             "nothing left behind"
         );
+    }
+
+    #[test]
+    fn a_brick_is_switched_off_and_on_again_without_touching_the_rest() {
+        let path = file(Some(r#"{"title":"Chez nous","bricks":{"order":["a"]}}"#));
+        set_brick(&path, "plan", false).unwrap();
+        set_brick(&path, "plan", false).unwrap();
+        set_brick(&path, "voix", false).unwrap();
+        let doc = json_of(&path);
+        assert_eq!(doc["bricks"]["off"], json!(["plan", "voix"]), "no twice");
+        assert_eq!(
+            doc["bricks"]["order"],
+            json!(["a"]),
+            "keys the edit does not know stay"
+        );
+        set_brick(&path, "plan", true).unwrap();
+        let doc = json_of(&path);
+        assert_eq!(doc["bricks"]["off"], json!(["voix"]));
+        assert_eq!(doc["title"], "Chez nous");
     }
 
     #[test]

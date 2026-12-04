@@ -3687,3 +3687,74 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
     assert_eq!(status, 403, "a guest does not read the house's calendars");
     let _ = std::fs::remove_dir_all(&data);
 }
+
+#[tokio::test]
+async fn a_brick_is_switched_by_a_person_for_the_whole_house() {
+    let (addr, hub, path, human) = visibility_house("bricks").await;
+    std::fs::write(&path, r#"{"rooms":[{"name":"Salon"}]}"#).unwrap();
+    for headers in ["", "X-Moli-Origin: ui\r\n"] {
+        let (status, _) = request_with(
+            &addr,
+            "PUT",
+            "/api/bricks/plan",
+            Some(&json!({"on": false})),
+            headers,
+        )
+        .await;
+        assert_eq!(status, 403, "a person on the dashboard only");
+    }
+    let mut events = hub.subscribe();
+    let (status, body) = request_with(
+        &addr,
+        "PUT",
+        "/api/bricks/plan",
+        Some(&json!({"on": false})),
+        &human,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let saved: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        json!({"rooms":[{"name":"Salon"}], "bricks":{"off":["plan"]}})
+    );
+    let mut notified = false;
+    while let Ok(event) = events.try_recv() {
+        notified |= serde_json::to_value(event).unwrap()["type"] == "layout_changed";
+    }
+    assert!(notified, "the other screens reload the layout");
+    let (status, body) = request_with(&addr, "GET", "/api/home", None, &human).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Json>(&body).unwrap()["bricks"],
+        json!({"off":["plan"]})
+    );
+    let (status, _) = request_with(
+        &addr,
+        "PUT",
+        "/api/bricks/plan",
+        Some(&json!({"on": true})),
+        &human,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let saved: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["bricks"], json!({"off":[]}));
+    for (id, change) in [
+        ("Plan", json!({"on": true})),
+        ("a%20b", json!({"on": true})),
+        ("plan", json!({"on": "yes"})),
+        ("plan", json!({"on": true, "extra": 1})),
+    ] {
+        let (status, _) = request_with(
+            &addr,
+            "PUT",
+            &format!("/api/bricks/{id}"),
+            Some(&change),
+            &human,
+        )
+        .await;
+        assert_eq!(status, 422, "{id} {change}");
+    }
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
