@@ -144,6 +144,9 @@ test('a Zigbee thermostatic valve is recognised by its points, never by name or 
   assert.equal(isValve(device(setpoint)), false);
   assert.equal(isValve(device(mode)), false);
   assert.equal(isValve(null), false);
+  // A Zigbee air-conditioner remote has a cooling setpoint too: not a valve (no « vanne ouverte »).
+  const remote = device(setpoint, mode, point('occupied_cooling_setpoint', numeric(16, 30, 0.5)), point('local_temperature', numeric(), false));
+  assert.equal(isValve(remote), false);
 });
 
 test('a security panel is recognised by its arm mode, never by a power switch', () => {

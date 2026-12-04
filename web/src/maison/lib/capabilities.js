@@ -125,7 +125,9 @@ export const voltagePoint = (device) => device?.points?.find((point) => point.se
  *  what it exposes, nothing is declared. Zigbee2MQTT thermostats only: a valve
  *  on another protocol may name its points differently (a Z-Wave Danfoss has
  *  `temperature` and a setpoint but no `system_mode`) and is not matched. */
-export const isValve = (device) => !!pointOf(device, 'occupied_heating_setpoint') && !!pointOf(device, 'system_mode');
+export const isValve = (device) => !!pointOf(device, 'occupied_heating_setpoint') && !!pointOf(device, 'system_mode')
+  // A Zigbee air-conditioner remote (Nodon IRB-4-1-00) states both setpoints: it cools, a valve does not.
+  && !pointOf(device, 'occupied_cooling_setpoint');
 
 /** The points a climate device is read and ordered through. */
 export const climateKeys = (device) => isValve(device)
