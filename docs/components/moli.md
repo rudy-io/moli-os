@@ -194,6 +194,39 @@ numérotés `d1…dN` et leurs points) et les 25 outils du contrat (`tools/model
    plus ; au-delà, l'outil répond « limite atteinte » et le tour continue. Le coût d'un
    brouillon (modèle `builder_model`) compte dans celui de l'échange.
 
+### Questions de maison et demandes composées
+
+Le chat général dispose aussi de `find(state, room?, kind?)` et `problems()` en
+lecture seule. Une question sur la maison appelle un outil de lecture, même si
+l'inventaire contient déjà une valeur. Une réponse appuyée sur une lecture reste
+audible quand une télévision joue ; le microphone se ferme ensuite pour éviter
+de prendre le film pour une relance. Les propos sans outil restent silencieux.
+
+`set.complete=false` conserve la boucle après un premier lot réussi lorsqu'il
+reste une vérification, une commande ou une analyse. `true` termine une demande
+entièrement traitée sans second appel au modèle ; une erreur ou une validation en
+attente revient toujours au modèle. Les confirmations longues après une lecture
+sont conservées. La télévision utilise les capacités déjà publiées par son pilote
+(application, touches, volume, lecture…) ; ouvrir une application ne prétend pas
+lancer un film précis.
+
+`energy` sans argument classe les puissances, avec nom, rôle, estimation et âge
+du relevé. Au-delà de cinq minutes, la puissance est historique, pas actuelle.
+Circuits et appareils se recouvrent : leurs valeurs ne s'additionnent pas.
+`period` accepte `today`, `yesterday`, `this_week` (lundi à maintenant),
+`last_week`, `last_7_days` (aujourd'hui et les six jours précédents), `this_month`,
+`last_month`, ou `custom` avec dates locales `from` incluse et `to` exclue.
+Le serveur additionne les tranches horaires, jusqu'à 366 jours, par compteur ;
+`meter` filtre un nom ou identifiant exact. Les compteurs inconnus et les périodes
+sans données ne valent jamais zéro. Un coût absent dans une tranche laisse le
+total inconnu. Un coût présent reste une somme enregistrée, hors abonnement :
+l'archive ne certifie pas la complétude tarifaire à l'intérieur d'une heure.
+Les paramètres `step` historiques restent disponibles. Le contrat entraîné du
+modèle maison garde son schéma et son traitement déterministe existants.
+
+Les analyses peuvent prendre deux ou trois phrases. Les ordres simples gardent
+une confirmation courte.
+
 ## Créer un automatisme (`auto.rs`)
 
 - Une phrase → un graphe par **sortie JSON à schéma strict** (tous les champs listés, `null`
