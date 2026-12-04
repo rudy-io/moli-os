@@ -237,6 +237,12 @@ Règles, dans l'ordre :
    **Appareil protégé** (`protected_devices`, ids) : même règle quelle que soit la pièce,
    sur tous ses points, ou un membre s'il s'agit d'un groupe. Un id inconnu est signalé
    dans `guard.unmatched_protected_devices` et dans les logs. Raison : `appareil protégé (<nom>)`.
+   **Valeur protégée** (`protected_points`, `"<appareil>/<clé>"`) : la même règle pour une seule
+   valeur d'un appareil (la prise derrière un ordinateur ou un congélateur, qu'un geste ou une
+   phrase mal comprise ne doit pas couper), quelle que soit la pièce ; les autres valeurs du
+   même appareil (les autres prises d'une multiprise) restent libres. Le dashboard sans code
+   attend lui aussi. Une entrée sans `/` est refusée au démarrage. Raison : `valeur protégée par
+   la maison : un humain décide`.
 2. **Appareil sans pièce** (`protect_unassigned = true`) : raison `appareil sans pièce
    connue`.
 3. **Mode `pin`** (`dashboard = "pin"`) : tout ordre est retenu, quels que soient la pièce
@@ -248,6 +254,10 @@ Règles, dans l'ordre :
 4. **Heures calmes** (`quiet_hours` : `from`, `to` en `HH:MM` dans le fuseau de la maison
    (`[server] timezone`), `rooms` facultatif ; liste vide = toute la maison) : la fenêtre peut passer minuit, `from == to`
    = toute la journée, l'heure d'été est suivie. Raison `heures calmes (21:00 → 07:30)`.
+   Exception, coupée par défaut : `voice_lights = true` laisse un satellite vocal physique
+   allumer ou éteindre une lumière pendant les heures calmes ; les règles 0 à 3 valent
+   toujours ([SECURITY-MODEL.md](../SECURITY-MODEL.md), « les lumières à la voix »).
+   `guard.voice_lights` n'apparaît dans l'état de la garde que s'il est allumé.
 
 Règles annexes :
 

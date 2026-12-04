@@ -46,6 +46,20 @@ Les compteurs cumulés deviennent des **kWh et des euros heure par heure**, gard
     compté hors ligne ni pendant un arrêt de Moli). Pour les prises Tuya, dont `add_ele`
     repart de zéro à chaque envoi et n'est pas un compteur fiable.
   - `estimate = true` (appareil seulement, sans `integrate` ni `power`) : une **lumière connectée** qui ne mesure rien ; `point` = un point de la lampe ou d'un luminaire `lumieres:…`. Moli estime sa puissance d'après le profil mesuré de son modèle (powercalc, licence MIT, condensé par `scripts/light-profiles.py` dans `crates/moli-energy/src/estimate.rs` : LCA006, LTW001, LWA017, L530) : luminosité, blanc ou couleur, veille éteinte, **0 quand elle est coupée au mur** ; un luminaire = la somme de ses ampoules. Comptée dans le temps comme `integrate`, jamais ajoutée aux totaux, `estimated: true` dans l'API, « ≈ estimé » à l'écran. Modèle inconnu : pas d'estimation (jamais de chiffre inventé).
+  - `share = { of = "<id>", while = "<point oui/non>" }` (appareil `integrate`) : **une prise,
+    deux choses**, par exemple un ordinateur et une imprimante 3D sur la même prise mesurée.
+    Les deux compteurs ont le même `point` ; celui qui porte `share` (l'imprimante) prend, tant
+    que `while` est vrai (`imprimante:…/printing`), ce que la prise tire **au-dessus de sa
+    médiane des 10 minutes d'avant** (la médiane ignore la chauffe qui précède de quelques secondes
+    l'« en impression ») ; celui nommé par `of` (l'ordinateur) garde le reste, et
+    tout quand `while` est faux. Si la prise reste sous cette base pendant 10 minutes
+    (l'ordinateur s'est endormi pendant l'impression), la base descend au plus haut de ces
+    10 minutes. Moli démarré pendant une impression (ou la prise entendue avant l'imprimante) : la base vient
+    de l'historique (dernier passage de `while` à vrai, médiane des 10 minutes d'avant) ; sans
+    historique, la plus basse lecture depuis.
+    C'est une estimation : l'ordinateur peut tirer plus ou moins pendant l'impression qu'avant.
+    Les deux compteurs n'exposent pas `power` (le point mesure les deux) : `power_w` vient du
+    partage.
   - Pas repris de HA : ses capteurs « powercalc » (estimations, pas des mesures).
   - `history = true` : `point` donne une consommation déjà découpée par heure, en texte JSON
     (`[{"hour": ms, "kwh": …}]`), pour un service qui répond un jour après (pilotes `enedis` et

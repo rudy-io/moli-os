@@ -17,6 +17,12 @@ test("what the hub refuses in English is said in the house's words", () => {
   assert.deepEqual(orderError('point is read-only'), { key: 'commun.non_pilotable' });
 });
 
+test('an order the device was too slow for asks to try again', () => {
+  assert.deepEqual(orderError('expired'), { key: 'commun.appareil_trop_lent' });
+  assert.deepEqual(orderError('HTTP 504'), { key: 'commun.appareil_trop_lent' });
+  assert.deepEqual(orderError('request timed out'), { key: 'commun.appareil_trop_lent' });
+});
+
 test('anything else as it is', () => {
   assert.deepEqual(orderError('invalid value: 7'), { text: 'invalid value: 7' });
   assert.deepEqual(orderError(undefined), { text: '' });

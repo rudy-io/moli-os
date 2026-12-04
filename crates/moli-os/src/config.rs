@@ -135,6 +135,10 @@ pub struct GuardConfig {
     /// Devices (ids) needing approval whatever their room.
     #[serde(default)]
     pub protected_devices: Vec<String>,
+    /// Values (`"<device>/<key>"`) only a person with the code writes: an
+    /// agent, Moli or the dashboard without a code asks.
+    #[serde(default)]
+    pub protected_points: Vec<String>,
     #[serde(default)]
     pub quiet_hours: Option<QuietHoursConfig>,
     /// Devices with no known room need approval too.
@@ -153,6 +157,11 @@ pub struct GuardConfig {
     /// `[[guard.agents_may]] point = "alarme:maison/mode", values = ["home", "night"]`.
     #[serde(default)]
     pub agents_may: Vec<moli_runtime::guard::PointValues>,
+    /// A light switched on or off by voice, from a physical satellite, is
+    /// judged as the household's: quiet hours no longer hold it (protected
+    /// rooms and devices, `pin` and the code each time still do). Off by default.
+    #[serde(default)]
+    pub voice_lights: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -186,14 +195,26 @@ impl GuardConfig {
             }
             None => None,
         };
+        for point in &self.protected_points {
+            anyhow::ensure!(
+                moli_core::PointId::from(point.trim()).split().is_some(),
+                "[guard] protected_points: {point:?} is not \"<device>/<key>\""
+            );
+        }
         Ok(GuardPolicy {
             protected_rooms: self.protected_rooms.clone(),
             protected_devices: self.protected_devices.clone(),
+            protected_points: self
+                .protected_points
+                .iter()
+                .map(|p| p.trim().to_owned())
+                .collect(),
             quiet_hours,
             protect_unassigned: self.protect_unassigned,
             dashboard: self.dashboard,
             code_each_time: self.code_each_time.clone(),
             agents_may: self.agents_may.clone(),
+            voice_lights: self.voice_lights,
         })
     }
 }

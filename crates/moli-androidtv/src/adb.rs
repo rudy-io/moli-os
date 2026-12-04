@@ -326,12 +326,14 @@ impl<S> Adb<S> {
 
 impl Adb<TcpStream> {
     /// Connects and authenticates; `asking` is called when the TV shows its
-    /// question (then the answer is awaited for [`ASKING`]).
+    /// question (then the answer is awaited for [`ASKING`]). Without it the
+    /// key is only tried: a TV that does not know it is left alone, nothing
+    /// shows on its screen.
     pub async fn connect(
         host: &str,
         key: &Key,
         name: &str,
-        asking: impl FnOnce(),
+        asking: Option<impl FnOnce()>,
     ) -> anyhow::Result<(Self, Auth)> {
         let tcp = tokio::time::timeout(ANSWER, TcpStream::connect((host, PORT)))
             .await
@@ -346,11 +348,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Adb<S> {
         mut stream: S,
         key: &Key,
         name: &str,
-        asking: impl FnOnce(),
+        asking: Option<impl FnOnce()>,
     ) -> anyhow::Result<(Self, Auth)> {
         send(&mut stream, CNXN, VERSION, MAX_DATA, b"host::\0").await?;
         let mut signed = false;
-        let mut asking = Some(asking);
+        let quiet = asking.is_none();
+        let mut asking = asking;
         let mut wait = ANSWER;
         loop {
             let m = tokio::time::timeout(wait, read(&mut stream))
@@ -358,7 +361,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Adb<S> {
                 .context("adb: the TV did not answer (or no one allowed Moli on it)")??;
             match (m.command, m.arg0) {
                 (CNXN, _) => {
-                    let auth = if asking.is_none() {
+                    let auth = if asking.is_none() && !quiet {
                         Auth::Allowed
                     } else {
                         Auth::Known
@@ -376,7 +379,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Adb<S> {
                 }
                 (AUTH, AUTH_TOKEN) => {
                     let Some(asking) = asking.take() else {
-                        bail!("adb: the TV refused Moli's key");
+                        bail!("adb: the TV does not know Moli's key");
                     };
                     send(
                         &mut stream,
@@ -862,7 +865,7 @@ mod tests {
             // Nothing signed comes back: the connection ends.
             assert!(read(&mut tv).await.is_err());
         });
-        let error = Adb::handshake(client, &key, "moli-os", || {})
+        let error = Adb::handshake(client, &key, "moli-os", Some(|| {}))
             .await
             .unwrap_err();
         assert!(format!("{error:#}").contains("300 bytes"), "{error:#}");
@@ -952,12 +955,30 @@ mod tests {
             assert_eq!(read(&mut tv).await.unwrap().command, CLSE);
         });
         let mut asked = false;
-        let (mut adb, auth) = Adb::handshake(client, &key, "moli-os", || asked = true)
+        let (mut adb, auth) = Adb::handshake(client, &key, "moli-os", Some(|| asked = true))
             .await
             .unwrap();
         assert!(asked);
         assert_eq!(auth, Auth::Allowed);
         assert_eq!(adb.shell("echo hi").await.unwrap(), "hi\n");
+        device.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_key_only_tried_never_puts_the_question_on_the_screen() {
+        let key = key();
+        let (client, mut tv) = tokio::io::duplex(64 * 1024);
+        let device = tokio::spawn(async move {
+            read(&mut tv).await.unwrap();
+            send(&mut tv, AUTH, AUTH_TOKEN, 0, &[1; 20]).await.unwrap();
+            assert_eq!(read(&mut tv).await.unwrap().arg0, AUTH_SIGNATURE);
+            // Unknown key: the TV would take the public one and ask.
+            send(&mut tv, AUTH, AUTH_TOKEN, 0, &[2; 20]).await.unwrap();
+            // Nothing more comes: the connection is dropped.
+            assert!(read(&mut tv).await.is_err());
+        });
+        let refused = Adb::handshake(client, &key, "moli-os", None::<fn()>).await;
+        assert!(refused.is_err());
         device.await.unwrap();
     }
 

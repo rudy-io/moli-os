@@ -70,11 +70,13 @@ async fn bedroom_with(dir: &std::path::Path, dashboard: Dashboard) -> Hub {
         GuardPolicy {
             protected_rooms: vec!["Chambre".into()],
             protected_devices: vec![],
+            protected_points: vec![],
             quiet_hours: None,
             protect_unassigned: false,
             dashboard,
             code_each_time: vec![],
             agents_may: vec![],
+            voice_lights: false,
         },
     )
     .await

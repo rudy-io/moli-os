@@ -114,9 +114,9 @@ tests de modes dans `crates/moli-os/src/managed_airzone/tests/modes.rs` ;
 `legacy_restore_clears_newer_airzone_registry_but_preserves_unrelated_omissions` dans
 `crates/moli-os/src/backup.rs`.
 
-### Garde : le code à chaque fois, ce que les agents peuvent
+### Garde : le code à chaque fois, ce que les agents peuvent, les valeurs protégées
 
-Deux règles de `[guard]`, écrites par une personne dans le fichier, jamais par un agent :
+Trois règles de `[guard]`, écrites par une personne dans le fichier, jamais par un agent :
 
 - `[[guard.code_each_time]]` (point + valeurs, toutes si aucune) : cet ordre attend le code
   tapé pour lui, même d'une personne dont la session est ouverte (désarmer l'alarme). Il reste
@@ -134,6 +134,13 @@ Deux règles de `[guard]`, écrites par une personne dans le fichier, jamais par
   toujours, et une valeur non listée attend une personne comme avant. Donc sans effet avec
   `dashboard = "pin"` (tout ordre y attend le code), ni avec `protect_unassigned` pour un
   appareil sans pièce.
+- `protected_points = ["<appareil>/<clé>"]` : une seule valeur d'un appareil (la prise d'une
+  multiprise derrière un ordinateur ou un congélateur) attend une personne, quelle que soit la
+  pièce, pour toute origine sauf une session (`ui`), la maison (`system`) et un automatisme
+  validé ; le tableau de bord sans code attend aussi. Les autres valeurs de l'appareil restent
+  libres. Une entrée mal formée (sans `/`) empêche le démarrage plutôt que de ne rien protéger.
+  Preuve : `a_protected_point_is_held_for_everyone_but_a_person` dans
+  `crates/moli-runtime/tests/hub.rs`.
 
 Sans ces sections, rien ne change. Preuves : `some_orders_want_the_code_each_time_even_from_a_session`,
 `the_house_s_own_orders_and_toggles_want_the_code_each_time_too` et
@@ -143,6 +150,40 @@ Sans ces sections, rien ne change. Preuves : `some_orders_want_the_code_each_tim
 connexion, code juste sans session) et `an_automation_that_disarms_is_approved_with_the_code`
 dans `crates/moli-api/tests/household.rs` ;
 `a_scene_never_carries_an_order_that_wants_the_code_each_time` dans `crates/moli-os/src/config.rs`.
+
+### Garde : les lumières à la voix (`voice_lights`), coupé par défaut
+
+`[guard] voice_lights = true`, écrit par une personne dans le fichier (jamais par un écran, l'API
+ou un agent) : une lumière qu'un **satellite vocal physique** allume ou éteint est jugée comme un
+ordre de la famille à son tableau de bord sans code (`household`), et non comme celui d'un agent.
+Concrètement, **seules les heures calmes ne la retiennent plus** : dire « éteins la lumière » la
+nuit marche sans que personne valide la demande avec le code.
+
+Ce que le réglage ne change pas :
+
+- **Pièces protégées** (`protected_rooms`), **appareils protégés** (`protected_devices`, membres
+  d'un groupe compris) et **appareils sans pièce** (`protect_unassigned`) : l'ordre attend une
+  personne, comme pour la famille au tableau de bord.
+- **`dashboard = "pin"`** : tout ordre attend le code, celui-ci aussi.
+- **`[[guard.code_each_time]]`** : un ordre qui veut le code à chaque fois le veut toujours.
+- **Ce qu'est une lumière** : un appareil qui sait faire un niveau, une couleur ou un blanc
+  (`brightness`, `color`, `color_temp`), jamais d'après son nom ; seulement son point
+  marche/arrêt (`on_off`), avec `true` ou `false`. Un groupe ne compte que si aucun membre,
+  à n'importe quelle profondeur, n'est une serrure ou une machine au travail (`lock`,
+  `control`). Une prise, un réglage, un niveau ou une couleur restent des ordres d'agent.
+- **Qui est un satellite** : établi par le serveur (le tour que le pilote du satellite ouvre
+  lui-même, `satellite:<appareil>`), jamais d'après la demande : `surface` et `spoken` d'un appel
+  HTTP ou MCP ne donnent aucun droit. L'assistant écrit, le micro du tableau de bord, MCP et les
+  automatismes gardent la garde des agents.
+- **Le journal** : ces ordres restent de l'origine `assistant`, avec l'acteur `Moli (voix)`.
+
+Limite : quiconque parle assez fort près d'un satellite peut allumer ou éteindre une lumière
+pendant les heures calmes ; c'est ce que le réglage accepte, et pourquoi il est coupé par défaut.
+
+Preuves : `a_satellite_switches_a_light_in_quiet_hours_and_says_a_short_word`,
+`without_the_setting_quiet_hours_hold_a_satellite_s_light`,
+`the_satellite_cannot_be_claimed_by_a_request` et `the_setting_keeps_every_other_protection`
+dans `crates/moli-assistant/src/voice_lights_tests.rs`.
 
 Limite connue : un automatisme validé **avant** qu'une règle `code_each_time` soit écrite
 continue de tourner ; après avoir ajouté la règle, le revalider (avec le code). Moli les nomme

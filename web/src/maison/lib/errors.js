@@ -7,6 +7,7 @@
 export function orderError(message) {
   const m = String(message ?? '').trim();
   if (/unreachable|injoignable|did not answer|no answer/i.test(m)) return { key: 'commun.appareil_injoignable' };
+  if (/expired|timed? ?out|HTTP 50[34]/i.test(m)) return { key: 'commun.appareil_trop_lent' };
   if (/read-only|lecture seule|cannot be set/i.test(m)) return { key: 'commun.non_pilotable' };
   if (/^driver (unavailable|busy)$/i.test(m)) return { key: 'commun.pilote_indisponible' };
   if (/^mirror house\b/i.test(m)) return { key: 'commun.maison_miroir' };

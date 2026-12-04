@@ -40,7 +40,9 @@ const SPEAKER_LONGEST: Duration = Duration::from_secs(45);
 const SPEAKER_POLL: Duration = Duration::from_millis(50);
 
 /// The tools that only read: a turn that called nothing else changed nothing.
-const READ_ONLY_TOOLS: [&str; 8] = [
+const READ_ONLY_TOOLS: [&str; 10] = [
+    "find",
+    "problems",
     "show",
     "get_device",
     "energy",
@@ -95,10 +97,14 @@ fn acted(reply: &Reply) -> bool {
             .any(|tool| !READ_ONLY_TOOLS.contains(&tool.as_str()))
 }
 
-/// What a turn answers while a screen plays: words only for what it did, and
-/// the conversation ends (the film would be taken for the next question).
+/// Keep answers grounded in a tool read as well as actions. Still suppress
+/// idle chatter, and close the microphone before the film becomes a follow-up.
 pub(crate) fn hush(reply: &mut Reply) {
-    if !acted(reply) {
+    let consulted = reply.tools.iter().any(|tool| {
+        READ_ONLY_TOOLS.contains(&tool.as_str())
+            && !matches!(tool.as_str(), "show" | "end_conversation")
+    });
+    if !acted(reply) && !consulted {
         reply.reply.clear();
     }
     reply.end = true;
@@ -803,6 +809,23 @@ mod tests {
         hush(&mut reply);
         assert_eq!(reply.reply, "");
         assert!(reply.end);
+    }
+
+    #[tokio::test]
+    async fn a_read_backed_answer_is_spoken_even_while_tv_plays() {
+        let moli = crate::tests::moli_with_lamp(
+            br#"{"choices":[{"message":{"content":"The largest measured appliance uses 300 watts."}}]}"#,
+        )
+        .await;
+        let mut reply = moli
+            .turn(crate::tests::spoken("What uses most power?"))
+            .await
+            .unwrap();
+        reply.tools.push("energy".into());
+        hush(&mut reply);
+        assert!(!reply.reply.is_empty());
+        assert!(reply.end, "do not mistake the film for a follow-up");
+        assert!(!acted(&reply), "a measurement is never an action");
     }
 
     /// What it did is said, then the conversation ends all the same.
