@@ -46,6 +46,7 @@ téléphones passent sans Access, avec leur propre jeton.
 | la sécurité : ce qu'on protège, contre qui, les règles et leurs preuves | [SECURITY-MODEL.md](SECURITY-MODEL.md) |
 | l'appli mobile (`mobile/`) | [components/api.md](components/api.md) |
 | les compagnons Android TV et autoradio | [Moli TV](../companions/tv/README.md), [Moli Auto](../companions/auto/README.md) |
+| l'écran tactile au mur (Raspberry Pi) | [Moli au mur](../companions/mur/README.md) |
 | connaître la règle de performance et les mesures | [PERFORMANCE.md](PERFORMANCE.md) |
 | compiler, déployer, opérer, gérer les secrets | [components/exploitation.md](components/exploitation.md) |
 

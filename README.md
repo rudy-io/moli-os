@@ -64,6 +64,8 @@ see [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
   screensaver with photos, floor plan, energy and voice animation; [Moli Auto](companions/auto/README.md),
   a configurable car launcher with vehicle telemetry and explicitly shared house controls.
   Both start without household data and include an offline synthetic demo.
+- **Moli on the wall** ([companions/mur](companions/mur/README.en.md)): a Raspberry Pi behind a
+  touch monitor, showing Moli full screen and dimming at night.
 - **Surfaces**, one port: REST, server-sent events, **MCP** (streamable HTTP, and a
   read-only `/mcp/readonly`). Host allowlist on every route.
 

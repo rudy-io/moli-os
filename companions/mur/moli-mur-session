@@ -1,0 +1,33 @@
+#!/bin/sh
+# Lancé par labwc au démarrage de la session : tourne l'écran si demandé, puis garde le
+# navigateur ouvert en plein écran sur Moli. S'il se ferme ou plante, il revient.
+set -u
+# shellcheck source=moli-mur.conf.example
+. /etc/moli-mur.conf
+
+if [ "${ROTATION:-normal}" != normal ]; then
+  output="$(wlr-randr | awk 'NR == 1 { print $1 }')"
+  [ -n "$output" ] && wlr-randr --output "$output" --transform "$ROTATION"
+fi
+
+profile="$HOME/.local/share/moli-mur/navigateur"
+mkdir -p "$profile"
+while :; do
+  # Une coupure de courant laisse le profil « mal fermé » : on efface la trace pour que le
+  # navigateur ne propose pas de restaurer la session.
+  sed -i 's/"exit_type":"Crashed"/"exit_type":"Normal"/' "$profile/Default/Preferences" 2>/dev/null
+  "${BROWSER:-chromium}" "$MOLI_URL" \
+    --kiosk \
+    --ozone-platform=wayland \
+    --user-data-dir="$profile" \
+    --password-store=basic \
+    --noerrdialogs \
+    --disable-infobars \
+    --no-first-run \
+    --disable-session-crashed-bubble \
+    --disable-features=Translate,TranslateUI \
+    --overscroll-history-navigation=0 \
+    --disable-pinch \
+    --check-for-update-interval=31536000
+  sleep 3
+done
