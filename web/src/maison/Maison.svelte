@@ -31,6 +31,7 @@
   import Parler from './pages/Parler.svelte';
   import Mascot from './moli/Mascot.svelte';
   import { moli } from './lib/moli.svelte.js';
+  import { cellier, probeCellier } from './lib/cellier.svelte.js';
   import { airzonePresent } from './lib/airzone.js';
   import { somfyPresent } from './lib/somfy-cloud.js';
   import { printersPresent, camerasUseful, speakersPresent, salonUseful, outdoorUseful, readHidden, toggleHidden, menuTabs } from './lib/tabs.js';
@@ -80,6 +81,8 @@
     { path: 'chauffage', label: 'commun.nav.chauffage', icon: 'fire', shown: () => Object.values(hub.devices).some((d) => ['heating', 'source'].includes(deviceKind(d)) || (isValve(d) && scheduleSpec(d))) },
     { path: 'impression', label: 'commun.nav.impression', icon: 'printer3d', shown: () => printersPresent(hub.devices) },
     { path: 'dehors', label: 'commun.nav.dehors', icon: 'flower-outline', shown: () => outdoorUseful(hub.devices, home.config) },
+    // Only in a house with `[pantry]`, for its household (never a guest).
+    { path: 'cellier', label: 'commun.nav.cellier', icon: 'basket', shown: () => cellier.present === true },
     { path: 'automatismes', label: 'commun.nav.automatismes', icon: 'robot' },
     { path: 'infra', label: 'commun.nav.infra', icon: 'server' },
     // Only when something is watched: a house with nothing to watch sees no empty page.
@@ -172,6 +175,7 @@
 
   onMount(() => {
     start();
+    probeCellier();
     // Once: whether the house has meters, for the Énergie tab.
     readEnergy();
     const media = matchMedia('(prefers-color-scheme: dark)');
@@ -314,6 +318,9 @@
       <Impression />
     {:else if page === 'dehors'}
       <Dehors />
+    {:else if page === 'cellier'}
+      <!-- The pantry: loaded only when visited. -->
+      {#await import('./pages/Cellier.svelte') then { default: Cellier }}<Cellier {route} />{/await}
     {:else if page === 'chauffage'}
       <Chauffage />
     {:else if page === 'moli'}

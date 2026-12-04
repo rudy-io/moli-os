@@ -213,7 +213,7 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
   );
   const bridge = useMemo(
     () =>
-      `window.MoliNative = { platform: ${JSON.stringify(Platform.OS)}, mic: true, ` +
+      `window.MoliNative = { platform: ${JSON.stringify(Platform.OS)}, mic: true, camera: true, ` +
       `fingerprint: ${lock.fingerprint}, pinSaved: ${lock.kept}, ` +
       `changeHouse: function () { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'change-house' })); }, ` +
       `unlockPin: function () { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'pin-unlock', k: ${JSON.stringify(nonce)} })); }, ` +
