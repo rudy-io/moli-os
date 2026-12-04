@@ -1,11 +1,15 @@
 <script>
-  import { hub, roomOf, hidden } from '../lib/home.svelte.js';
+  import { hub, home, roomOf, hidden } from '../lib/home.svelte.js';
+  import { firstStepsShown } from '../lib/first-steps.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
 
-  // A house just installed: no device in a room yet. Three ways in, gone
-  // with the first device that finds its room.
-  const empty = $derived(hub.connected && !Object.values(hub.devices).some((d) => !hidden(d.id) && roomOf(d)));
+  // A house just installed: no device in a room yet, no home page chosen.
+  // Three ways in, gone with the first device that finds its room or the
+  // first favorite (lib/first-steps.js).
+  const empty = $derived(
+    firstStepsShown({ connected: hub.connected, devices: Object.values(hub.devices), hidden, roomOf, config: home.config }),
+  );
   const DOCS = 'https://github.com/rudy-io/moli-os/blob/main/docs/components/pilotes.md';
 </script>
 
