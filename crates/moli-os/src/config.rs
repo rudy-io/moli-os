@@ -389,8 +389,6 @@ impl Config {
         Ok(config)
     }
 
-    /// The configuration, its time zone resolved and given to every
-    /// section that reads one (see `timezone`).
     /// What would open the house wider than it says (I6).
     fn check_remote(&self) -> anyhow::Result<()> {
         self.server.remote.check().map_err(|e| anyhow::anyhow!(e))?;
@@ -428,6 +426,8 @@ impl Config {
         )]
     }
 
+    /// The configuration, its time zone resolved and given to every
+    /// section that reads one (see `timezone`).
     fn parse(text: &str) -> anyhow::Result<Self> {
         let sections = crate::timezone::written(&toml::from_str(text)?)?;
         let mut config: Self = toml::from_str(text)?;
@@ -810,6 +810,19 @@ mod tests {
         let config: Config = toml::from_str(include_str!("../../../moli.example.toml")).unwrap();
         config.check().unwrap();
         assert_eq!(config.drivers[0].kind, "z2m");
+    }
+
+    #[test]
+    fn the_tunnel_and_a_proxy_cannot_share_127_0_0_1() {
+        let access = "[server.access]\nteam = \"maison\"\naud = \"abc\"\n";
+        let with = |proxy: &str| {
+            Config::parse(&format!(
+                "[server]\nremote = {{ proxies = [\"{proxy}\"] }}\n{access}"
+            ))
+            .and_then(|config| config.check())
+        };
+        assert!(with("127.0.0.1").is_err());
+        assert!(with("192.168.0.5").is_ok());
     }
 
     #[test]

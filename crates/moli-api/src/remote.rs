@@ -40,14 +40,18 @@ impl TryFrom<String> for Net {
         let (addr, prefix) = text.split_once('/').ok_or_else(bad)?;
         let addr: IpAddr = addr.parse().map_err(|_| bad())?;
         let prefix: u8 = prefix.parse().map_err(|_| bad())?;
+        // `::ffff:10.0.0.0/104` is `10.0.0.0/8`: the prefix follows the address.
+        let addr = addr.to_canonical();
+        let prefix = if text.contains(':') && addr.is_ipv4() {
+            prefix.checked_sub(96).ok_or_else(bad)?
+        } else {
+            prefix
+        };
         let max = if addr.is_ipv4() { 32 } else { 128 };
         if prefix > max {
             return Err(bad());
         }
-        let net = Self {
-            addr: addr.to_canonical(),
-            prefix,
-        };
+        let net = Self { addr, prefix };
         // `172.31.0.0/11` would reach public ranges below its written start.
         if !net.contains(net.addr) || net.network() != net.addr {
             return Err(format!(
@@ -189,7 +193,9 @@ impl RemoteConfig {
             .and_then(hop_ip)
             .map_or_else(
                 || format!("proxy:{peer}"),
-                |ip| ip.to_canonical().to_string(),
+                // Prefixed: a client that sets the header itself (a proxy that
+                // adds none) cannot take the key of a device of the network.
+                |ip| format!("via-proxy:{}", ip.to_canonical()),
             )
     }
 }
@@ -257,6 +263,8 @@ mod tests {
         assert!(ts.contains(ip("fd7a:115c:a1e0:ab12::1")));
         assert!(!ts.contains(ip("fd7a:115c:a1e1::1")));
         assert!(net("0.0.0.0/0").contains(ip("8.8.8.8")));
+        // A mapped subnet is the IPv4 one, and its prefix follows.
+        assert_eq!(net("::ffff:10.0.0.0/104"), net("10.0.0.0/8"));
         for bad in [
             "10.6.0.0",
             "10.6.0.0/33",
@@ -266,6 +274,8 @@ mod tests {
             "172.31.0.0/11",
             "100.127.0.0/9",
             "10.6.0.7/24",
+            "::ffff:10.0.0.0/64",
+            "::ffff:10.0.0.0/129",
         ] {
             assert!(Net::try_from(bad.to_owned()).is_err(), "{bad}");
         }
@@ -319,11 +329,11 @@ mod tests {
             headers.insert("x-real-ip", "192.168.0.20".parse().unwrap());
             RemoteConfig::client_of(peer, &headers)
         };
-        assert_eq!(key(Some("10.0.0.1, 203.0.113.9")), "203.0.113.9");
+        assert_eq!(key(Some("10.0.0.1, 203.0.113.9")), "via-proxy:203.0.113.9");
         // With a port, or bracketed: still the address.
-        assert_eq!(key(Some("203.0.113.9:4711")), "203.0.113.9");
-        assert_eq!(key(Some("[2001:db8::1]:4711")), "2001:db8::1");
-        assert_eq!(key(Some("[2001:db8::1]")), "2001:db8::1");
+        assert_eq!(key(Some("203.0.113.9:4711")), "via-proxy:203.0.113.9");
+        assert_eq!(key(Some("[2001:db8::1]:4711")), "via-proxy:2001:db8::1");
+        assert_eq!(key(Some("[2001:db8::1]")), "via-proxy:2001:db8::1");
         assert_eq!(key(Some("nobody")), "proxy:192.168.1.5");
         assert_eq!(key(None), "proxy:192.168.1.5");
     }

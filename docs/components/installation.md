@@ -76,8 +76,8 @@ Ne jamais ouvrir le port 8790 sur Internet. Les règles sont dans
   déclaré vient de l'extérieur, quels que soient ses en-têtes** (`CF-Ray`, `Forwarded`, `X-Real-IP`
   n'y changent rien) ; on n'ouvre donc pas le tableau de bord depuis la machine du proxy. **Le proxy doit
   ajouter `X-Forwarded-For`**, sinon ses clients n'ont plus qu'une clé commune (`proxy:<adresse>`) et un
-  seul peut verrouiller les autres : Nginx
-  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, Caddy `reverse_proxy` l'ajoute seul,
+  seul peut verrouiller les autres, et un client qui envoie lui-même cet en-tête choisit sa clé (préfixée `via-proxy:`, jamais celle d'un appareil du réseau) : Nginx
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` (**un bloc `location` qui définit son propre `proxy_set_header`, comme la recette SSE `proxy_set_header Connection '';` de `/api/events`, n'hérite plus de ceux du `server` : y répéter la ligne, sinon avec un proxy local Internet devient la ligne de commande sur ces routes**), Caddy `reverse_proxy` l'ajoute seul,
   Traefik aussi (sans `forwardedHeaders.insecure`). **Proxy sur cette machine (`127.0.0.1`) : sans ce
   réglage, une requête sans aucun en-tête de relais passe pour la ligne de commande** (le foyer).
   `cloudflared` (`[server.access]`) et un proxy déclaré ne peuvent pas être tous deux sur `127.0.0.1` :

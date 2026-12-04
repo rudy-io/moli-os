@@ -246,6 +246,9 @@ pub(crate) fn classify(
 ) -> Caller {
     // `::ffff:192.168.0.20` is the home network too.
     let mapped = peer.to_canonical();
+    // From the address alone, in every branch: no header makes a VPN device
+    // leave the `distant` column.
+    let in_vpn = !mapped.is_loopback() && remote.in_vpn(mapped);
     // Whatever comes from a declared proxy's address comes from outside, the
     // headers it carries (Cloudflare's included) changing nothing: a stranger
     // until a person signs in, known by the client address the proxy added
@@ -273,7 +276,7 @@ pub(crate) fn classify(
                 person: None,
             },
             (true, None) => Caller {
-                remote: false,
+                remote: false, // loopback: never a VPN address
                 key: format!(
                     "cf:{}",
                     header(headers, "cf-connecting-ip")
@@ -284,14 +287,13 @@ pub(crate) fn classify(
                 person: None,
             },
             (false, _) => Caller {
-                remote: false,
+                remote: in_vpn,
                 key: mapped.to_string(),
                 via: Via::Outside,
                 person: None,
             },
         };
     }
-    let in_vpn = !mapped.is_loopback() && remote.in_vpn(mapped);
     let via = if relayed(headers) {
         Via::Outside
     } else if in_vpn {
@@ -304,7 +306,7 @@ pub(crate) fn classify(
         Via::Outside
     };
     Caller {
-        remote: in_vpn && via == Via::Lan,
+        remote: in_vpn,
         via,
         key: mapped.to_string(),
         person: None,
@@ -786,7 +788,10 @@ mod tests {
         );
         let client = classify("192.168.1.5".parse().unwrap(), &headers, None, &remote);
         assert_eq!(client.via, Via::Outside);
-        assert_eq!(client.key, "203.0.113.9", "the hop the proxy added");
+        assert_eq!(
+            client.key, "via-proxy:203.0.113.9",
+            "the hop the proxy added"
+        );
         assert!(client.remote && !client.is_household());
         // Two clients behind the proxy are counted apart.
         let mut other = HeaderMap::new();
@@ -839,5 +844,26 @@ mod tests {
         assert_eq!(caller.key, "proxy:127.0.0.1", "never the client's own key");
         let tool = classify(loopback, &HeaderMap::new(), None, &local);
         assert_eq!(tool.via, Via::Loopback);
+    }
+
+    #[test]
+    fn nothing_a_vpn_device_sends_takes_it_out_of_the_remote_column() {
+        let remote = remote();
+        let device: IpAddr = "10.6.0.7".parse().unwrap();
+        for (name, value) in [
+            ("x-forwarded-for", "203.0.113.9"),
+            ("forwarded", "for=203.0.113.9"),
+            ("x-real-ip", "203.0.113.9"),
+            ("cf-ray", "x"),
+            ("cf-connecting-ip", "203.0.113.9"),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            let caller = classify(device, &headers, None, &remote);
+            assert!(caller.remote, "{name}");
+            assert!(!caller.is_household(), "{name}");
+        }
+        let plain = classify(device, &HeaderMap::new(), None, &remote);
+        assert!(plain.remote && plain.is_household());
     }
 }
