@@ -178,6 +178,7 @@
   "moteur.etape.retenu": "held back by the guard: {raison}",
   "moteur.etape.source_vide": "no value to read in {point}",
   "moteur.etape.source_pas_nombre": "{point} does not hold a number",
+  "moteur.etape.source_pas_relue": "{point} has not been read since Moli started: its last value cannot be trusted",
   "moteur.etape.source_hors_ligne": "{point} stopped answering: its last value cannot be trusted",
 
   "moteur.canal.annonce": "announcement",

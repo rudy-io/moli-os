@@ -178,6 +178,7 @@
   "moteur.etape.retenu": "retenu par la garde : {raison}",
   "moteur.etape.source_vide": "pas de valeur à lire dans {point}",
   "moteur.etape.source_pas_nombre": "{point} ne donne pas un nombre",
+  "moteur.etape.source_pas_relue": "{point} n'a pas encore été relu depuis le démarrage : sa dernière valeur n'est pas fiable",
   "moteur.etape.source_hors_ligne": "{point} ne répond plus : sa dernière valeur n'est pas fiable",
 
   "moteur.canal.annonce": "annonce",

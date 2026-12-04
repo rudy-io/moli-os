@@ -1247,6 +1247,162 @@ async fn a_setting_without_value_fails_the_step() {
     );
 }
 
+/// A thermostat setting on its own gateway: read at start when `sample` is
+/// given, otherwise only declared (its value is then the one restored from
+/// the cache) until `later` is notified.
+#[derive(Debug)]
+struct Thermostat {
+    sample: Option<f64>,
+    later: Option<(Arc<tokio::sync::Notify>, f64)>,
+}
+
+impl Driver for Thermostat {
+    fn kind(&self) -> &'static str {
+        "thermostat-test"
+    }
+
+    fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let id = ctx.device_id("setting");
+            ctx.upsert_device(Device {
+                id: id.clone(),
+                instance: ctx.instance().clone(),
+                native_name: "setting".into(),
+                manufacturer: None,
+                model: None,
+                description: None,
+                native_room: None,
+                members: Vec::new(),
+                points: vec![PointSpec {
+                    key: "comfort".into(),
+                    label: "Comfort".into(),
+                    kind: Kind::Numeric {
+                        min: Some(5.0),
+                        max: Some(30.0),
+                        step: Some(0.5),
+                    },
+                    access: Access {
+                        read: true,
+                        write: true,
+                    },
+                    unit: None,
+                    semantic: Semantic::Other,
+                }],
+            });
+            // The gateway answers: the device is there, its setting not read yet.
+            ctx.set_availability(&id, true);
+            if let Some(sample) = self.sample {
+                ctx.set_state(&id, "comfort", Value::Float(sample));
+            }
+            ctx.ready();
+            if let Some((fresh, sample)) = &self.later {
+                fresh.notified().await;
+                ctx.set_state(&id, "comfort", Value::Float(*sample));
+            }
+            ctx.cancelled().await;
+            Ok(())
+        })
+    }
+}
+
+/// After a restart, the value of the source restored from the cache is not
+/// a reading: the step fails until the device gives a fresh one.
+#[tokio::test]
+async fn a_value_restored_from_the_cache_is_not_read_before_a_fresh_sample() {
+    let dir = std::env::temp_dir().join(format!("moli-autos-restored-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let options = || HubOptions {
+        state_path: Some(dir.join("state.json")),
+        ..HubOptions::default()
+    };
+    let source = PointId::from("thermostat:setting/comfort");
+    let wait_for = |hub: Hub, wanted: Option<f64>| {
+        let source = source.clone();
+        async move {
+            for _ in 0..200 {
+                if hub.current_state(&source).and_then(|s| s.value.as_f64()) == wanted
+                    && hub
+                        .device(&"thermostat:setting".into())
+                        .is_some_and(|view| view.online == Some(true))
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the thermostat never reached {wanted:?}");
+        }
+    };
+
+    // Before the restart: read, then kept in the cache.
+    let (hub, _autos, cancel) = setup_with_options(options()).await;
+    let thermostat = spawn_driver(
+        &hub,
+        "thermostat".into(),
+        Arc::new(Thermostat {
+            sample: Some(23.0),
+            later: None,
+        }),
+        cancel.clone(),
+    );
+    wait_for(hub.clone(), Some(23.0)).await;
+    hub.persist_state().await.unwrap();
+    cancel.cancel();
+    thermostat.await.unwrap();
+
+    // Moli starts again; the thermostat answers but has not been read yet.
+    let fresh = Arc::new(tokio::sync::Notify::new());
+    let (hub, autos, cancel) = setup_with_options(options()).await;
+    let thermostat = spawn_driver(
+        &hub,
+        "thermostat".into(),
+        Arc::new(Thermostat {
+            sample: None,
+            later: Some((fresh.clone(), 22.5)),
+        }),
+        cancel.clone(),
+    );
+    wait_for(hub.clone(), None).await;
+    assert_eq!(
+        hub.state(&source).map(|s| s.value),
+        Some(Value::Float(23.0)),
+        "the restored value is there"
+    );
+    let a = approved(
+        &autos,
+        serde_json::json!({
+            "nodes": [
+                { "id": "t", "type": "manual" },
+                { "id": "s", "type": "set", "point": "fake:heater/target",
+                  "value": { "from": "thermostat:setting/comfort" } }
+            ],
+            "edges": [{ "from": "t", "to": "s" }]
+        }),
+    )
+    .await;
+    let run = autos.run_now(&a.id, true, None, HUMAN).await.unwrap();
+    let step = run.steps.iter().find(|s| s.node == "s").unwrap();
+    assert_eq!(step.status, StepStatus::Failed, "{:?}", step.detail);
+    assert!(
+        step.detail
+            .as_deref()
+            .is_some_and(|d| d.contains("thermostat:setting/comfort") && d.contains("relu")),
+        "{:?}",
+        step.detail
+    );
+
+    // A fresh sample: now it is read.
+    fresh.notify_one();
+    wait_for(hub.clone(), Some(22.5)).await;
+    let run = autos.run_now(&a.id, true, None, HUMAN).await.unwrap();
+    let step = run.steps.iter().find(|s| s.node == "s").unwrap();
+    assert_ne!(step.status, StepStatus::Failed, "{:?}", step.detail);
+    assert_eq!(step.detail.as_deref(), Some("→ 22,5 (Comfort)"));
+    cancel.cancel();
+    thermostat.await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn the_checker_reads_references_too() {
     let (_hub, autos, _c) = setup().await;

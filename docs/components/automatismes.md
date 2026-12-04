@@ -66,8 +66,8 @@ de Moli, `{{heure}}`.
 `{"from": "<appareil>/<clé>", "add": -0.5}` (`add` facultatif, nombres seulement). Usage
 type : une aide `number` de la maison (« Confort salon ») qui pilote une consigne ; la changer
 dans le tableau de bord change le comportement sans toucher au graphe (donc sans nouvelle
-validation). Jamais de valeur inventée : un point sans valeur, ou d'un appareil qui ne répond
-plus, fait échouer le `set` (raison au journal) et rend la règle fausse. Le vérificateur signale
+validation). Jamais de valeur inventée : un point sans valeur, d'un appareil qui ne répond
+plus, ou pas encore relu depuis le démarrage (valeur reprise du cache), fait échouer le `set` (raison au journal) et rend la règle fausse. Le vérificateur signale
 un point introuvable, une forme illisible, un genre de valeur qui ne va pas (un nombre vers un
 interrupteur…) ; le résumé dit le nom du point, le test à blanc la valeur lue (« → 21,5
 (Confort salon) »).

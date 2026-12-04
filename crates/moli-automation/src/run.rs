@@ -440,7 +440,8 @@ async fn act(
 ///
 /// # Errors
 ///
-/// The reference is malformed, its source point unknown, empty or on a device
+/// The reference is malformed, its source point unknown, empty, not read
+/// again since Moli started (a value restored from the cache) or on a device
 /// that stopped answering (its last value would be a guess), or `add` meets
 /// something that is not a number.
 pub fn resolve(hub: &Hub, value: &Json) -> Result<Value, String> {
@@ -456,9 +457,16 @@ pub fn resolve(hub: &Hub, value: &Json) -> Result<Value, String> {
     {
         return Err(tr!("moteur.etape.source_hors_ligne", point = from.point));
     }
-    let current = hub
-        .state(&pid)
-        .map(|s| s.value)
+    // Only a value read since Moli started: one restored from the cache, not
+    // yet confirmed by its device, may be hours old.
+    let Some(sample) = hub.current_state(&pid) else {
+        return Err(if hub.state(&pid).is_some() {
+            tr!("moteur.etape.source_pas_relue", point = from.point)
+        } else {
+            tr!("moteur.etape.source_vide", point = from.point)
+        });
+    };
+    let current = Some(sample.value)
         .filter(|v| !matches!(v, Value::Null))
         .ok_or_else(|| tr!("moteur.etape.source_vide", point = from.point))?;
     match from.add {
