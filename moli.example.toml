@@ -50,6 +50,7 @@ timezone = "Europe/Paris"
 # dashboard = "trusted"
 # protected_rooms = ["Chambre", "Chambre des enfants"]
 # protected_devices = ["z2m:0x00124b0000aa0013"]   # whatever their room
+# protected_points = ["z2m:0x00124b0000aa0014/state_l2"]   # one value only (a strip's outlet)
 #
 # [guard.quiet_hours]
 # from = "21:00"

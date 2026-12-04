@@ -135,6 +135,10 @@ pub struct GuardConfig {
     /// Devices (ids) needing approval whatever their room.
     #[serde(default)]
     pub protected_devices: Vec<String>,
+    /// Values (`"<device>/<key>"`) only a person with the code writes: an
+    /// agent, Moli or the dashboard without a code asks.
+    #[serde(default)]
+    pub protected_points: Vec<String>,
     #[serde(default)]
     pub quiet_hours: Option<QuietHoursConfig>,
     /// Devices with no known room need approval too.
@@ -191,9 +195,20 @@ impl GuardConfig {
             }
             None => None,
         };
+        for point in &self.protected_points {
+            anyhow::ensure!(
+                moli_core::PointId::from(point.trim()).split().is_some(),
+                "[guard] protected_points: {point:?} is not \"<device>/<key>\""
+            );
+        }
         Ok(GuardPolicy {
             protected_rooms: self.protected_rooms.clone(),
             protected_devices: self.protected_devices.clone(),
+            protected_points: self
+                .protected_points
+                .iter()
+                .map(|p| p.trim().to_owned())
+                .collect(),
             quiet_hours,
             protect_unassigned: self.protect_unassigned,
             dashboard: self.dashboard,

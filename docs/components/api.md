@@ -237,6 +237,12 @@ Règles, dans l'ordre :
    **Appareil protégé** (`protected_devices`, ids) : même règle quelle que soit la pièce,
    sur tous ses points, ou un membre s'il s'agit d'un groupe. Un id inconnu est signalé
    dans `guard.unmatched_protected_devices` et dans les logs. Raison : `appareil protégé (<nom>)`.
+   **Valeur protégée** (`protected_points`, `"<appareil>/<clé>"`) : la même règle pour une seule
+   valeur d'un appareil (la prise derrière un ordinateur ou un congélateur, qu'un geste ou une
+   phrase mal comprise ne doit pas couper), quelle que soit la pièce ; les autres valeurs du
+   même appareil (les autres prises d'une multiprise) restent libres. Le dashboard sans code
+   attend lui aussi. Une entrée sans `/` est refusée au démarrage. Raison : `valeur protégée par
+   la maison : un humain décide`.
 2. **Appareil sans pièce** (`protect_unassigned = true`) : raison `appareil sans pièce
    connue`.
 3. **Mode `pin`** (`dashboard = "pin"`) : tout ordre est retenu, quels que soient la pièce
