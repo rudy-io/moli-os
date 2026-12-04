@@ -4,8 +4,12 @@
 //! Élodie arrive au travail » is `personnes:elodie/zone` becoming « Travail »,
 //! « quand tout le monde est parti » is `personnes:maison/everyone_away`.
 //!
-//! - home: a phone of theirs says it is home (home Wi-Fi, or inside the home
-//!   zone); away when every phone of theirs says it is away;
+//! - home: seen on the home network (the `presence` driver, same person id)
+//!   is home, whatever the phones say: a sleeping or silent phone sends no
+//!   position, but it stays on the Wi-Fi. Otherwise a phone of theirs says it
+//!   is home (home Wi-Fi, or inside the home zone); away when every phone of
+//!   theirs says it is away (and the network no longer sees them);
+//! - source: what decided (« wifi » or « telephone »), so a log can tell why;
 //! - position, accuracy, battery: from their phone that spoke last;
 //! - zone: the home zone when home, else the smallest zone containing the
 //!   position, else « Ailleurs ».
@@ -90,6 +94,8 @@ pub(crate) struct Where {
     pub(crate) accuracy: Option<f64>,
     pub(crate) battery: Option<f64>,
     pub(crate) since: Option<u64>,
+    /// What decided `home`: « wifi » or « telephone ».
+    pub(crate) source: Option<&'static str>,
 }
 
 impl Whereabouts {
@@ -150,16 +156,43 @@ impl Whereabouts {
         }
         by_person
     }
+
+    /// Who the home network sees (the `presence` driver's people, by id:
+    /// `presence:<person id>/home`).
+    fn wifi(&self) -> BTreeMap<String, bool> {
+        let snapshot = self.hub.snapshot();
+        let instances: HashSet<String> = snapshot
+            .drivers
+            .iter()
+            .filter(|d| d.kind == "presence")
+            .map(|d| d.instance.as_str().to_owned())
+            .collect();
+        let mut seen = BTreeMap::new();
+        for view in snapshot.devices {
+            if !instances.contains(view.device.instance.as_str()) {
+                continue;
+            }
+            let Some((_, person)) = view.device.id.as_str().split_once(':') else {
+                continue;
+            };
+            if let Some(Value::Bool(home)) = view.state.get("home").map(|s| &s.value) {
+                seen.insert(person.to_owned(), *home);
+            }
+        }
+        seen
+    }
 }
 
-/// Where a person is, from their phones.
-fn locate(phones: &[Phone], zones: &[Zone], home_zone: Option<&Zone>) -> Where {
-    let home = if phones.iter().any(|p| p.home == Some(true)) {
-        Some(true)
+/// Where a person is, from their phones and the home network.
+fn locate(phones: &[Phone], wifi: Option<bool>, zones: &[Zone], home_zone: Option<&Zone>) -> Where {
+    let (home, source) = if wifi == Some(true) {
+        (Some(true), Some("wifi"))
+    } else if phones.iter().any(|p| p.home == Some(true)) {
+        (Some(true), Some("telephone"))
     } else if phones.iter().any(|p| p.home == Some(false)) {
-        Some(false)
+        (Some(false), Some("telephone"))
     } else {
-        None
+        (None, None)
     };
     let latest = phones
         .iter()
@@ -189,6 +222,7 @@ fn locate(phones: &[Phone], zones: &[Zone], home_zone: Option<&Zone>) -> Where {
         accuracy: latest.and_then(|p| p.accuracy),
         battery: phones.iter().max_by_key(|p| p.ts).and_then(|p| p.battery),
         since: None,
+        source,
     }
 }
 
@@ -237,6 +271,13 @@ fn person_device(ctx: &DriverCtx, id: &str, name: &str) -> Device {
                 "since",
                 &moli_i18n::tr!("serveur.personnes.point_depuis"),
                 number(),
+                None,
+                Semantic::Other,
+            ),
+            spec(
+                "source",
+                &moli_i18n::tr!("serveur.personnes.point_source"),
+                Kind::Text,
                 None,
                 Semantic::Other,
             ),
@@ -289,6 +330,7 @@ impl Whereabouts {
         let book = self.people.book();
         let (zones, home_zone) = self.zones();
         let phones = self.phones();
+        let wifi = self.wifi();
         let mut seen = HashSet::new();
         let (mut count, mut known) = (0u32, false);
         for person in &book.people {
@@ -296,6 +338,7 @@ impl Whereabouts {
             let id = ctx.device_id(&person.id);
             let mut now = locate(
                 phones.get(&person.id).map_or(&[][..], Vec::as_slice),
+                wifi.get(&person.id).copied(),
                 &zones,
                 home_zone.as_ref(),
             );
@@ -328,6 +371,11 @@ impl Whereabouts {
                 ctx.set_state(&id, "battery", opt_num(now.battery));
                 #[allow(clippy::cast_precision_loss)]
                 ctx.set_state(&id, "since", opt_num(now.since.map(|s| s as f64)));
+                ctx.set_state(
+                    &id,
+                    "source",
+                    now.source.map_or(Value::Null, |s| Value::Text(s.into())),
+                );
             }
             published.insert(person.id.clone(), (person.name.clone(), now));
         }
@@ -413,6 +461,7 @@ mod tests {
         // On the home Wi-Fi: home, whatever an old position says.
         let w = locate(
             &[phone(Some(true), Some((43.01, 3.0)), 1)],
+            None,
             &zones,
             Some(&home),
         );
@@ -420,6 +469,7 @@ mod tests {
         // Away, at work: the smallest zone wins over the city around it.
         let w = locate(
             &[phone(Some(false), Some((43.01, 3.0)), 1)],
+            None,
             &zones,
             Some(&home),
         );
@@ -427,6 +477,7 @@ mod tests {
         // Away, in town.
         let w = locate(
             &[phone(Some(false), Some((43.02, 3.02)), 1)],
+            None,
             &zones,
             Some(&home),
         );
@@ -437,11 +488,53 @@ mod tests {
                 phone(Some(false), Some((44.0, 3.0)), 5),
                 phone(Some(true), None, 1),
             ],
+            None,
             &zones,
             Some(&home),
         );
         assert_eq!(w.home, Some(true));
         // Nothing known.
-        assert_eq!(locate(&[], &zones, None), Where::default());
+        assert_eq!(locate(&[], None, &zones, None), Where::default());
+    }
+
+    #[test]
+    fn the_home_network_has_the_last_word() {
+        let home = zone("maison", "Maison", (43.0, 3.0), 150.0);
+        let zones = vec![home.clone()];
+        // A silent phone whose last word was « away », far and blurred, but
+        // seen on the home Wi-Fi: home.
+        let stale = Phone {
+            home: Some(false),
+            at: Some((42.9, 2.8)),
+            accuracy: Some(2787.0),
+            battery: Some(70.0),
+            ts: 1,
+        };
+        let w = locate(
+            std::slice::from_ref(&stale),
+            Some(true),
+            &zones,
+            Some(&home),
+        );
+        assert_eq!((w.home, w.source), (Some(true), Some("wifi")));
+        assert_eq!(w.zone.as_deref(), Some("Maison"));
+        // Away only when the network no longer sees them either.
+        let w = locate(
+            std::slice::from_ref(&stale),
+            Some(false),
+            &zones,
+            Some(&home),
+        );
+        assert_eq!((w.home, w.source), (Some(false), Some("telephone")));
+        // The phone says home, the Wi-Fi misses a sleeping phone: still home.
+        let at_home = Phone {
+            home: Some(true),
+            ..stale
+        };
+        let w = locate(&[at_home], Some(false), &zones, Some(&home));
+        assert_eq!((w.home, w.source), (Some(true), Some("telephone")));
+        // Only the network knows: it is enough.
+        let w = locate(&[], Some(true), &zones, Some(&home));
+        assert_eq!(w.home, Some(true));
     }
 }
