@@ -1,0 +1,19 @@
+{
+  "calendrier.vue": "Calendar view",
+  "calendrier.vues.jour": "Day",
+  "calendrier.vues.semaine": "Week",
+  "calendrier.vues.mois": "Month",
+  "calendrier.avant": "Previous period",
+  "calendrier.apres": "Next period",
+  "calendrier.aujourdhui": "Today",
+  "calendrier.legende": "Calendars shown",
+  "calendrier.aucun": "No calendar in the house yet. Declare one in the configuration (driver “calendar”), then give its address in System › Calendar.",
+  "calendrier.adresse_a_donner": "“{nom}” is waiting for its secret address: give it in System › Calendar.",
+  "calendrier.erreur": "The calendar could not be read: {erreur}",
+  "calendrier.et_n": "+ {n} more",
+  "calendrier.rien_ce_jour": "Nothing planned that day.",
+  "calendrier.fermer": "Close",
+  "calendrier.journee": "All day",
+  "calendrier.jusqu_a": "until {h}",
+  "calendrier.du_au": "from {du} to {au}"
+}

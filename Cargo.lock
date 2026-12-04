@@ -1651,6 +1651,7 @@ dependencies = [
  "base64",
  "futures",
  "http",
+ "jiff 0.2.46",
  "mime_guess",
  "moli-ambiance",
  "moli-assistant",
@@ -1776,9 +1777,12 @@ name = "moli-calendar"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "http",
+ "http-body-util",
  "jiff 0.2.46",
  "moli-core",
  "moli-i18n",
+ "moli-net",
  "moli-runtime",
  "serde",
  "tokio",

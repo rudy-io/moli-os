@@ -1,8 +1,9 @@
 [integration]
 id = "calendar"
 name = "Calendrier (jours fériés, calendriers .ics)"
-# Nothing on the network: the public holidays are worked out locally, the
-# calendars are iCalendar files put in the data folder by hand.
+# The public holidays are worked out locally; the calendars are iCalendar
+# files put in the data folder by hand, or fetched (read only) from an online
+# calendar's secret address, kept as the secret `url_<id>`.
 brands = []
 models = []
 transport = "native"

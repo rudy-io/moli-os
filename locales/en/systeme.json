@@ -644,5 +644,16 @@
   "systeme.calendrier.plus": "{nom}: only the first {n} events are shown.",
   "systeme.calendrier.tout_voir": "See the twelve months",
   "systeme.calendrier.moins": "See less",
-  "systeme.calendrier.erreur": "The calendar could not be read: {erreur}"
+  "systeme.calendrier.erreur": "The calendar could not be read: {erreur}",
+
+  "systeme.calendrier.adresse_donnee": "Online: address given, read again every 10 minutes.",
+  "systeme.calendrier.adresse_absente": "Online: this calendar's secret address has not been given yet.",
+  "systeme.calendrier.donner": "Give the address",
+  "systeme.calendrier.remplacer": "Change the address",
+  "systeme.calendrier.adresse_label": "Secret address in iCal format",
+  "systeme.calendrier.adresse_aide": "Google Calendar: calendar settings › Integrate calendar › “Secret address in iCal format”. iCloud: share the calendar publicly and copy the link (webcal://). Outlook: Publish a calendar › ICS link. Moli keeps it encrypted and never shows it again; your code is asked.",
+  "systeme.calendrier.enregistrer": "Save",
+  "systeme.calendrier.adresse_titre": "Address of the “{nom}” calendar",
+  "systeme.calendrier.adresse_gardee": "Address of “{nom}” kept: the calendar arrives within the minute.",
+  "systeme.calendrier.adresse_erreur": "The address was not kept: {message}"
 }

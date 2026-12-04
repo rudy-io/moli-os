@@ -2028,7 +2028,8 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 
 - **Couvre** : le genre du jour (week-end, jours fériés français) et des calendriers iCalendar
   déposés dans le dossier `data`, pour les automatismes qui ne tournent pas pareil un jour calme
-  (annonces plus tard le matin, programme de chauffage…). Rien ne sort de la maison.
+  (annonces plus tard le matin, programme de chauffage…), et la page « Calendrier » du tableau
+  de bord. Rien ne sort de la maison ; un calendrier en ligne est seulement lu.
 - **Jours fériés** (`src/holidays.rs`) : calculés sur place. Les 11 jours fériés nationaux, dont
   le lundi de Pâques, l'Ascension et le lundi de Pentecôte (Pâques par l'algorithme anonyme
   grégorien de Meeus) ; avec `alsace_moselle`, le Vendredi saint et la Saint-Étienne.
@@ -2043,7 +2044,15 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 - **Configuration** : `alsace_moselle` (`false`), `timezone` (`Europe/Paris`), et des
   `[[driver.options.calendar]]` : `id` (minuscules, chiffres, `_`, `-` ; pas `days`), `name`,
   `file` (chemin relatif au dossier `data`, sans `..` : un fichier hors du dossier est refusé
-  avec les options), `quiet` (`false`).
+  avec les options ; par défaut `calendars/<id>.ics`), `quiet` (`false`), `online` (`false`),
+  `color` (`#rrggbb`, facultative).
+- **Calendriers en ligne** (`src/online.rs`) : `online = true` ; l'adresse secrète iCal est le
+  secret `url_<id>` de l'instance, donné par une personne de la maison dans Système › Calendrier
+  (`PUT /api/calendars/online`, `humain`, gardée à la maison ; 2048 caractères au plus ;
+  `webcal://` lu `https://`). Relue toutes les **10 minutes**, **2 minutes** après un échec ;
+  4 redirections au plus, jamais de `https` vers `http` ; la réponse doit être un `VCALENDAR` ;
+  écrite d'un coup (`.part` puis renommage) dans `file`. Adresse absente ou agenda injoignable :
+  avertissement du pilote, sans jamais l'adresse ; le fichier déjà reçu reste lu.
 - **Points** (lecture seule). Appareil `<instance>:days` (« Jours ») : `weekend`, `holiday`,
   `holiday_name` (traduit, vide sinon), `workday` (ni week-end ni férié), `quiet_day` (week-end,
   férié, ou un événement aujourd'hui dans un calendrier `quiet` ; `null` un jour ouvré tant
@@ -2058,11 +2067,20 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
   une répétition annuelle y revient), **200** au plus par calendrier (`more` au-delà), du premier
   au dernier jour inclus ; et les jours fériés de la même période. Un fichier absent ou trop gros
   est dit (`read: false`, `problem`), sans empêcher les autres.
+- **L'agenda** (`src/agenda.rs`) : pour `GET /api/agenda?from=AAAA-MM-JJ&days=n` (7 par défaut,
+  **62** au plus) et la page « Calendrier ». Les événements à l'heure, dans le fuseau de la
+  maison (`AAAA-MM-JJTHH:MM` ; à la journée `AAAA-MM-JJ`, fin exclue), **1500** au plus
+  (`more`). Répétitions suivies : `FREQ` `DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY` avec `INTERVAL`,
+  `COUNT`, `UNTIL`, `BYDAY` (rangé ou non), `BYMONTHDAY`, `BYMONTH`, `WKST` ; `EXDATE` ; les
+  occurrences déplacées ou annulées par `RECURRENCE-ID` (même `UID`). Une autre règle
+  (`BYSETPOS`…) : l'événement compte une fois (`unrepeated`). 12 000 pas de répétition au plus.
 - **Tests** : `src/holidays.rs` (Pâques, jours de l'année, Alsace-Moselle), `src/ics.rs`
   (calendrier scolaire réel, heures et fuseaux, durées, répétition annuelle, règle non suivie,
   événement annulé, alarme imbriquée, ligne repliée, fichier quelconque), `src/lib.rs` (options,
   chemins hors du dossier `data`, genre du jour, jour calme), `src/upcoming.rs` (mois à venir,
-  événement commencé, répétition, borne de 200, fichier illisible, lecture dans `data`).
+  événement commencé, répétition, borne de 200, fichier illisible, lecture dans `data`),
+  `src/agenda.rs` (règles hebdomadaires et mensuelles, exceptions, occurrences déplacées,
+  fuseaux, bornes), `src/online.rs` (serveur local : réponse, redirection, refus, écriture).
 
 ## `engie` : compte ENGIE Belgique (`crates/moli-engie`)
 

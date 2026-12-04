@@ -42,6 +42,8 @@
   import { scheduleSpec } from './lib/schedule.js';
   import { themeList, pickTheme, applyTheme } from './lib/themes.js';
   import { readSaved, menuSettings, orderTabs, moveTab } from './lib/menu.js';
+  import { calendarPresent } from './lib/calendars.js';
+  import { homeFromQuery, IDLE_CHOICES, readIdle, idleDue } from './lib/screen-home.js';
 
   let { route } = $props();
   $effect(() => {
@@ -66,6 +68,8 @@
     // The remote needs a television or a speaker chosen for the living room.
     { path: 'salon', label: 'commun.nav.salon', icon: 'remote', shown: () => salonUseful(home.config) },
     { path: 'pieces', label: 'commun.nav.pieces', icon: 'light-group' },
+    // The family's days, with a `calendar` driver (the wall's page).
+    { path: 'calendrier', label: 'commun.nav.calendrier', icon: 'calendar', shown: () => calendarPresent(hub.drivers) },
     { path: 'somfy', label: 'systeme.somfy.page_title', icon: 'shutter', shown: () => somfyPresent(hub.drivers) },
     { path: 'airzone', label: 'airzone_ui.title', icon: 'air-conditioner', shown: () => airzonePresent(hub.drivers) },
     { path: 'plan', label: 'commun.nav.plan', icon: 'home-roof' },
@@ -120,6 +124,43 @@
     menuSaved = rest;
     savePref('maison-menu', JSON.stringify(menuSaved));
   }
+
+  // This screen's own home page (the wall shows the calendar), and how long
+  // it may be left elsewhere before coming back to it. Kept by the screen;
+  // the address may set them (`?accueil=calendrier&retour=5`, the wall's).
+  let homePage = $state(readPref('maison-accueil', ''));
+  let homeIdle = $state(readIdle(readPref('maison-accueil-retour', '0')));
+
+  function setHome(page, idle) {
+    homePage = page;
+    homeIdle = idle;
+    savePref('maison-accueil', page);
+    savePref('maison-accueil-retour', String(idle));
+  }
+
+  onMount(() => {
+    const asked = homeFromQuery(location.search);
+    if (asked) setHome(asked.page ?? homePage, asked.idle ?? homeIdle);
+    // Opened on the house's home: this screen's own instead. Only when the
+    // page opens: the menu's « Accueil » still leads to the house's.
+    if (homePage && /^#?\/?$/.test(location.hash)) location.replace(`#/${homePage}`);
+    let touched = Date.now();
+    const touch = () => (touched = Date.now());
+    addEventListener('pointerdown', touch, { passive: true });
+    addEventListener('keydown', touch);
+    const every = setInterval(() => {
+      const busy = moliOpen || themeOpen || home.held || document.querySelector('[data-unsaved]');
+      if (idleDue({ idle: homeIdle, touched, now: Date.now(), route, home: homePage, busy })) {
+        touched = Date.now();
+        location.hash = `#/${homePage}`;
+      }
+    }, 15_000);
+    return () => {
+      clearInterval(every);
+      removeEventListener('pointerdown', touch);
+      removeEventListener('keydown', touch);
+    };
+  });
 
   function toggleTab(path, on) {
     hiddenTabs = toggleHidden(hiddenTabs, path, on);
@@ -290,7 +331,7 @@
     </div>
   </nav>
 
-  <main class="content">
+  <main class="content" class:wide={page === 'calendrier'}>
     {#key page}<div class="page-in">
     {#if page === 'salon'}
       <Salon />
@@ -300,6 +341,9 @@
       {#await import('./pages/Airzone.svelte') then { default: Airzone }}<Airzone {route} />{/await}
     {:else if page === 'plan'}
       <Plan />
+    {:else if page === 'calendrier'}
+      <!-- The family's days (the wall's page): loaded only when visited. -->
+      {#await import('./pages/Calendrier.svelte') then { default: Calendrier }}<Calendrier />{/await}
     {:else if page === 'carte'}
       <!-- The map (Leaflet): loaded only when visited. -->
       {#await import('./pages/Carte.svelte') then { default: Carte }}<Carte />{/await}
@@ -389,6 +433,10 @@
       problems={[...(themes.problems[worn.id] ?? []), ...look.problems]}
       onpalette={setPalette}
       ontoggle={toggleTab}
+      {homePage}
+      {homeIdle}
+      idleChoices={IDLE_CHOICES}
+      onhome={setHome}
       onclose={() => (themeOpen = false)}
     />
   {/if}
@@ -767,6 +815,11 @@
   .rail-foot a,
   .rail-foot button {
     padding: 8px 0;
+  }
+
+  /* The calendar fills a wall screen, whatever its width. */
+  .content.wide {
+    max-width: none;
   }
 
   .content {

@@ -43,6 +43,10 @@
     onmenu = () => {},
     onmove = () => {},
     onresetorder = null,
+    homePage = '',
+    homeIdle = 0,
+    idleChoices = [0],
+    onhome = () => {},
   } = $props();
 
   // A narrow screen: the menu's choices show their icons alone (the name stays for screen readers).
@@ -200,9 +204,49 @@
       <button class="reset" onclick={onresetorder}>{t('commun.theme_sheet.ordre_origine')}</button>
     {/if}
   </section>
+
+  <section>
+    <h3>{t('commun.theme_sheet.accueil_ecran')}</h3>
+    <p class="hint">{t('commun.theme_sheet.accueil_ecran_aide')}</p>
+    <label class="field">
+      <span>{t('commun.theme_sheet.page_ouverture')}</span>
+      <select value={homePage} onchange={(e) => onhome(e.currentTarget.value, homeIdle)}>
+        {#each tabs.filter((tab) => !tab.orb || tab.path === '') as tab (tab.path)}
+          <option value={tab.path}>{tab.name ?? t(tab.label)}</option>
+        {/each}
+      </select>
+    </label>
+    <SegmentedControl
+      label={t('commun.theme_sheet.retour')}
+      value={homeIdle}
+      onchange={(idle) => onhome(homePage, idle)}
+      segments={idleChoices.map((n) => ({ value: n, label: n ? t('commun.theme_sheet.retour_min', { n }) : t('commun.theme_sheet.retour_jamais') }))}
+    />
+    <p class="hint">{homeIdle ? t('commun.theme_sheet.retour_aide', { n: homeIdle }) : t('commun.theme_sheet.retour_aide_jamais')}</p>
+  </section>
 </div>
 
 <style>
+  .field {
+    display: grid;
+    gap: 6px;
+    margin-bottom: 12px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+
+  .field select {
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 550;
+  }
+
   .scrim {
     position: fixed;
     inset: 0;
