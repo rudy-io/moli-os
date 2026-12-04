@@ -25,6 +25,7 @@ mod state_cache;
 mod stats;
 pub mod supervisor;
 pub mod voice;
+pub mod voice_visual;
 
 pub use addresses::KnownAddress;
 pub use driver::{BoxFuture, CommandRequest, Driver, DriverCtx, MediaPublisher};

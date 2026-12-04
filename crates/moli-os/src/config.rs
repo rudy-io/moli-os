@@ -46,6 +46,9 @@ pub struct Config {
     pub drivers: Vec<DriverConfig>,
     #[serde(default)]
     pub guard: GuardConfig,
+    /// What agents reach over MCP. Edited by humans only, like `[guard]`.
+    #[serde(default)]
+    pub mcp: McpConfig,
     /// Energy meters and tariff (absent: no energy tracking).
     #[serde(default)]
     pub energy: Option<moli_energy::Config>,
@@ -53,6 +56,14 @@ pub struct Config {
     /// (D12). Moli runs them as instance `lumieres`.
     #[serde(default, rename = "fixture")]
     pub fixtures: Vec<moli_lights::Fixture>,
+    /// The weather outside (#210): the stations, then the forecast, as one
+    /// device. Moli runs it as instance `dehors` (absent: nothing changes).
+    #[serde(default)]
+    pub outdoor: Option<moli_outdoor::Config>,
+    /// The façades the sun may be on (#258), on `dehors:soleil`: their
+    /// incidence and whether the sun is on each (absent: the sun only).
+    #[serde(default)]
+    pub sun: Option<moli_outdoor::sun::Config>,
     /// Scenes: lights of several rooms set to a look in one gesture. Moli
     /// runs them (and the rhythm) as instance `scenes`.
     #[serde(default, rename = "scene")]
@@ -60,6 +71,19 @@ pub struct Config {
     /// The rhythm of the day: the white and the level lights take by the hour.
     #[serde(default)]
     pub rhythm: Option<moli_scenes::Rhythm>,
+    /// Heating: a room's own thermostat on the room's sensor, correcting its
+    /// valves' setpoints, with a weekly schedule. Moli runs the rooms as
+    /// instance `chauffage`.
+    #[serde(default)]
+    pub heating: Vec<moli_heating::Room>,
+    /// The house's heating programmes, `chauffage:maison` (absent: one week
+    /// per room, no house device).
+    #[serde(default)]
+    pub heating_house: Option<moli_heating::House>,
+    /// The heat sources (a boiler's relay…) the rooms start, each its
+    /// device `chauffage:<id>`.
+    #[serde(default, rename = "heating_source")]
+    pub heating_sources: Vec<moli_heating::Source>,
     /// The home's own assistant (absent: no conversation in the dashboard).
     /// Its API key: `moli-os secrets set assistant api_key`.
     #[serde(default)]
@@ -70,6 +94,35 @@ pub struct Config {
     /// The house's time zone, resolved once and given to every section.
     #[serde(skip)]
     pub zone: crate::timezone::Zone,
+}
+
+/// What agents reach over MCP. Edited by humans only: no surface can
+/// change it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpConfig {
+    /// Tools switched off, on `/mcp` as on `/mcp/readonly`: neither listed
+    /// nor callable (e.g. `["camera_snapshot"]`: no camera image leaves
+    /// through an agent).
+    #[serde(default)]
+    pub disabled_tools: Vec<String>,
+}
+
+impl McpConfig {
+    /// The tools to switch off, each one checked: a misspelt name would
+    /// switch nothing off and look like a guard.
+    pub fn disabled_tools(&self) -> anyhow::Result<Vec<String>> {
+        let known = moli_api::mcp_tool_names();
+        for name in &self.disabled_tools {
+            if !known.contains(name) {
+                bail!(
+                    "[mcp] disabled_tools: no tool {name:?} (tools: {})",
+                    known.join(", ")
+                );
+            }
+        }
+        Ok(self.disabled_tools.clone())
+    }
 }
 
 /// Where and when agents need a human's approval. Edited by humans only:
@@ -92,6 +145,14 @@ pub struct GuardConfig {
     /// order (agents, scripts, the CLI) waits for one.
     #[serde(default)]
     pub dashboard: moli_runtime::guard::Dashboard,
+    /// Orders that want the code each time, even from an open session:
+    /// `[[guard.code_each_time]] point = "alarme:maison/mode", values = ["off"]`.
+    #[serde(default)]
+    pub code_each_time: Vec<moli_runtime::guard::CodeEachTime>,
+    /// Orders agents may give themselves on a point kept for a person:
+    /// `[[guard.agents_may]] point = "alarme:maison/mode", values = ["home", "night"]`.
+    #[serde(default)]
+    pub agents_may: Vec<moli_runtime::guard::PointValues>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,6 +192,8 @@ impl GuardConfig {
             quiet_hours,
             protect_unassigned: self.protect_unassigned,
             dashboard: self.dashboard,
+            code_each_time: self.code_each_time.clone(),
+            agents_may: self.agents_may.clone(),
         })
     }
 }
@@ -151,6 +214,11 @@ pub struct Server {
     /// Days of history kept (0 = no history).
     #[serde(default = "default_history_days")]
     pub history_days: u32,
+    /// Points kept for ever as hourly statistics (average, lowest,
+    /// highest), long after their changes are pruned: the outside
+    /// temperature, to compare a winter with the last ones.
+    #[serde(default)]
+    pub history_hourly: Vec<String>,
     /// The Cloudflare Access application in front of the tunnel (absent:
     /// nobody coming through Cloudflare is recognized).
     #[serde(default)]
@@ -199,6 +267,7 @@ impl Default for Server {
             worker_threads: default_workers(),
             allowed_hosts: Vec::new(),
             history_days: default_history_days(),
+            history_hourly: Vec::new(),
             access: None,
             timezone: None,
             language: default_language(),
@@ -244,7 +313,9 @@ pub(crate) fn reserved_instance(id: &str) -> bool {
         moli_energy::points::INSTANCE,
         moli_energy::load::INSTANCE,
         moli_lights::INSTANCE,
+        moli_outdoor::INSTANCE,
         moli_scenes::INSTANCE,
+        moli_heating::INSTANCE,
         moli_api::PEOPLE_INSTANCE,
     ]
     .contains(&id)
@@ -358,12 +429,21 @@ impl Config {
     }
 
     fn check(&self) -> anyhow::Result<()> {
+        self.mcp.disabled_tools()?;
         if !moli_i18n::languages().contains(&self.server.language.as_str()) {
             bail!(
                 "[server] language = {:?}: Moli speaks {}",
                 self.server.language,
                 moli_i18n::languages().join(", ")
             );
+        }
+        if let Some(bad) = self
+            .server
+            .history_hourly
+            .iter()
+            .find(|p| moli_core::PointId::from(p.as_str()).split().is_none())
+        {
+            bail!("[server] history_hourly: {bad:?} is not a point (« device/key »)");
         }
         if self.server.demo_seed.is_some() && !self.server.demo {
             bail!("[server] demo_seed is for a demo house only (demo = true)");
@@ -382,6 +462,9 @@ impl Config {
             );
         }
         let mut seen = std::collections::HashSet::new();
+        if self.drivers.iter().filter(|d| d.kind == "vehicles").count() > 1 {
+            bail!("one vehicles driver at most: its vehicles share one gateway and garage book");
+        }
         for driver in &self.drivers {
             if driver.id.is_empty() || driver.id.contains([':', '/']) {
                 bail!(
@@ -401,15 +484,127 @@ impl Config {
         if self.server.worker_threads == 0 {
             bail!("worker_threads must be ≥ 1");
         }
-        self.guard.policy()?;
+        let guard = self.guard.policy()?;
         if let Some(energy) = &self.energy {
             energy
                 .check()
                 .map_err(|e| anyhow::anyhow!("[energy] {e}"))?;
+            // A driven load switches on its own, in the house's name: never
+            // a point whose orders want the code each time.
+            for load in &energy.loads {
+                if guard.code_each_time_on(&load.switch) {
+                    bail!(
+                        "[[energy.load]] {:?}: {} wants the code each time \
+                         ([[guard.code_each_time]]); a load cannot switch it",
+                        load.id,
+                        load.switch
+                    );
+                }
+            }
+        }
+        // A scene runs on a gesture that typed no code (a button, a page, an
+        // agent): it never carries an order that wants it each time.
+        for scene in &self.scenes {
+            for order in &scene.orders {
+                if guard.code_each_time(&order.point, &order.value.value()) {
+                    bail!(
+                        "[[scene]] {:?}: the order on {} wants the code each time \
+                         ([[guard.code_each_time]]); a scene cannot carry it",
+                        scene.id,
+                        order.point
+                    );
+                }
+            }
         }
         moli_lights::check(&self.fixtures).map_err(|e| anyhow::anyhow!("[[fixture]] {e}"))?;
+        if let Some(outdoor) = &self.outdoor {
+            moli_outdoor::check(outdoor).map_err(|e| anyhow::anyhow!("[outdoor] {e}"))?;
+        }
+        if let Some(sun) = &self.sun {
+            moli_outdoor::sun::check(sun).map_err(|e| anyhow::anyhow!("[sun] {e}"))?;
+        }
         moli_scenes::check(&self.scenes, self.rhythm.as_ref())
             .map_err(|e| anyhow::anyhow!("[[scene]] {e}"))?;
+        self.check_heating(&guard)
+    }
+
+    fn check_heating(&self, guard: &GuardPolicy) -> anyhow::Result<()> {
+        moli_heating::check(&self.heating).map_err(|e| anyhow::anyhow!("[[heating]] {e}"))?;
+        if let Some(house) = &self.heating_house {
+            moli_heating::house::check(house, &self.heating)?;
+            // Anyone may write a helper: an agent would empty the house
+            // without the guard looking at its rooms. The heating also
+            // refuses any writable point once its driver says so.
+            if let Some(away) = &house.away
+                && let Some(helpers) = self
+                    .drivers
+                    .iter()
+                    .find(|d| d.kind == "helpers" && away.starts_with(&format!("{}:", d.id)))
+            {
+                bail!(
+                    "[heating_house] away {away:?} is a helper of {:?}, which anyone may write: \
+                     the absence wants a read-only point (personnes:…/everyone_away)",
+                    helpers.id
+                );
+            }
+        }
+        moli_heating::source::check(
+            &self.heating_sources,
+            &self.heating,
+            self.heating_house.as_ref(),
+        )
+        .map_err(|e| anyhow::anyhow!("[[heating_source]] {e}"))?;
+        for source in &self.heating_sources {
+            if guard.code_each_time_on(&source.switch) {
+                bail!(
+                    "[[heating_source]] {:?}: {} wants the code each time \
+                     ([[guard.code_each_time]]); the heating cannot switch it",
+                    source.id,
+                    source.switch
+                );
+            }
+        }
+        // The heating writes its valves by itself, with no code typed.
+        for room in &self.heating {
+            for valve in &room.valves {
+                if guard.code_each_time_on(valve) {
+                    bail!(
+                        "[[heating]] {:?}: {} wants the code each time \
+                         ([[guard.code_each_time]]); the heating cannot write it",
+                        room.id,
+                        valve
+                    );
+                }
+            }
+        }
+        self.check_openings()
+    }
+
+    /// A contact is a reading: a writable one would let anyone who may
+    /// write it cut a room's heating, guard or not. A helper always is;
+    /// other drivers' points are checked by the heating once they run.
+    fn check_openings(&self) -> anyhow::Result<()> {
+        let helpers: Vec<&str> = self
+            .drivers
+            .iter()
+            .filter(|d| d.kind == "helpers")
+            .map(|d| d.id.as_str())
+            .collect();
+        for room in &self.heating {
+            for opening in &room.openings {
+                if helpers
+                    .iter()
+                    .any(|h| opening.split_once(':').is_some_and(|(i, _)| i == *h))
+                {
+                    bail!(
+                        "[[heating]] {:?}: opening {} is a helper, writable; \
+                         a contact must be a reading",
+                        room.id,
+                        opening
+                    );
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -417,6 +612,155 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vehicles_have_one_gateway_and_book() {
+        let text = "[[driver]]\nid='cars'\nkind='vehicles'\n";
+        let one: Config = toml::from_str(text).unwrap();
+        one.check().unwrap();
+        let two: Config =
+            toml::from_str(&format!("{text}[[driver]]\nid='other'\nkind='vehicles'\n")).unwrap();
+        assert!(
+            two.check()
+                .unwrap_err()
+                .to_string()
+                .contains("one vehicles driver")
+        );
+    }
+
+    #[test]
+    fn mcp_tools_switched_off_must_exist() {
+        let config: Config =
+            toml::from_str("[mcp]\ndisabled_tools = [\"camera_snapshot\"]\n").unwrap();
+        assert_eq!(config.mcp.disabled_tools().unwrap(), ["camera_snapshot"]);
+        // Misspelt: refused, rather than a guard that guards nothing.
+        let config: Config =
+            toml::from_str("[mcp]\ndisabled_tools = [\"camera_snaphot\"]\n").unwrap();
+        let error = config.check().unwrap_err().to_string();
+        assert!(error.contains("camera_snaphot"), "{error}");
+        assert!(toml::from_str::<Config>("[mcp]\ndisabled = []\n").is_err());
+    }
+
+    #[test]
+    fn a_room_s_contact_is_never_a_helper() {
+        let config = |opening: &str| {
+            format!(
+                "[[driver]]\nid = \"aides\"\nkind = \"helpers\"\n\
+                 [[heating]]\nid = \"bureau\"\nname = \"Bureau\"\n\
+                 sensor = \"z2m:0x01/temperature\"\nvalves = [\"z2m:0x02/sp\"]\n\
+                 openings = [\"{opening}\"]\n"
+            )
+        };
+        let ok: Config = toml::from_str(&config("z2m:0x03/contact")).unwrap();
+        ok.check().unwrap();
+        let helper: Config = toml::from_str(&config("aides:fenetre/value")).unwrap();
+        let error = helper.check().unwrap_err().to_string();
+        assert!(error.contains("aides:fenetre/value"), "{error}");
+    }
+
+    #[test]
+    fn a_scene_never_carries_an_order_that_wants_the_code_each_time() {
+        let guard =
+            "[[guard.code_each_time]]\npoint = \"alarme:maison/mode\"\nvalues = [\"off\"]\n";
+        let scene = |value: &str| {
+            format!(
+                "{guard}[[scene]]\nid = \"retour\"\nname = \"Retour\"\n\
+                 orders = [{{ point = \"alarme:maison/mode\", value = \"{value}\" }}]\n"
+            )
+        };
+        // Arming from a scene: the code is not wanted for it.
+        let config: Config = toml::from_str(&scene("away")).unwrap();
+        config.check().unwrap();
+        // Disarming from a scene: refused at start, not held at each press.
+        let config: Config = toml::from_str(&scene("off")).unwrap();
+        let error = config.check().unwrap_err().to_string();
+        assert!(error.contains("retour"), "{error}");
+    }
+
+    #[test]
+    fn the_heating_house_is_checked_with_its_rooms() {
+        let house = |room: &str, away_mode: &str| {
+            format!(
+                "[[heating]]\nid = \"{room}\"\nname = \"Bureau\"\n\
+                 sensor = \"z2m:0x01/temperature\"\nvalves = [\"z2m:0x02/sp\"]\n\
+                 [heating_house]\nprogrammes = [\"Normal\", \"Vacances\"]\n\
+                 away = \"personnes:maison/everyone_away\"\naway_mode = \"{away_mode}\"\n"
+            )
+        };
+        let config: Config = toml::from_str(&house("bureau", "Vacances")).unwrap();
+        config.check().unwrap();
+        let config: Config = toml::from_str(&house("maison", "off")).unwrap();
+        assert!(config.check().is_err());
+        let config: Config = toml::from_str(&house("bureau", "Absent")).unwrap();
+        assert!(config.check().is_err());
+        let helper = format!(
+            "{}[[driver]]\nid = \"aides\"\nkind = \"helpers\"\n",
+            house("bureau", "off").replace("personnes:maison/everyone_away", "aides:absent/on")
+        );
+        let config: Config = toml::from_str(&helper).unwrap();
+        assert!(
+            config
+                .check()
+                .unwrap_err()
+                .to_string()
+                .contains("read-only")
+        );
+        assert!(
+            toml::from_str::<Config>("[heating_house]\nprogrammes = []\nmode = \"off\"\n").is_err()
+        );
+    }
+
+    #[test]
+    fn heating_sources_are_checked_with_the_rooms() {
+        let room = |id: &str| {
+            format!(
+                "[[heating]]\nid = \"{id}\"\nname = \"{id}\"\n\
+                 sensor = \"z2m:0x0{}/temperature\"\nvalves = [\"z2m:0x1{}/sp\"]\n",
+                id.len(),
+                id.len()
+            )
+        };
+        let rooms = format!("{}{}", room("bureau"), room("salon"));
+        let source = |extra: &str| {
+            format!(
+                "{rooms}[[heating_source]]\nid = \"chaudiere\"\nname = \"Chaudière\"\n\
+                 switch = \"zwave:7/on\"\n{extra}"
+            )
+        };
+        let accepted = |text: &str| toml::from_str::<Config>(text).is_ok_and(|c| c.check().is_ok());
+        assert!(accepted(&source("")));
+        assert!(accepted(&source("rooms = [\"bureau\"]\nkeepalive = 0\n")));
+        let second = "[[heating_source]]\nid = \"pac\"\nname = \"PAC\"\nswitch = \"zwave:8/on\"\n";
+        for refused in [
+            source(&format!("rooms = [\"bureau\"]\n{second}rooms = [\"bureau\"]\n")),
+            source(&format!("{second}rooms = [\"salon\"]\n")),
+            source("rooms = [\"grenier\"]\n"),
+            source("min_rooms = 3\n"),
+            source("min_on = -1\n"),
+            source("delay = 7200\n"),
+            source("keepalive = 600\n"),
+            source("switch = \"chauffage:bureau/heat_demand\"\n").replace("switch = \"zwave:7/on\"\n", ""),
+            source("").replace("id = \"chaudiere\"", "id = \"salon\""),
+            format!(
+                "[[guard.code_each_time]]\npoint = \"zwave:7/on\"\nvalues = [\"true\"]\n{}",
+                source("")
+            ),
+            "[[heating_source]]\nid = \"chaudiere\"\nname = \"Chaudière\"\nswitch = \"zwave:7/on\"\n"
+                .to_owned(),
+        ] {
+            assert!(!accepted(&refused), "{refused}");
+        }
+        assert!(accepted(&format!(
+            "{}rooms = [\"bureau\"]\n{second}rooms = [\"salon\"]\n",
+            source("")
+        )));
+        // `maison` is the house's device once there is a [heating_house].
+        let maison = source("").replace("id = \"chaudiere\"", "id = \"maison\"");
+        assert!(accepted(&maison));
+        assert!(!accepted(&format!(
+            "{maison}[heating_house]\nprogrammes = [\"Normal\"]\n"
+        )));
+    }
 
     #[test]
     fn example_config_is_valid() {

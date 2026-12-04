@@ -5,7 +5,7 @@
   import Actions from './Actions.svelte';
   import MoliCards from './MoliCards.svelte';
   import Proposals from './Proposals.svelte';
-  import Orb from './Orb.svelte';
+  import Mascot from './Mascot.svelte';
   import Icon from '../ui/Icon.svelte';
 
   /** The conversation. `inline`: the latest answer's cards right under it
@@ -27,7 +27,7 @@
       <li class="user"><p>{#if m.spoken}<Icon name="mic" size={14} />{/if}{m.content}</p></li>
     {:else}
       <li class="moli" class:error={m.error} class:focused={!inline && moli.focus === i}>
-        <Orb size={26} />
+        <Mascot size={26} />
         <div class="body">
           <p>{m.content}</p>
           <Actions actions={m.actions ?? []} />
@@ -58,7 +58,7 @@
   {/each}
   {#if moli.busy || moli.voice === 'transcribing'}
     <li class="moli pending">
-      <Orb size={26} state="thinking" />
+      <Mascot size={26} state="thinking" />
       <div class="body"><p class="dots"><i></i><i></i><i></i></p></div>
     </li>
   {/if}

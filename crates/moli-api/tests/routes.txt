@@ -3,10 +3,13 @@
 # (from the test's own machine, so "household"). The model behind it: docs/SECURITY-MODEL.md.
 #
 # Level:
-#   public  a stranger (Internet, no proof) is let through: sign-in and invitation only.
+#   public  a stranger (Internet, no proof) is let through: sign-in, invitation and the app's
+#           sign-in handoff (its one-time code and secret are the proof) only.
 #   foyer   a stranger is refused (403); the household's devices may call it.
 #   humain  as foyer, and the household too is refused (403) without a person signed in with the
 #           house's code (some of these also need an owner).
+#   jeton   a device token is required even at home; an absent driver or an invalid token
+#           grants no reading or order (401/403/404/503). Positive scope tests live beside it.
 #
 # Remote (`oui` / `non`): reached through a remote entry (VPN, proxy, tunnel) or not. Least
 # privilege (I4): what an agent, a satellite, a machine or the installation calls, and what writes
@@ -19,16 +22,30 @@ GET    /api/devices                        foyer   oui
 GET    /api/devices/{id}                   foyer   oui
 GET    /api/devices/{id}/snapshot          foyer   oui
 POST   /api/devices/{id}/live              foyer   oui   # same rules as the snapshot, checked after the body
+GET    /api/devices/{id}/review            foyer   non   # same rules as the snapshot; at home only (the past, clips the most)
+GET    /api/devices/{id}/review/zones      foyer   non   # same rules as the snapshot; at home only (the past, clips the most)
+GET    /api/devices/{id}/review/events/{event}/{what}  foyer   non   # same rules as the snapshot; at home only (the past, clips the most)
+GET    /api/devices/{id}/review/recording  foyer   non   # same rules as the snapshot; at home only (the past, clips the most)
 POST   /api/devices/{id}/print             humain  oui
 PUT    /api/devices/{id}/visibility        foyer   oui   # origin ui (a person) checked after the body
 GET    /api/infra                          foyer   non
+GET    /api/calendars                      foyer   oui   # the calendars' coming events, read only; not for a guest
 GET    /api/plan                           foyer   oui
 PUT    /api/plan                           humain  oui
 POST   /api/plan/images                    humain  oui
 GET    /api/plan/images/{name}             foyer   oui
 POST   /api/mobile/register                foyer   oui
 POST   /api/phones/{id}/report             foyer   oui   # a phone's own token lets it through (checked by the route)
+GET    /api/phones/{id}/app                foyer   oui   # the app's update: the phone's own token (appli.rs)
+GET    /api/phones/{id}/app.apk            foyer   oui   # the app's file: the phone's own token
+POST   /api/phones/handoff                 public  oui   # Google sign-in in the app: one-time code + secret (PKCE)
+GET    /api/mobile/handoff                 foyer   oui   # a person Access just signed in (checked by the route)
 GET    /api/mobile/phones                  foyer   oui
+GET    /api/torque/{token}                 jeton   oui
+POST   /api/torque/{token}                 jeton   oui
+GET    /api/car/{token}/dashboard          jeton   oui
+POST   /api/car/{token}/action/{id}        jeton   oui
+GET    /api/vehicles                      foyer   oui
 PUT    /api/mobile/phones/{id}             foyer   oui
 DELETE /api/phones/{id}                    foyer   oui
 GET    /api/integrations/airzone                                 humain non
@@ -39,6 +56,8 @@ POST   /api/integrations/airzone/{instance}/probe                humain non
 PUT    /api/integrations/airzone/{instance}                      humain non
 POST   /api/integrations/airzone/{instance}/withdraw             humain non
 POST   /api/integrations/airzone/{instance}/mode                 humain non
+POST   /api/integrations/devices/probe                           humain non
+POST   /api/integrations/devices                                 humain non
 GET    /api/integrations/tuya-cloud        foyer   non
 PUT    /api/integrations/tuya-cloud        foyer   non
 GET    /api/integrations/overkiz-cloud     humain  non  # owner: independent cloud session status
@@ -78,6 +97,9 @@ GET    /api/assistant/recordings/{name}    humain  oui
 GET    /api/voice/{name}                   foyer   non
 GET    /api/assistant/settings             foyer   oui
 PUT    /api/assistant/settings             foyer   oui
+GET    /api/assistant/mascot               foyer   oui
+PUT    /api/assistant/mascot               foyer   oui
+POST   /api/assistant/mascot/action        foyer   oui
 PUT    /api/assistant/key                  foyer   non
 GET    /api/health                         foyer   oui
 GET    /api/media/{name}                   foyer   oui
@@ -85,6 +107,7 @@ POST   /api/command                        foyer   oui
 GET    /api/ambiances                      foyer   oui
 POST   /api/ambiance                       foyer   oui
 PUT    /api/labels/{id}                    foyer   oui
+PUT    /api/labels/{id}/points/{key}       foyer   oui
 GET    /api/journal                        foyer   oui
 GET    /api/approvals                      foyer   oui
 POST   /api/approvals/{id}                 foyer   oui
@@ -97,6 +120,7 @@ GET    /api/home                           foyer   oui
 GET    /api/system                         foyer   oui
 GET    /api/energy                         foyer   oui
 PUT    /api/energy/price                   foyer   oui   # a person (code) or an owner, checked after the body
+PUT    /api/energy/prices                  foyer   oui   # a person (code) or an owner, checked after the body
 GET    /api/energy/series                  foyer   oui
 GET    /api/automations                    foyer   oui
 POST   /api/automations                    foyer   oui
@@ -116,5 +140,8 @@ POST   /api/automations/{id}/restore       foyer   oui
 GET    /api/events                         foyer   oui
 GET    /api/weather/forecast               foyer   oui
 GET    /api/weather/map                    foyer   oui
+GET    /api/weather/planes                 foyer   oui
+GET    /api/weather/planes/{call}/route     foyer   oui
 GET    /api/weather/land/{z}/{x}/{y}       foyer   oui
 POST   /mcp                                foyer   non
+POST   /mcp/readonly                       foyer   non  # reads only: the 3 writing tools are switched off

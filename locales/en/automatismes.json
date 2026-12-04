@@ -356,10 +356,15 @@
   "automatismes.carte.agit_dans": "Acts in: {pieces}",
   "automatismes.carte.valider": "Approve",
   "automatismes.carte.voir": "See the diagram",
+  "automatismes.resume.lire_suite": "Read more",
+  "automatismes.resume.reduire": "Show less",
   "automatismes.carte.change_entre_temps": "It changed in the meantime: read it again before you approve.",
 
   "automatismes.routines.titre": "Routines",
   "automatismes.routines.tous": "All automations",
   "automatismes.routines.lancee": "“{nom}” started",
-  "automatismes.routines.erreur": "{nom}: {message}"
+  "automatismes.routines.erreur": "{nom}: {message}",
+  "automatismes.inspecteur.une_semaine_sur": "One week in",
+  "automatismes.inspecteur.a_partir_de": "Starting the week of",
+  "automatismes.texte.semaines": "{texte} · 1 wk in {n}"
 }

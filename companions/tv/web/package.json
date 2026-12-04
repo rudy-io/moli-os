@@ -1,0 +1,16 @@
+{
+  "name": "moli-tv-display",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test *.test.js"
+  },
+  "dependencies": {
+    "three": "0.180.0",
+    "@fontsource-variable/figtree": "5.3.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

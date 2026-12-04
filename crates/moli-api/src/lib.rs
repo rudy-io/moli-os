@@ -18,6 +18,7 @@ mod access;
 mod assets;
 mod assistant;
 mod automations;
+mod calendars;
 mod caller;
 mod directory;
 mod guard;
@@ -32,13 +33,18 @@ mod whereabouts;
 
 pub use whereabouts::INSTANCE as PEOPLE_INSTANCE;
 pub mod airzone_setup;
+mod appli;
+pub mod device_setup;
+mod outside;
 mod phones;
 mod plan;
 mod rest;
+mod review;
 mod session;
 pub mod settings;
 mod sse;
 mod system;
+mod vehicles;
 mod visibility;
 mod weather;
 
@@ -60,6 +66,7 @@ pub use plan::image_name_ok as plan_image_name_ok;
 const BODY: usize = 256 * 1024;
 /// Recorded speech, a Home Assistant export.
 const BIG_BODY: usize = 4 * 1024 * 1024;
+pub use mcp::tool_names as mcp_tool_names;
 pub use session::UiPin;
 
 /// The household's people (`data/people.json`, their sessions), shared by
@@ -104,6 +111,8 @@ impl Household {
 pub struct Options {
     /// Bounded human-only Airzone onboarding, owned by the executable.
     pub airzone_setup: Option<Arc<dyn airzone_setup::AirzoneSetup>>,
+    /// A device added by its address from the dashboard, owned by the executable.
+    pub device_setup: Option<Arc<dyn device_setup::DeviceSetup>>,
     /// Host names (or IPs) this instance is reached by, besides localhost.
     pub allowed_hosts: Vec<String>,
     /// PIN that opens a human session in the dashboard. `None`: nobody is
@@ -129,10 +138,16 @@ pub struct Options {
     /// A demo house (no real devices): anyone is let in, as a visitor
     /// (`[server] demo = true`).
     pub demo: bool,
+    /// MCP tools the house switched off (`[mcp] disabled_tools`): neither
+    /// listed nor callable, on `/mcp` as on `/mcp/readonly`.
+    pub mcp_disabled_tools: Vec<String>,
     /// The household's people; none: opened from `home_path`'s folder.
     pub household: Option<Household>,
     /// The household's phones (the Moli app), when a `phones` driver runs.
     pub phones: Option<moli_phones::Gateway>,
+    /// The household's vehicles (Torque uploads, garage book), when a
+    /// `vehicles` driver runs.
+    pub vehicles: Option<moli_vehicles::Gateway>,
     /// The house's computers' Moli agents, when a host driver runs.
     pub machines: Option<moli_host::agents::Agents>,
     /// The sky over the house (forecast, satellite), when its position is
@@ -144,6 +159,8 @@ pub struct Options {
     /// Explicit enabled cloud observers; no credentials.
     pub overkiz_cloud:
         std::collections::BTreeMap<moli_core::InstanceId, moli_overkiz::cloud::Config>,
+    /// The house's `calendar` drivers, read by `/api/calendars`.
+    pub calendars: Vec<(moli_core::InstanceId, Arc<moli_calendar::Calendar>)>,
 }
 
 /// Builds the complete HTTP application. Live streams end when `shutdown`
@@ -174,13 +191,21 @@ fn device_routes() -> Router<Hub> {
         )
         .route("/api/devices/{id}/snapshot", get(rest::snapshot))
         .route("/api/devices/{id}/live", post(rest::live))
+        .route("/api/devices/{id}/review", get(review::timeline))
+        .route("/api/devices/{id}/review/zones", get(review::zones))
+        .route(
+            "/api/devices/{id}/review/events/{event}/{what}",
+            get(review::event),
+        )
+        .route("/api/devices/{id}/review/recording", get(review::recording))
         .route(
             "/api/devices/{id}/print",
             post(rest::print).layer(DefaultBodyLimit::max(rest::MAX_PAGE)),
         )
 }
 
-/// The house's plan, its phones, its machines, the sky over it.
+/// The house's plan, its phones, its machines, the sky over it, its
+/// calendars.
 fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hub> {
     // The host script writes it next to `home.json`.
     let infra = options
@@ -192,6 +217,10 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
         .merge(weather::routes(options.weather.clone()))
         .route("/api/infra", get(rest::infra))
         .layer(Extension(rest::InfraFile(infra)))
+        .route("/api/calendars", get(calendars::list))
+        .layer(Extension(calendars::Calendars(Arc::new(
+            options.calendars.clone(),
+        ))))
         .route("/api/plan", get(plan::get).put(plan::put))
         .route(
             "/api/plan/images",
@@ -200,9 +229,26 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
         .route("/api/plan/images/{name}", get(plan::image))
         .route("/api/mobile/register", post(phones::register))
         .route("/api/phones/{id}/report", post(phones::report))
+        // The app's own update, and its Google sign-in handoff (appli.rs).
+        .route("/api/phones/{id}/app", get(appli::latest))
+        .route("/api/phones/{id}/app.apk", get(appli::apk))
+        .route("/api/phones/handoff", post(appli::trade))
+        .route("/api/mobile/handoff", get(appli::start))
         // Under /api/mobile: behind Cloudflare Access like the dashboard
         // (/api/phones is the phones' own way in, Access lets it through).
         .route("/api/mobile/phones", get(phones::list))
+        // Torque's uploads carry the vehicle's token (Access lets
+        // /api/torque through, like /api/phones).
+        .route(
+            "/api/torque/{token}",
+            get(vehicles::torque)
+                .post(vehicles::torque)
+                .layer(DefaultBodyLimit::max(moli_vehicles::torque::MAX_LEN)),
+        )
+        .route("/api/vehicles", get(vehicles::list))
+        // The car's own screen (same token, same Access bypass as Torque).
+        .route("/api/car/{token}/dashboard", get(vehicles::dashboard))
+        .route("/api/car/{token}/action/{id}", post(vehicles::action))
         .route("/api/mobile/phones/{id}", put(phones::assign))
         .route("/api/phones/{id}", axum::routing::delete(phones::remove))
         .route(
@@ -326,6 +372,14 @@ fn assistant_routes() -> Router<Hub> {
             get(assistant::settings).put(assistant::set_settings),
         )
         .route("/api/assistant/key", put(assistant::set_key))
+        .route(
+            "/api/assistant/mascot",
+            get(assistant::mascot_appearance).put(assistant::set_mascot_appearance),
+        )
+        .route(
+            "/api/assistant/mascot/action",
+            post(assistant::mascot_action),
+        )
 }
 
 fn integration_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hub> {
@@ -358,7 +412,16 @@ fn integration_routes(humans: &Arc<session::Sessions>, options: &Options) -> Rou
             "/api/integrations/airzone/{instance}/mode",
             upload(post(airzone_setup::set_mode), 1024, humans),
         )
+        .route(
+            "/api/integrations/devices/probe",
+            upload(post(device_setup::probe), 1024, humans),
+        )
+        .route(
+            "/api/integrations/devices",
+            upload(post(device_setup::install), 2048, humans),
+        )
         .merge(overkiz::routes())
+        .layer(Extension(device_setup::Setup(options.device_setup.clone())))
         .layer(Extension(airzone_setup::Setup(
             options.airzone_setup.clone(),
         )))
@@ -368,6 +431,12 @@ fn integration_routes(humans: &Arc<session::Sessions>, options: &Options) -> Rou
 }
 
 pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Router {
+    // The house's data folder, next to home.json.
+    let data_dir = options
+        .home_path
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .map(std::path::Path::to_path_buf);
     let allowed = guard::AllowedHosts::new(&options.allowed_hosts);
     let (humans, gate, persons) = people(&hub, options);
     // Moli adds people through the same household the screens use.
@@ -383,6 +452,7 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .route("/api/ambiances", get(rest::ambiances))
         .route("/api/ambiance", post(rest::ambiance))
         .route("/api/labels/{id}", put(rest::set_label))
+        .route("/api/labels/{id}/points/{key}", put(rest::set_point_label))
         .route("/api/journal", get(rest::journal))
         .route("/api/approvals", get(rest::approvals))
         .route("/api/approvals/{id}", post(rest::decide))
@@ -397,6 +467,7 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .route("/api/system", get(system::system))
         .route("/api/energy", get(rest::energy))
         .route("/api/energy/price", put(rest::set_energy_price))
+        .route("/api/energy/prices", put(rest::set_energy_prices))
         .route("/api/energy/series", get(rest::energy_series))
         .merge(assistant_routes())
         .route(
@@ -423,16 +494,11 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .route("/api/automations/{id}/test", post(automations::test))
         .route("/api/automations/{id}/restore", post(automations::restore))
         .route("/api/events", get(sse::events))
+        .nest_service("/mcp", mcp::service(&hub, options, mcp::Route::Full))
+        // Reads only: what an agent plugged in to look cannot change.
         .nest_service(
-            "/mcp",
-            mcp::service(
-                hub.clone(),
-                options.history.clone(),
-                options.bench_path.clone(),
-                options.energy.clone(),
-                options.automations.clone(),
-                options.demo,
-            ),
+            "/mcp/readonly",
+            mcp::service(&hub, options, mcp::Route::ReadOnly),
         )
         .fallback(assets::serve)
         .layer(Extension(shutdown))
@@ -441,17 +507,17 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .layer(Extension(rest::BenchFile(options.bench_path.clone())))
         .layer(Extension(system::HouseZone(options.timezone.clone())))
         .layer(Extension(rest::HomeFile(options.home_path.clone())))
-        .layer(Extension(plan::PlanDir(
-            options
-                .home_path
-                .as_deref()
-                .and_then(std::path::Path::parent)
-                .map(std::path::Path::to_path_buf),
-        )))
+        .layer(Extension(plan::PlanDir(data_dir.clone())))
         .layer(Extension(rest::Metered(options.energy.clone())))
         .layer(Extension(assistant::Moli(options.assistant.clone())))
         .layer(Extension(automations::Autos(options.automations.clone())))
         .layer(Extension(phones::PhonesGate(options.phones.clone())))
+        .layer(Extension(vehicles::VehiclesGate(
+            options.vehicles.clone(),
+            Arc::default(),
+        )))
+        .layer(Extension(appli::AppDir(data_dir)))
+        .layer(Extension(Arc::new(appli::Handoffs::default())))
         .layer(Extension(humans))
         .layer(Extension(persons))
         .layer(DefaultBodyLimit::max(BODY))

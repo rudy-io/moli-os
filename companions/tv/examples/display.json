@@ -1,0 +1,8 @@
+{
+  "baseUrl": "http://moli.local:8790",
+  "language": "en",
+  "powerMeter": "whole-home",
+  "indoor": {"device": "sensors:living", "point": "temperature", "label": "Indoors"},
+  "outdoor": {"device": "weather:outside", "point": "temperature", "label": "Outdoors"},
+  "voice": {"device": "voice:living", "outputs": ["speakers:living"]}
+}

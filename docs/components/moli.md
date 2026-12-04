@@ -167,6 +167,9 @@ numérotés `d1…dN` et leurs points) et les 25 outils du contrat (`tools/model
    règles d'action, garde-fous, date, **électricité en direct par circuit**, pièces,
    **inventaire** (pièce → appareils : `id · nom · clé✎=valeur unité [choix]` ; pièces
    protégées marquées ; un appareil injoignable n'a pas de valeurs : « état inconnu »).
+   Un bouton ou une télécommande (un point de sens `press`, #211) est marqué « (bouton :
+   chaque valeur est un appui, pas un état) », et son point dit ce qu'il peut recevoir :
+   `action (appui) [single|double|hold]` ; jamais une clé seule, ni un appui présenté comme un état.
 2. Boucle d'outils (6 tours maxi, le dernier sans outil) :
    - `show(cards)` : ce que l'écran affiche (`device`, `room`, `energy`, `weather`,
      `remote`, `cameras`, `history`) ; cartes inventées ou masquées refusées.
@@ -200,7 +203,8 @@ numérotés `d1…dN` et leurs points) et les 25 outils du contrat (`tools/model
   soi-même une pièce protégée.
 - Inventaire « constructeur » : **tous** les appareils et leurs valeurs, joignables ou non (un
   automatisme agit plus tard), et les compteurs électriques par leur sens (« la
-  consommation » = le compteur général).
+  consommation » = le compteur général). Un point d'appui y donne son dernier appui puis
+  les valeurs brutes à écrire dans un déclencheur : `action (appui)=double [single|double|hold]`.
 - Modifier un automatisme existant : le graphe actuel est donné, les positions des nœuds
   conservées sont gardées.
 - Les règles `stale` sont disponibles dans `if.rules[]` et `wait_for.rule`, y compris
@@ -313,6 +317,13 @@ masqué raccroche.
   `rapide` (1,2, le défaut de `speech_speed`), `tres_rapide` (1,4). Gardés dans
   `data/assistant.json` ; sans ce fichier, `speech_voice`/`speech_style` de `moli.toml`.
   ▶ à côté de chaque voix pour l'écouter.
+- **Mascotte** : `GET|PUT /api/assistant/mascot` choisit la tenue et l'accent de couleur
+  pour les écrans du foyer. Les préférences sont enregistrées dans `data/assistant.json`
+  avec celles de la voix. L'outil `mascot_action` et `POST /api/assistant/mascot/action`
+  déclenchent un salto, un coucou ou une danse à l'écran, à raison d'un geste toutes
+  les 2,5 secondes au plus, toutes sources confondues. Un fournisseur au contrat figé
+  conserve son schéma : Moli traite les demandes directes comme « Fais un salto »
+  localement. [Contrat REST et SSE](api.md#3-sse).
 - **Moli toujours présent** : sans `[assistant]` dans `moli.toml`, il démarre avec ses
   défauts et attend une clé (nouvelle installation).
 
@@ -340,6 +351,14 @@ le carillon avec un véritable décodeur FLAC.
 Un journal `voice spoken` ne prouve pas que le haut-parleur a joué la phrase : il est
 aussi émis lorsque le destinataire ferme le flux. La validation physique demande de
 vérifier la lecture sur le boîtier, après les tests de protocole et de format.
+
+`VoiceBrain::announcement_for` associe désormais le média préparé à un appareil
+de sortie et à un identifiant visuel sans droit de téléchargement. Sa méthode
+par défaut conserve la compatibilité des autres implémentations du cerveau.
+Le PCM de sortie alimente une enveloppe temporaire `voice_visual` destinée aux
+écrans : elle n'est ni une transcription ni un enregistrement. La production du
+son ne signale jamais le début de lecture. Les événements et les limites de
+synchronisation sont décrits dans [satellite-vocal.md](satellite-vocal.md#animation-vocale-des-écrans).
 
 ## Côté dashboard
 

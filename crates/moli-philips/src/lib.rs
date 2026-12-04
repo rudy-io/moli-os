@@ -74,6 +74,10 @@ pub struct Config {
     /// TvOverlay app installed on the TV.
     #[serde(default)]
     pub overlay: bool,
+    /// Apps to leave out of the `apps` point, by package or by displayed
+    /// name. A command by package still opens them.
+    #[serde(default)]
+    pub hidden_apps: Vec<String>,
 }
 
 fn default_api() -> u8 {
@@ -331,6 +335,14 @@ fn device(ctx: &DriverCtx, id: &DeviceId, name: &str, max_volume: f64, overlay: 
                 &moli_i18n::tr!("pilotes.philips.application"),
                 Kind::Text,
                 true,
+                Semantic::Other,
+            ),
+            // Read: the installed apps, « name=package » one per line (ADB).
+            spec(
+                "apps",
+                &moli_i18n::tr!("pilotes.philips.applications"),
+                Kind::Text,
+                false,
                 Semantic::Other,
             ),
             spec(
@@ -971,7 +983,8 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     } else {
         None
     };
-    let (mut android, mut ups) = android::Android::start(ctx, &config.host, adb_key);
+    let (mut android, mut ups) =
+        android::Android::start(ctx, &config.host, adb_key, &config.hidden_apps);
     ctx.ready();
     let mut tick = tokio::time::interval(POLL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

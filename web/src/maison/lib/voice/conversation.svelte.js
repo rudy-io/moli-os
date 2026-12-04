@@ -140,6 +140,7 @@ async function finish() {
 }
 
 async function say(text) {
+  talk.level = 0;
   talk.state = 'speaking';
   vad.strict = true;
   vad.reset();

@@ -1,0 +1,8 @@
+{
+  "source": "moli-os/web/src/maison/lib/mascot",
+  "sha256": {
+    "renderer.js": "b34fd570ea15f5fcdf1a0513e0efac6a40f73bb408c7f3ce11bca81a7452e836",
+    "christmas.js": "b9ad940ae36de3037b0ded1a9f57f9288c3796deceb7872d4f9e80e676dca81d",
+    "animation.js": "a022b7c737e24c47589effe3ff74c9344d22ae76460306944381770d3b14c7b3"
+  }
+}

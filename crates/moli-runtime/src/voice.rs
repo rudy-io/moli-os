@@ -46,6 +46,13 @@ pub struct Pcm {
     pub rate: u32,
 }
 
+/// An announcement and its optional transient visual correlation.
+#[derive(Clone, Debug)]
+pub struct Announcement {
+    pub url: String,
+    pub visual: Option<crate::voice_visual::VoiceVisual>,
+}
+
 pub trait VoiceBrain: Send + Sync + std::fmt::Debug {
     /// What was said (a 16 kHz mono 16-bit WAV), in the house's language;
     /// empty when nothing was understood.
@@ -70,6 +77,17 @@ pub trait VoiceBrain: Send + Sync + std::fmt::Debug {
     /// ESPHome media player decodes (some firmwares have no WAV).
     fn announcement_url(&self, base: &str, text: &str) -> Option<String> {
         self.voice_url(base, text)
+    }
+
+    /// Associates generated audio with its output. Existing brains remain valid.
+    fn announcement_for(
+        &self,
+        base: &str,
+        text: &str,
+        _device: &moli_core::DeviceId,
+    ) -> Option<Announcement> {
+        self.announcement_url(base, text)
+            .map(|url| Announcement { url, visual: None })
     }
 
     /// `text` in Moli's voice, whole: 16-bit mono samples and their rate,

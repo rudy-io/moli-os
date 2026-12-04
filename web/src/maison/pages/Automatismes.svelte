@@ -1,8 +1,9 @@
 <script>
   import { onMount } from 'svelte';
   import Icon from '../ui/Icon.svelte';
-  import Orb from '../moli/Orb.svelte';
+  import Mascot from '../moli/Mascot.svelte';
   import Editor from '../auto/Editor.svelte';
+  import Summary from '../auto/Summary.svelte';
   import { home, note, relative } from '../lib/home.svelte.js';
   import { api, asHuman, pending, liveRuns, CATALOG, CANCELLED } from '../lib/auto.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
@@ -77,7 +78,7 @@
         await api.enabled(a.id, false);
         note(t('automatismes.liste.coupe_note', { nom: a.name }));
       } else {
-        await asHuman(t('automatismes.activer_label', { nom: a.name }), () => api.approve(a.id, item.fingerprint));
+        await asHuman(t('automatismes.activer_label', { nom: a.name }), (pin) => api.approve(a.id, item.fingerprint, pin));
         // Home Assistant's original still runs until someone switches it off.
         note(a.author === 'import' ? t('automatismes.liste.tourne_import', { nom: a.name }) : t('automatismes.liste.tourne_note', { nom: a.name }));
       }
@@ -113,7 +114,7 @@
       <h3>{a.name}</h3>
       <button class="switch" class:on={item.live} onclick={() => toggle(item)} aria-label={item.live ? t('automatismes.liste.couper') : t('automatismes.liste.activer')} aria-pressed={item.live}><i></i></button>
     </div>
-    <p class="summary">{item.summary}</p>
+    <div class="summary"><Summary text={item.summary} folded toggle={false} /></div>
     <footer>
       <span class="pill {st}">{label}</span>
       {#if AUTHOR[a.author]}<span class="pill">{AUTHOR[a.author]}</span>{/if}
@@ -139,7 +140,7 @@
     </header>
 
     <form class="ask" onsubmit={(e) => (e.preventDefault(), draft())}>
-      <Orb size={46} state={drafting ? 'thinking' : 'idle'} />
+      <Mascot size={46} state={drafting ? 'thinking' : 'idle'} />
       <input bind:value={ask} placeholder={t('automatismes.liste.placeholder')} aria-label={t('automatismes.liste.decrire')} disabled={drafting} />
       <button disabled={!ask.trim() || drafting}>{drafting ? t('automatismes.moli_dessine') : t('automatismes.liste.creer')}</button>
     </form>

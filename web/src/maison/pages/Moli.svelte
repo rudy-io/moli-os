@@ -6,7 +6,7 @@
   import Thread from '../moli/Thread.svelte';
   import Composer from '../moli/Composer.svelte';
   import MoliCards from '../moli/MoliCards.svelte';
-  import Orb from '../moli/Orb.svelte';
+  import Mascot from '../moli/Mascot.svelte';
   import { talk } from '../lib/voice/conversation.svelte.js';
   import Icon from '../ui/Icon.svelte';
 
@@ -24,7 +24,7 @@
   });
 
   const focused = $derived(moli.focus != null ? moli.messages[moli.focus] : null);
-  const orbState = $derived(
+  const mascotPhase = $derived(
     talk.state !== 'off'
       ? talk.state
       : moli.voice === 'recording'
@@ -49,7 +49,7 @@
 <div class="moli-page" class:started={moli.messages.length}>
   {#if !moli.messages.length}
     <section class="hero">
-      <Orb size={132} state={orbState} level={talk.level} />
+      <Mascot size={132} state={mascotPhase} animated level={talk.level} />
       <p class="date">{date}</p>
       <h1>{t('moli.page.titre', { greeting: greeting(home.now) })}</h1>
       {#if moli.status && !moli.status.ready}
@@ -78,7 +78,7 @@
   {:else}
     <section class="talk">
       <header>
-        <Orb size={34} state={orbState} level={talk.level} />
+        <Mascot size={96} state={mascotPhase} animated level={talk.level} />
         <h1>Moli</h1>
         <button class="ghost" onclick={reset}>{t('moli.nouvelle')}</button>
       </header>
@@ -95,7 +95,7 @@
           {/key}
         {:else}
           <div class="empty">
-            <Orb size={64} state={orbState} level={talk.level} />
+            <Mascot size={64} state={mascotPhase} animated level={talk.level} />
             <p>{t('moli.page.vide')}</p>
           </div>
         {/if}
@@ -311,6 +311,13 @@
       background: none;
       box-shadow: none;
       overflow: visible;
+    }
+
+    .talk header {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--bg);
     }
 
     .talk header,

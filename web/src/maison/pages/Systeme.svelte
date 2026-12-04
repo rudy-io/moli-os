@@ -7,9 +7,14 @@
   import AssistantExchanges from '../ui/AssistantExchanges.svelte';
   import Rules from '../moli/Rules.svelte';
   import AlexaAccount from '../ui/AlexaAccount.svelte';
+  import EngieAccount from '../ui/EngieAccount.svelte';
   import DashboardCode from '../ui/DashboardCode.svelte';
+  import WallCard from '../ui/WallCard.svelte';
   import PeopleCard from '../ui/PeopleCard.svelte';
+  import CalendarCard from '../ui/CalendarCard.svelte';
   import { hub, home, hidden, watches } from '../lib/home.svelte.js';
+  import { airzonePresent } from '../lib/airzone.js';
+  import { somfyPresent } from '../lib/somfy-cloud.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
 
   // « Comment ça marche » : the system as it runs, drawn from /api/system and
@@ -98,7 +103,7 @@
   // ---- words ------------------------------------------------------------------
   // Driver kinds: their name and description are in the catalog
   // (systeme.pilotes.<kind>.nom / .desc); a kind not listed shows as it is.
-  const KINDS = ['z2m', 'zwave', 'hue', 'tuya', 'reolink', 'sonos', 'helpers', 'philips', 'frigate', 'bambu', 'tapo', 'shelly', 'igd', 'presence', 'telegram', 'phones', 'profile', 'izypower', 'solarman'];
+  const KINDS = ['z2m', 'zwave', 'rfxcom2mqtt', 'hue', 'tuya', 'reolink', 'sonos', 'helpers', 'philips', 'frigate', 'bambu', 'tapo', 'shelly', 'igd', 'presence', 'telegram', 'phones', 'profile', 'izypower', 'solarman'];
   const kindWord = (kind, part) => (KINDS.includes(kind) ? t(`systeme.pilotes.${kind}.${part}`) : null);
   const driverName = (d) => (d.kind === 'profile' ? d.instance.charAt(0).toUpperCase() + d.instance.slice(1) : (kindWord(d.kind, 'nom') ?? d.kind));
 
@@ -172,10 +177,25 @@
 
   <DashboardCode />
 
-  <section class="gateway-entry" aria-label={t('systeme.airzone.title')}>
-    <div><h2>{t('systeme.airzone.title')}</h2><p>{t('systeme.airzone.help')}</p></div>
-    <div class="gateway-links"><a href="#/airzone/installation">{t('airzone_gateways.manage')}<Icon name="chevron-right" size={18} /></a><a href="#/airzone/add">{t('systeme.airzone.add')}<Icon name="chevron-right" size={18} /></a></div>
-  </section>
+  <!-- In the Moli app on an Android tablet only. -->
+  <WallCard />
+
+  <!-- Only in a house with a calendar driver. -->
+  <CalendarCard />
+
+  <a class="somfy-entry" href="#/ajouter"><Icon name="plus" size={24} /><span><strong>{t('ajout.titre')}</strong><br />{t('ajout.entree')}</span><Icon name="chevron-right" size={20} /></a>
+
+  <!-- The full Airzone block only in a house with Airzone (as its menu entry);
+       elsewhere, one line to the gateways page, which still adds a first gateway
+       and finds a paused one. -->
+  {#if airzonePresent(hub.drivers)}
+    <section class="gateway-entry" aria-label={t('systeme.airzone.title')}>
+      <div><h2>{t('systeme.airzone.title')}</h2><p>{t('systeme.airzone.help')}</p></div>
+      <div class="gateway-links"><a href="#/airzone/installation">{t('airzone_gateways.manage')}<Icon name="chevron-right" size={18} /></a><a href="#/airzone/add">{t('systeme.airzone.add')}<Icon name="chevron-right" size={18} /></a></div>
+    </section>
+  {:else}
+    <a class="somfy-entry" href="#/airzone/installation"><Icon name="air-conditioner" size={24} /><span><strong>{t('airzone_gateways.title')}</strong><br />{t('systeme.airzone.entry')}</span><Icon name="chevron-right" size={20} /></a>
+  {/if}
 
   <AssistantSettings />
 
@@ -184,9 +204,14 @@
 
   <AlexaAccount />
 
+  <EngieAccount />
+
   <TuyaCloudKeys />
 
-  <a class="somfy-entry" href="#/somfy"><Icon name="shutter" size={24} /><span><strong>{t('systeme.somfy.page_title')}</strong><br />{t('systeme.somfy.entry')}</span><Icon name="chevron-right" size={20} /></a>
+  <!-- Only in a house with a TaHoma box (as its menu entry). -->
+  {#if somfyPresent(hub.drivers)}
+    <a class="somfy-entry" href="#/somfy"><Icon name="shutter" size={24} /><span><strong>{t('systeme.somfy.page_title')}</strong><br />{t('systeme.somfy.entry')}</span><Icon name="chevron-right" size={20} /></a>
+  {/if}
 
   <!-- Only where a host script measures Moli against a Home Assistant. -->
   {#if sys && last?.ha}

@@ -68,41 +68,72 @@ struct KnownApp {
     /// As letters and digits only, lowercase. Brands: the same in every language.
     names: &'static [&'static str],
     package: &'static str,
+    /// Other packages the same service uses on some TVs. An app installed by
+    /// the maker is a system app (`pm -3` does not list it): ADB finds it here.
+    aliases: &'static [&'static str],
+    /// The name shown for the app, in every language (a brand).
+    label: &'static str,
     /// The link Google TVs open it by: some refuse the store link
     /// (`market://launch?id=…`). YouTube's and Netflix's were tried on a real
     /// TV; Disney+'s and Prime Video's are Home Assistant's documented ones.
     web: Option<&'static str>,
 }
 
-const KNOWN_APPS: [KnownApp; 6] = [
+const KNOWN_APPS: [KnownApp; 7] = [
     KnownApp {
         names: &["netflix"],
         package: "com.netflix.ninja",
+        aliases: &[],
+        label: "Netflix",
         web: Some("https://www.netflix.com/title"),
     },
     KnownApp {
         names: &["youtube"],
         package: "com.google.android.youtube.tv",
+        aliases: &[
+            "com.google.android.youtube",
+            "com.google.android.youtube.tvunplugged",
+            "com.google.android.apps.youtube.tv",
+        ],
+        label: "YouTube",
         web: Some("https://www.youtube.com"),
     },
     KnownApp {
         names: &["disney", "disneyplus"],
         package: "com.disney.disneyplus",
+        aliases: &[],
+        label: "Disney+",
         web: Some("https://www.disneyplus.com"),
     },
     KnownApp {
         names: &["primevideo", "amazonprimevideo", "prime"],
         package: "com.amazon.amazonvideo.livingroom",
+        aliases: &[
+            "com.amazon.avod.thirdpartyclient",
+            "com.amazon.amazonvideo.livingroom.samsung",
+        ],
+        label: "Prime Video",
         web: Some("https://app.primevideo.com"),
     },
     KnownApp {
         names: &["jellyfin"],
         package: "org.jellyfin.androidtv",
+        aliases: &[],
+        label: "Jellyfin",
         web: None,
     },
     KnownApp {
         names: &["moonlight"],
         package: "com.limelight",
+        aliases: &[],
+        label: "Moonlight",
+        web: None,
+    },
+    KnownApp {
+        names: &["molotov"],
+        package: "tv.molotov.app",
+        aliases: &[],
+        label: "Molotov",
         web: None,
     },
 ];
@@ -114,9 +145,10 @@ fn known(target: &str) -> Option<&'static KnownApp> {
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect();
-    KNOWN_APPS
-        .iter()
-        .find(|a| a.package == target.trim() || a.names.contains(&key.as_str()))
+    KNOWN_APPS.iter().find(|a| {
+        let target = target.trim();
+        target == a.package || a.aliases.contains(&target) || a.names.contains(&key.as_str())
+    })
 }
 
 /// The package of an app named the way people say it (« Disney+ », « Prime
@@ -124,6 +156,50 @@ fn known(target: &str) -> Option<&'static KnownApp> {
 #[must_use]
 pub fn package_of(name: &str) -> Option<&'static str> {
     known(name).map(|a| a.package)
+}
+
+/// Whether ADB found a package of a known app on the TV: a maker's system app
+/// is not in `pm list packages -3`, but it is still one people can open.
+#[must_use]
+pub fn is_known_package(package: &str) -> bool {
+    KNOWN_APPS
+        .iter()
+        .any(|a| a.package == package || a.aliases.contains(&package))
+}
+
+/// The name to show for an installed package: a known app's own name, else
+/// the last part of its package (`org.example.playtv` → « Playtv »). Android
+/// does not give an app's label over ADB, so the package is the only word an
+/// unknown app has; that word is still what the `app` point opens.
+#[must_use]
+pub fn app_name(package: &str) -> String {
+    if let Some(app) = KNOWN_APPS
+        .iter()
+        .find(|a| a.package == package || a.aliases.contains(&package))
+    {
+        return app.label.to_owned();
+    }
+    let last = package.rsplit('.').next().unwrap_or(package);
+    let mut name = String::with_capacity(last.len());
+    let mut upper = true;
+    for c in last.chars() {
+        if c == '_' || c == '-' {
+            if !name.is_empty() {
+                name.push(' ');
+            }
+            upper = true;
+        } else if upper {
+            name.extend(c.to_uppercase());
+            upper = false;
+        } else {
+            name.push(c);
+        }
+    }
+    if name.is_empty() {
+        package.to_owned()
+    } else {
+        name
+    }
 }
 
 /// The links that open `target`, in the order to try: a link as it is; a
@@ -419,6 +495,15 @@ mod tests {
             Some("com.amazon.amazonvideo.livingroom")
         );
         assert_eq!(package_of("Une appli inconnue"), None);
+        assert_eq!(app_name("tv.molotov.app"), "Molotov");
+        assert_eq!(app_name("org.example.playtv"), "Playtv");
+        assert_eq!(app_name("org.example.some_app"), "Some App");
+        // A maker's YouTube or Prime Video is a system app with another name.
+        assert!(is_known_package("com.google.android.youtube"));
+        assert!(is_known_package("com.amazon.avod.thirdpartyclient"));
+        assert!(!is_known_package("com.android.settings"));
+        assert_eq!(app_name("com.amazon.avod.thirdpartyclient"), "Prime Video");
+        assert_eq!(package_of("YouTube"), Some("com.google.android.youtube.tv"));
         let launch = encode(
             &Order::Launch("market://launch?id=com.netflix.ninja".into()),
             (0, 0),
