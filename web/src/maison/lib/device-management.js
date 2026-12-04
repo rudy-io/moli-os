@@ -36,3 +36,9 @@ export async function setDeviceHidden(id, hidden, fetcher = globalThis.fetch) {
   return put(`/api/devices/${encodeURIComponent(id)}/visibility`, { hidden },
     (data) => object(data) && data.hidden === hidden, fetcher);
 }
+
+/** Switches a brick of the dashboard on or off for the whole house. */
+export async function setBrick(id, on, fetcher = globalThis.fetch) {
+  if (typeof id !== 'string' || !/^[a-z0-9_-]{1,32}$/.test(id) || typeof on !== 'boolean') return { ok: false, error: 'invalid' };
+  return put(`/api/bricks/${id}`, { on }, (data) => object(data) && data.on === on, fetcher);
+}

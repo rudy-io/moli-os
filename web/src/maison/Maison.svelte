@@ -33,7 +33,9 @@
   import { moli } from './lib/moli.svelte.js';
   import { airzonePresent } from './lib/airzone.js';
   import { somfyPresent } from './lib/somfy-cloud.js';
-  import { printersPresent, camerasUseful, readHidden, toggleHidden, menuTabs } from './lib/tabs.js';
+  import { printersPresent, camerasUseful, speakersPresent, salonUseful, outdoorUseful, readHidden, toggleHidden, menuTabs } from './lib/tabs.js';
+  import { withBricks, brickOf, brickOn } from './lib/bricks.js';
+  import { energy, refresh as readEnergy } from './lib/energy-live.svelte.js';
   import { mapUseful } from './lib/map-tab.js';
   import { isValve } from './lib/capabilities.js';
   import { scheduleSpec } from './lib/schedule.js';
@@ -60,7 +62,8 @@
   const NAV = [
     { path: '', label: 'commun.nav.accueil', icon: 'home' },
     { path: 'moli', name: 'Moli', orb: true },
-    { path: 'salon', label: 'commun.nav.salon', icon: 'remote' },
+    // The remote needs a television or a speaker chosen for the living room.
+    { path: 'salon', label: 'commun.nav.salon', icon: 'remote', shown: () => salonUseful(home.config) },
     { path: 'pieces', label: 'commun.nav.pieces', icon: 'light-group' },
     { path: 'somfy', label: 'systeme.somfy.page_title', icon: 'shutter', shown: () => somfyPresent(hub.drivers) },
     { path: 'airzone', label: 'airzone_ui.title', icon: 'air-conditioner', shown: () => airzonePresent(hub.drivers) },
@@ -70,19 +73,27 @@
     // A camera, or something for the Sécurité card that lives on the same page.
     { path: 'cameras', label: 'commun.nav.cameras', icon: 'cctv', shown: () => camerasUseful(hub.devices, hub.drivers, home.config) },
     { path: 'alarme', label: 'commun.nav.alarme', icon: 'shield', shown: () => Object.values(hub.devices).some(isAlarm) },
-    { path: 'parler', label: 'commun.nav.parler', icon: 'talk' },
-    { path: 'energie', label: 'commun.nav.energie', icon: 'bolt' },
+    { path: 'parler', label: 'commun.nav.parler', icon: 'talk', shown: () => speakersPresent(hub.devices) },
+    // No meter configured (the API answers 404): no empty page.
+    { path: 'energie', label: 'commun.nav.energie', icon: 'bolt', shown: () => !energy.missing },
     { path: 'pac', label: 'commun.nav.pac', icon: 'fire', shown: () => !!home.config?.heatpump?.device },
     { path: 'chauffage', label: 'commun.nav.chauffage', icon: 'fire', shown: () => Object.values(hub.devices).some((d) => ['heating', 'source'].includes(deviceKind(d)) || (isValve(d) && scheduleSpec(d))) },
     { path: 'impression', label: 'commun.nav.impression', icon: 'printer3d', shown: () => printersPresent(hub.devices) },
-    { path: 'dehors', label: 'commun.nav.dehors', icon: 'flower-outline' },
+    { path: 'dehors', label: 'commun.nav.dehors', icon: 'flower-outline', shown: () => outdoorUseful(hub.devices, home.config) },
     { path: 'automatismes', label: 'commun.nav.automatismes', icon: 'robot' },
     { path: 'infra', label: 'commun.nav.infra', icon: 'server' },
     // Only when something is watched: a house with nothing to watch sees no empty page.
     { path: 'parc', label: 'commun.nav.parc', icon: 'package', shown: () => Object.values(hub.devices).some((d) => !hidden(d.id) && watches(d)) },
   ];
-  // The tabs the house has something for; the menu keeps those this screen did not turn off.
-  const available = $derived(NAV.filter((item) => !item.shown || item.shown()));
+  // The tabs the house has something for and whose brick is on (home.json
+  // `bricks.off`, for every screen); the menu keeps those this screen did not turn off.
+  const present = $derived(NAV.filter((item) => !item.shown || item.shown()));
+  const available = $derived(withBricks(present, home.config));
+  // For the settings' bricks: which pages have something to show now.
+  $effect(() => {
+    home.present = present.map((item) => item.path);
+  });
+  const assistantOn = $derived(available.some((item) => item.path === 'moli'));
   let hiddenTabs = $state(readHidden(readPref('maison-onglets', null)));
   // Where the menu sits, its shape and its order: this screen's, else the house's (home.json `menu`).
   let menuSaved = $state(readSaved(readPref('maison-menu', null)));
@@ -161,6 +172,8 @@
 
   onMount(() => {
     start();
+    // Once: whether the house has meters, for the Énergie tab.
+    readEnergy();
     const media = matchMedia('(prefers-color-scheme: dark)');
     prefersDark = media.matches;
     const update = (e) => (prefersDark = e.matches);
@@ -212,6 +225,12 @@
   }
 
   const page = $derived(route.split('/')[0] ?? '');
+  // A page whose brick was switched off (an old link, another screen's
+  // choice): back home rather than a page the house turned away.
+  $effect(() => {
+    const brick = brickOf(page);
+    if (brick && !brickOn(brick, home.config)) location.hash = '#/';
+  });
 </script>
 
 <div class="maison" data-theme={theme} data-menu={menu.position} data-shape={menu.shape} style={look.style || undefined}>
@@ -331,14 +350,14 @@
     </footer>
   </main>
 
-  {#if page !== 'moli'}
+  {#if page !== 'moli' && assistantOn}
     <button class="orb" onclick={() => (moliOpen = true)} aria-label={t('commun.demander_moli')}>
       <Mascot size={38} state={moli.busy ? 'thinking' : 'idle'} />
       <span class="orb-text">{t('commun.demander_moli')}</span>
     </button>
   {/if}
 
-  {#if moliOpen}
+  {#if moliOpen && assistantOn}
     <MoliSheet onclose={() => (moliOpen = false)} />
   {/if}
 

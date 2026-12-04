@@ -34,6 +34,7 @@ mod whereabouts;
 pub use whereabouts::INSTANCE as PEOPLE_INSTANCE;
 pub mod airzone_setup;
 mod appli;
+mod bricks;
 pub mod device_setup;
 mod outside;
 mod phones;
@@ -188,6 +189,10 @@ fn device_routes() -> Router<Hub> {
         .route(
             "/api/devices/{id}/visibility",
             put(visibility::put).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/bricks/{id}",
+            put(bricks::put).layer(DefaultBodyLimit::max(256)),
         )
         .route("/api/devices/{id}/snapshot", get(rest::snapshot))
         .route("/api/devices/{id}/live", post(rest::live))
