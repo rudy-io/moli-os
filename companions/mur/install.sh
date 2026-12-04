@@ -35,6 +35,17 @@ else
     sudo tee /etc/moli-mur.conf >/dev/null
 fi
 
+echo "== Navigateur : ni traduction, ni mots de passe, ni compte (règles imposées)"
+sudo mkdir -p /etc/chromium/policies/managed
+printf '%s\n' '{' \
+  '  "TranslateEnabled": false,' \
+  '  "PasswordManagerEnabled": false,' \
+  '  "AutofillAddressEnabled": false,' \
+  '  "BrowserSignin": 0,' \
+  '  "DefaultBrowserSettingEnabled": false,' \
+  '  "MetricsReportingEnabled": false' \
+  '}' | sudo tee /etc/chromium/policies/managed/moli-mur.json >/dev/null
+
 echo "== Programmes"
 sudo install -m 0755 "$here/moli-mur-session" /usr/local/bin/moli-mur-session
 sudo install -m 0755 "$here/moli-mur-light" /usr/local/bin/moli-mur-light

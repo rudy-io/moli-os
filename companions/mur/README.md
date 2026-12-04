@@ -23,8 +23,10 @@ Ce que fait l'installation :
 - Un moniteur tactile HDMI dont le tactile passe par un câble USB (c'est le cas de presque
   tous : le Pi le voit comme une souris à plusieurs doigts). Pour essayer, n'importe quel
   écran HDMI et une souris USB font l'affaire.
-- Câbles : micro-HDMI vers HDMI (Pi 4 et 5), USB-A vers le port tactile de l'écran,
-  alimentation officielle du Pi.
+- Câbles : micro-HDMI vers HDMI (Pi 4 et 5), USB-A vers le port tactile de l'écran.
+- **L'alimentation officielle du Pi** (5,1 V 3 A pour un Pi 4). Un chargeur de téléphone ne
+  suffit pas : le Pi manque de tension dès que le navigateur travaille, ralentit, et peut
+  redémarrer en pleine installation (`vcgencmd get_throttled` différent de `0x0`).
 
 ## Installer
 
@@ -40,6 +42,10 @@ Ce que fait l'installation :
 
 3. Au redémarrage, Moli s'ouvre en plein écran. Une session SSH reste une console normale.
 
+Si le Pi ne rejoint pas le Wi-Fi au premier démarrage, le brancher un moment en Ethernet et
+créer la connexion avec `sudo nmcli device wifi connect <réseau> --ask`. Sur Raspberry Pi OS
+Trixie, un fichier `network-config` écrit à la main sur la carte est lu mais pas appliqué.
+
 Relancer `install.sh` met l'installation à jour ; l'adresse donnée remplace l'ancienne.
 
 ## Réglages
@@ -51,11 +57,13 @@ jour et de nuit et leurs heures. La luminosité est relue toutes les 5 minutes
 
 ## Vérifié, et ce qui ne l'est pas encore
 
-- Vérifié : `install.sh` jusqu'au bout dans un Debian 13 neuf (paquets, réglages, relance,
-  passage jour/nuit de la luminosité, avec `systemctl` et `ddcutil` simulés) ; shellcheck.
-- Pas encore vérifié sur un vrai Pi : la session graphique, le tactile, la rotation, le
-  DDC/CI par le HDMI du Pi, le curseur (il peut rester visible tant qu'aucune souris ne
-  bouge).
+- Vérifié sur un Raspberry Pi 4 (4 Go, Raspberry Pi OS Lite Trixie 64 bits) : installation
+  et relance, démarrage automatique, Moli en plein écran en 1080p (capture de l'écran avec
+  `grim`), navigateur relancé après fermeture, pas de proposition de traduction, minuteur de
+  luminosité actif. Aussi dans un Debian 13 neuf (passage jour/nuit de la luminosité, avec
+  `ddcutil` simulé) ; shellcheck.
+- Pas encore vérifié : le tactile, la rotation, le DDC/CI par le HDMI du Pi, le curseur (il
+  peut rester visible tant qu'aucune souris ne bouge).
 
 ## Ce qui vient
 

@@ -26,10 +26,16 @@ ssh <user>@moli-mur.local 'sh ~/mur/install.sh http://<moli-server>:8790 && sudo
 **Settings**: `/etc/moli-mur.conf` (Moli address, `ROTATION`, day and night brightness and
 hours), applied at next boot; brightness is re-read every 5 minutes.
 
-**Verified**: `install.sh` end to end in a fresh Debian 13 (packages, settings, re-run,
-day/night brightness switch, with `systemctl` and `ddcutil` stubbed); shellcheck. **Not yet
-verified on a real Pi**: the graphical session, touch, rotation, DDC/CI over the Pi's HDMI,
-the cursor.
+**Power**: use the official Pi power supply (5.1 V 3 A for a Pi 4). A phone charger
+under-volts as soon as the browser works and can reboot the Pi mid-install. If the Pi does
+not join Wi-Fi on first boot, plug Ethernet and run `sudo nmcli device wifi connect <ssid>
+--ask`: on Raspberry Pi OS Trixie a hand-written `network-config` is read but not applied.
+
+**Verified** on a Raspberry Pi 4 (4 GB, Raspberry Pi OS Lite Trixie 64-bit): install and
+re-run, autostart, Moli full screen at 1080p (screen captured with `grim`), browser reopened
+after closing, no translate prompt, brightness timer active; also in a fresh Debian 13
+(day/night switch with `ddcutil` stubbed); shellcheck. **Not yet verified**: touch,
+rotation, DDC/CI over the Pi's HDMI, the cursor.
 
 **Next** (in the dashboard, so for Android tablets too): a "Wall" page readable from across
 the room (family day, week and month, a colour per person, weather, groceries); online
