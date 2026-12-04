@@ -3,6 +3,7 @@
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
   import { pointOf, canWrite, numericRange, quantize } from '../lib/capabilities.js';
+  import HomeTheater from './HomeTheater.svelte';
 
   /** A speaker (Sonos…): what plays, play/pause, volume, mute, and the
    *  level an announcement is said at when the speaker lets it be set.
@@ -36,6 +37,7 @@
       act(`${id}/${key}`, next, t(key === 'volume' ? 'salon.volume' : 'salon.enceinte.volume_annonce'));
     }
   }
+  const theater = $derived(d?.points?.some((p) => p.key === 'audio_format'));
 </script>
 
 <section class="card sound">
@@ -100,6 +102,7 @@
       <b class="num">{num(draggingAnnounce ?? announceVolume)}</b>
     </label>
   {/if}
+  {#if theater}<HomeTheater {id} />{/if}
 </section>
 
 <style>

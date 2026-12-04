@@ -993,6 +993,11 @@ impl Hub {
                 name = name
             ));
         }
+        // A value the house marked as a person's only (`protected_points`):
+        // the same, for the outlet behind a computer or a freezer.
+        if agent && self.0.opts.guard.protects_point(point.as_str()) {
+            return Verdict::Approval(moli_i18n::tr!("serveur.garde.point_protege"));
+        }
         let rooms = point
             .split()
             .map(|(device, _)| self.rooms_of(&device))
@@ -2909,6 +2914,12 @@ impl Hub {
         }
         (guard.protect_unassigned && rooms.is_empty())
             .then(|| moli_i18n::tr!("serveur.garde.appareil_sans_piece"))
+    }
+
+    /// Whether the device answers, as its driver last said (`None`: it never said).
+    #[must_use]
+    pub fn online(&self, device: &DeviceId) -> Option<bool> {
+        self.read().availability.get(device).copied()
     }
 
     pub(crate) fn device_ids_of(&self, instance: &InstanceId) -> Vec<DeviceId> {

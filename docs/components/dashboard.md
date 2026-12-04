@@ -115,7 +115,7 @@ telles que les appareils les nomment).
   "rooms": [{ "name": "Chambre des enfants", "icon": "bed-outline", "aliases": ["Chambre 2"] }],
   "favorites": {
     "lights":  [{ "id": "hue:…", "name": "Salon", "icon": "sofa-outline" }],
-    "climate": [{ "id": "clim-salon:…", "name": "Salon" }],
+    "climate": [{ "id": "clim-salon:…", "name": "Salon", "sensor": "z2m:…/temperature", "setpoint": "maison:cible_salon/value" }],
     "switches": [{ "point": "tuya:…/switch_1", "name": "Appareil photo", "icon": "camera" }],
     "cameras": [{ "id": "reolink:…", "name": "Sonnette", "refresh": 10 }, { "id": "reolink:…", "name": "Allée", "refresh": 60, "battery": true }]
   },
@@ -130,6 +130,13 @@ telles que les appareils les nomment).
 }
 ```
 
+- `favorites.climate[].sensor` / `setpoint` (facultatifs) : une clim mesure l'air à sa sortie, en
+  haut du mur ; en chauffage elle lit plusieurs degrés de trop. `sensor` = un thermomètre de la
+  pièce (point `appareil/clé`) : la carte affiche sa valeur (celle de la clim si le relevé a plus
+  de 30 min) et, en petit, ce que mesure la clim (et sa consigne si `setpoint` est donné).
+  `setpoint` = le point qui tient la **cible de la pièce** (un thermostat de Moli, une aide qu'un
+  automatisme suit) : le cadran et − / + règlent cette cible, dans ses bornes et son unité, et
+  plus la consigne de la clim. La même carte sur l'Accueil, dans les pièces et dans Moli.
 - `favorites.switches` (facultatif) : les interrupteurs dont la maison se sert le plus (une prise,
   une sortie de multiprise), en haut de l'Accueil, juste sous le ciel : un appui allume ou éteint
   le point (`point` = `<appareil>/<clé>`, valeur vrai/faux), la pastille est colorée quand il est

@@ -1172,6 +1172,23 @@ host = "192.168.1.x"
 
 ## `sonos` : enceintes Sonos (`crates/moli-sonos`)
 
+- **Home cinéma** : une barre qui expose le service UPnP `HTControl` garde sa carte unique,
+  avec ses satellites associés. Les réglages disponibles sont sondés sans écriture en arrière-plan :
+  `surround_enabled`, `surround_tv` et `surround_music` (-15 à +15),
+  `surround_music_mode` (`ambient` / `full`), `night_mode`, `speech_enhancement`,
+  `bass` et `treble` (-10 à +10), `loudness`. Les commandes passent par la garde et le journal.
+  `audio_format`, `surround_left`, `surround_right`, `trueplay_available` et `trueplay_enabled`
+  sont en lecture seule. Les satellites indiquent une **association**, pas une preuve de
+  présence réseau. Un échec de lecture donne une valeur inconnue, jamais un faux arrêt.
+  Ces réglages sont relus toutes les 15 s, indépendamment de la lecture courante et des commandes ;
+  une lecture commencée avant une écriture ne peut pas écraser celle-ci.
+  Une lecture initiale échouée est retentée aux cycles suivants ; le lecteur reste disponible
+  pendant cette découverte. Une valeur inconnue apparaît explicitement dans les commandes.
+  La carte distingue télévision, musique et égaliseur. `full` ne concerne ni la télévision
+  ni la musique Dolby Atmos ; aucun réglage ne prétend recopier les dialogues TV à l'arrière.
+  Le calibrage Trueplay reste dans l'application Sonos. `night_mode` réduit la dynamique du son,
+  alors que `quiet` coupe uniquement les annonces de Moli.
+
 - **Couvre** : un lecteur Sonos par instance.
 - **Protocole** : UPnP/SOAP en HTTP local, port **1400** (`AVTransport`, `RenderingControl`). Description lue sur `/xml/device_description.xml`. Interrogation toutes les 2 s (4 appels SOAP).
 - **Configuration** : `host` seul (pas de découverte SSDP).
@@ -1847,13 +1864,20 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 - **Couvre** : la présence de chaque personne d'après le Wi-Fi de son téléphone, en local
   (sans appli ni cloud), comme les trackers `ping`/`nmap` de HA.
 - **Protocole** : toutes les `every` s (60), un datagramme UDP vers chaque adresse du réseau
-  (`network`, /24 à /30), puis lecture de `/proc/net/arp` (table des voisins de l'hôte :
+  (`network`, /24 à /30), sur le port 9 et sur le port Bonjour (5353, auquel un iPhone en
+  veille répond encore), puis lecture de `/proc/net/arp` (table des voisins de l'hôte :
   Moli est en réseau `host`) ; présent dès qu'une adresse Wi-Fi de la personne répond, absent
   après `away_after` min (10) sans signe. Rien n'est déclaré absent pendant ce délai au
   démarrage.
 - **Configuration** : `[[driver.options.person]]` avec `id`, `name`, `macs` (adresses Wi-Fi
   des téléphones ; iPhone : adresse privée « Fixe » pour le réseau de la maison).
 - **Points** : `home` (binaire, sémantique occupation), lecture seule.
+- **Le réseau a le dernier mot** : quand l'`id` d'une personne est aussi celui d'une personne
+  du carnet (`personnes:<id>`), `personnes:<id>/home` est vrai tant que ce pilote la voit sur le
+  réseau, quoi que dise la dernière position d'un téléphone muet (en veille, il n'envoie plus
+  rien mais reste sur le Wi-Fi). Absente seulement quand ses téléphones le disent **et** que le
+  réseau ne la voit plus. Le point `personnes:<id>/source` dit ce qui a décidé (`wifi` ou
+  `telephone`).
 - **Machines** : `[[driver.options.machine]]` avec `id`, `name`, `ip` (sur le réseau déclaré) : appareil « Machine » (`description` = son adresse), point `online` (allumée tant qu'elle répond, éteinte après deux relevés sans réponse). C'est l'équivalent de l'intégration `ping` de HA pour un ordinateur.
 
 ## `esphome` : satellites vocaux et appareils ESPHome (`crates/moli-esphome`)

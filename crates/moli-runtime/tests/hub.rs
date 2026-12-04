@@ -655,6 +655,7 @@ fn guarded_hub() -> HubOptions {
         guard: moli_runtime::guard::GuardPolicy {
             protected_rooms: vec!["Chambre".into()],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: None,
             protect_unassigned: false,
             dashboard: moli_runtime::guard::Dashboard::Trusted,
@@ -841,6 +842,50 @@ async fn stopping_a_machine_is_a_humans_call_in_any_room() {
         .unwrap();
 }
 
+/// A value the house protects (the outlet behind a computer) is a person's
+/// only, whatever the room, even for the dashboard without a code; the
+/// device's other values stay free.
+#[tokio::test]
+async fn a_protected_point_is_held_for_everyone_but_a_person() {
+    let (hub, _cancel) = start_with(HubOptions {
+        guard: moli_runtime::guard::GuardPolicy {
+            protected_points: vec!["fake:plug1/state".into()],
+            ..Default::default()
+        },
+        ..HubOptions::default()
+    })
+    .await;
+    let off = Value::Bool(false);
+    for origin in [
+        Origin::Household,
+        Origin::Api,
+        Origin::Mcp,
+        Origin::Cli,
+        Origin::Assistant,
+    ] {
+        assert!(
+            hub.would_hold(&point("state"), Some(&off), origin)
+                .is_some(),
+            "{origin:?}"
+        );
+        assert!(
+            hub.would_hold(&point("power"), Some(&off), origin)
+                .is_none(),
+            "{origin:?}"
+        );
+    }
+    assert!(
+        hub.would_hold(&point("state"), Some(&off), Origin::Ui)
+            .is_none()
+    );
+    // Held, not sent: the plug keeps its state.
+    let before = hub.state(&point("state")).map(|s| s.value);
+    let _ = hub
+        .command(&point("state"), Value::Bool(true), Origin::Assistant, None)
+        .await;
+    assert_eq!(hub.state(&point("state")).map(|s| s.value), before);
+}
+
 #[tokio::test]
 async fn unguarded_rooms_are_free() {
     let (hub, _cancel) = start_with(guarded_hub()).await;
@@ -998,6 +1043,7 @@ async fn groups_are_guarded_by_their_members_rooms_and_lost_rooms_are_reported()
             // Typed without the accent, plus a room no device is in.
             protected_rooms: vec!["chambre a  coucher".into(), "Bureau".into()],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: None,
             protect_unassigned: false,
             dashboard: moli_runtime::guard::Dashboard::Trusted,
@@ -1554,6 +1600,7 @@ fn quiet_all_day() -> HubOptions {
         guard: moli_runtime::guard::GuardPolicy {
             protected_rooms: vec![],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: Some(
                 moli_runtime::guard::QuietHours::parse("00:00", "00:00", "Europe/Paris", vec![])
                     .unwrap(),

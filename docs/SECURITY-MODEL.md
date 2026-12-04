@@ -114,9 +114,9 @@ tests de modes dans `crates/moli-os/src/managed_airzone/tests/modes.rs` ;
 `legacy_restore_clears_newer_airzone_registry_but_preserves_unrelated_omissions` dans
 `crates/moli-os/src/backup.rs`.
 
-### Garde : le code à chaque fois, ce que les agents peuvent
+### Garde : le code à chaque fois, ce que les agents peuvent, les valeurs protégées
 
-Deux règles de `[guard]`, écrites par une personne dans le fichier, jamais par un agent :
+Trois règles de `[guard]`, écrites par une personne dans le fichier, jamais par un agent :
 
 - `[[guard.code_each_time]]` (point + valeurs, toutes si aucune) : cet ordre attend le code
   tapé pour lui, même d'une personne dont la session est ouverte (désarmer l'alarme). Il reste
@@ -134,6 +134,13 @@ Deux règles de `[guard]`, écrites par une personne dans le fichier, jamais par
   toujours, et une valeur non listée attend une personne comme avant. Donc sans effet avec
   `dashboard = "pin"` (tout ordre y attend le code), ni avec `protect_unassigned` pour un
   appareil sans pièce.
+- `protected_points = ["<appareil>/<clé>"]` : une seule valeur d'un appareil (la prise d'une
+  multiprise derrière un ordinateur ou un congélateur) attend une personne, quelle que soit la
+  pièce, pour toute origine sauf une session (`ui`), la maison (`system`) et un automatisme
+  validé ; le tableau de bord sans code attend aussi. Les autres valeurs de l'appareil restent
+  libres. Une entrée mal formée (sans `/`) empêche le démarrage plutôt que de ne rien protéger.
+  Preuve : `a_protected_point_is_held_for_everyone_but_a_person` dans
+  `crates/moli-runtime/tests/hub.rs`.
 
 Sans ces sections, rien ne change. Preuves : `some_orders_want_the_code_each_time_even_from_a_session`,
 `the_house_s_own_orders_and_toggles_want_the_code_each_time_too` et

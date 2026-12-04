@@ -1299,5 +1299,20 @@
   "pilotes.calendar.prochain_jours": "Next event: in (days)",
   "pilotes.calendar.lecture_seule": "the calendar can only be read",
   "pilotes.calendar.fichier_absent": "Calendar \"{nom}\": the file {fichier} is not there ({erreur}): put it in the data folder",
-  "pilotes.calendar.fichier_illisible": "Calendar \"{nom}\": the file {fichier} cannot be read ({erreur})"
+  "pilotes.calendar.fichier_illisible": "Calendar \"{nom}\": the file {fichier} cannot be read ({erreur})",
+  "pilotes.sonos.surround_enabled": "Surround speakers",
+  "pilotes.sonos.surround_tv": "Rear level · TV",
+  "pilotes.sonos.surround_music": "Rear level · music",
+  "pilotes.sonos.surround_music_mode": "Rear music playback",
+  "pilotes.sonos.night_mode": "Night sound",
+  "pilotes.sonos.speech_enhancement": "Clearer dialogue",
+  "pilotes.sonos.bass": "Bass",
+  "pilotes.sonos.treble": "Treble",
+  "pilotes.sonos.loudness": "Loudness · fuller sound at low volume",
+  "pilotes.sonos.audio_format": "Incoming audio format",
+  "pilotes.sonos.surround_left": "Rear left",
+  "pilotes.sonos.surround_right": "Rear right",
+  "pilotes.sonos.trueplay_available": "Trueplay calibration available",
+  "pilotes.sonos.trueplay_enabled": "Trueplay enabled",
+  "pilotes.sonos.reglage_invalide": "Invalid Sonos tuning value"
 }

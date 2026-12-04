@@ -128,6 +128,8 @@ un humain.**
 - `protected_devices` : la même règle pour un appareil précis, quelle que soit sa pièce (la
   prise qui alimente la box), sur tous ses points. Un automatisme validé par un humain reste
   obéi ; son éditeur signale l'appareil.
+- `protected_points` : la même règle pour une seule valeur (`"<appareil>/<clé>"`) : la prise
+  d'une multiprise derrière un ordinateur ou un congélateur, sans protéger ses voisines.
 - `quiet_hours` : une plage horaire (par exemple 21 h → 7 h 30, fuseau de la config), pour
   toutes les pièces ou celles listées dans `rooms`.
 - **Commandes de machine** (sémantique `control` : mettre en pause ou annuler une impression

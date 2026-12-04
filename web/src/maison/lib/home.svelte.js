@@ -68,6 +68,9 @@ export async function reloadLayout() {
 }
 
 export function note(text, tone = 'info') {
+  // The same words already on screen: once is enough (fifteen volume presses
+  // that all fail must not stack fifteen banners).
+  if (home.notes.some((n) => n.text === text && n.tone === tone)) return;
   const id = Date.now() + Math.random();
   home.notes = [...home.notes, { id, text, tone }];
   setTimeout(() => (home.notes = home.notes.filter((n) => n.id !== id)), 4500);
@@ -442,7 +445,9 @@ export async function act(point, val, label) {
       home.held = { id: body.pending, point, reason: body.reason, label };
       return 'held';
     }
-    if (!res.ok) throw new Error(body.error ?? res.statusText);
+    // Never an empty message: a relay's own error page has no `error`, and
+    // over HTTP/2 no status text either.
+    if (!res.ok) throw new Error(body.error || res.statusText || `HTTP ${res.status}`);
     setTimeout(() => {
       if (hub.pending[point] === val) delete hub.pending[point];
     }, 8000);

@@ -198,6 +198,22 @@ pub struct MeterConfig {
     /// hour is filed as it is, never spread over the time of the report.
     #[serde(default)]
     pub history: bool,
+    /// A plug feeding two things, one of them only sometimes at work (a 3D
+    /// printer next to a computer): this meter, on the same point as the
+    /// meter `of`, takes what the plug draws above « just before » while
+    /// `while` is on; `of` keeps the rest. Both are shown « ≈ ».
+    #[serde(default)]
+    pub share: Option<Share>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Share {
+    /// The meter that keeps the rest (same point, `integrate`).
+    pub of: String,
+    /// A yes/no point: the second thing is at work (a printer's `printing`).
+    #[serde(rename = "while")]
+    pub when: String,
 }
 
 impl MeterConfig {
@@ -273,6 +289,41 @@ pub enum Reset {
 }
 
 impl Config {
+    /// A meter that shares its plug with another (`share`, either side).
+    #[must_use]
+    pub fn shares_a_plug(&self, meter: &MeterConfig) -> bool {
+        meter.share.is_some()
+            || self
+                .meters
+                .iter()
+                .any(|o| o.share.as_ref().is_some_and(|s| s.of == meter.id))
+    }
+
+    fn check_share(&self, m: &MeterConfig) -> Result<(), String> {
+        let Some(share) = &m.share else {
+            return Ok(());
+        };
+        check_point(&share.when).map_err(|e| format!("meter {:?}: while {e}", m.id))?;
+        let fits = self
+            .meters
+            .iter()
+            .find(|o| o.id == share.of)
+            .is_some_and(|o| {
+                o.id != m.id && o.point == m.point && o.integrate && o.share.is_none()
+            });
+        let taken = self
+            .meters
+            .iter()
+            .any(|o| o.id != m.id && o.share.as_ref().is_some_and(|s| s.of == share.of));
+        if m.role != Role::Appliance || !m.integrate || m.power.is_some() || !fits || taken {
+            return Err(format!(
+                "meter {:?}: `share` is for an integrated appliance, `of` naming another integrated meter on the same point, shared by no one else",
+                m.id
+            ));
+        }
+        Ok(())
+    }
+
     pub fn check(&self) -> Result<(), String> {
         TimeZone::get(&self.timezone).map_err(|e| format!("timezone {:?}: {e}", self.timezone))?;
         let mut ids = HashSet::new();
@@ -332,6 +383,7 @@ impl Config {
             }
             check_history(m)?;
             check_meter_price(m)?;
+            self.check_share(m)?;
         }
         let mut load_ids = HashSet::new();
         for load in &self.loads {
@@ -588,6 +640,42 @@ mod tests {
             format!("{charge}power = \"bms:b/power\"\n{discharge}power = \"bms:b/power\"\n");
         assert!(parse(&signed).is_err());
         parse(&signed.replacen("bms:b/power", "bms:b/power_in", 1)).unwrap();
+    }
+
+    #[test]
+    fn a_share_names_another_meter_on_the_same_plug() {
+        let pc = "[[meter]]\nid = \"pc\"\nname = \"PC\"\npoint = \"tuya:strip/cur_power\"\nrole = \"appliance\"\nintegrate = true\n";
+        let printer = "[[meter]]\nid = \"u1\"\nname = \"U1\"\npoint = \"tuya:strip/cur_power\"\nrole = \"appliance\"\nintegrate = true\nshare = { of = \"pc\", while = \"imprimante:u1/printing\" }\n";
+        parse(&format!("{pc}{printer}")).unwrap();
+        assert!(parse(&format!("{pc}{}", printer.replace("\"pc\",", "\"nope\","))).is_err());
+        assert!(
+            parse(&format!(
+                "{pc}{}",
+                printer.replace("of = \"pc\"", "of = \"u1\"")
+            ))
+            .is_err(),
+            "itself"
+        );
+        assert!(
+            parse(&format!(
+                "{pc}{}",
+                printer.replace("tuya:strip/cur_power", "tuya:other/cur_power")
+            ))
+            .is_err()
+        );
+        assert!(
+            parse(&format!(
+                "{pc}{}",
+                printer.replace("integrate = true\n", "")
+            ))
+            .is_err()
+        );
+        assert!(parse(&format!("{pc}{}", printer.replace("imprimante:u1/", ""))).is_err());
+        let second = printer.replace("\"u1\"", "\"cam\"");
+        assert!(
+            parse(&format!("{pc}{printer}{second}")).is_err(),
+            "shared twice"
+        );
     }
 
     #[test]

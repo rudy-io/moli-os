@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use moli_automation::{
     Actor, Author, Automation, AutomationError, Automations, Config, Graph, Mode, RunStatus, Step,
-    Writer,
+    StepStatus, Writer,
 };
 use moli_core::{
     Access, Device, Event, InstanceId, Kind, Origin, PointId, PointSpec, Semantic, Value,
@@ -66,6 +66,90 @@ fn onoff(key: &str) -> PointSpec {
         unit: None,
         semantic: Semantic::OnOff,
     }
+}
+
+/// A heater (target, measured temperature) and the household's settings: a
+/// comfort temperature, a word, a setting without value.
+fn heating(ctx: &mut DriverCtx) {
+    let number = |key: &str, write: bool| PointSpec {
+        key: key.into(),
+        label: key.into(),
+        kind: Kind::Numeric {
+            min: Some(5.0),
+            max: Some(30.0),
+            step: Some(0.5),
+        },
+        access: Access { read: true, write },
+        unit: None,
+        semantic: Semantic::Other,
+    };
+    let heater = ctx.device_id("heater");
+    ctx.upsert_device(Device {
+        id: heater.clone(),
+        instance: ctx.instance().clone(),
+        native_name: "heater".into(),
+        manufacturer: None,
+        model: None,
+        description: None,
+        native_room: None,
+        members: Vec::new(),
+        points: vec![number("target", true), number("temperature", false)],
+    });
+    ctx.set_state(&heater, "target", Value::Float(18.0));
+    ctx.set_state(&heater, "temperature", Value::Float(19.0));
+    let settings = ctx.device_id("settings");
+    ctx.upsert_device(Device {
+        id: settings.clone(),
+        instance: ctx.instance().clone(),
+        native_name: "settings".into(),
+        manufacturer: None,
+        model: None,
+        description: None,
+        native_room: None,
+        members: Vec::new(),
+        points: vec![
+            PointSpec {
+                label: "Comfort".into(),
+                ..number("comfort", true)
+            },
+            PointSpec {
+                kind: Kind::Text,
+                ..number("word", true)
+            },
+            number("empty", true),
+        ],
+    });
+    ctx.set_state(&settings, "comfort", Value::Float(21.5));
+    ctx.set_state(&settings, "word", Value::Text("warm".into()));
+    // A thermometer that stopped answering (its last value stays), and a lock.
+    let away = ctx.device_id("away");
+    ctx.upsert_device(Device {
+        id: away.clone(),
+        instance: ctx.instance().clone(),
+        native_name: "away".into(),
+        manufacturer: None,
+        model: None,
+        description: None,
+        native_room: None,
+        members: Vec::new(),
+        points: vec![number("value", false)],
+    });
+    ctx.set_state(&away, "value", Value::Float(20.0));
+    ctx.set_availability(&away, false);
+    ctx.upsert_device(Device {
+        id: ctx.device_id("lock"),
+        instance: ctx.instance().clone(),
+        native_name: "lock".into(),
+        manufacturer: None,
+        model: None,
+        description: None,
+        native_room: None,
+        members: Vec::new(),
+        points: vec![PointSpec {
+            kind: Kind::Text,
+            ..number("code", true)
+        }],
+    });
 }
 
 impl Driver for Fake {
@@ -134,6 +218,7 @@ impl Driver for Fake {
                     semantic: Semantic::Other,
                 }],
             });
+            heating(ctx);
             ctx.ready();
             while let Some(cmd) = ctx.next_command().await {
                 if &*cmd.key == "press" {
@@ -1041,6 +1126,381 @@ async fn said_aloud_through_every_speaker() {
     assert_eq!(
         hub.state(&said).map(|s| s.value),
         Some(Value::Text("Quelqu'un est à la porte".into()))
+    );
+}
+
+async fn target_is(hub: &Hub, wanted: f64) -> bool {
+    for _ in 0..100 {
+        if hub
+            .state(&PointId::from("fake:heater/target"))
+            .and_then(|s| s.value.as_f64())
+            .is_some_and(|t| (t - wanted).abs() < 1e-9)
+        {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+/// Below the comfort setting by a degree, heat to the comfort setting.
+fn heat_to_comfort() -> serde_json::Value {
+    serde_json::json!({
+        "nodes": [
+            { "id": "t", "type": "manual" },
+            { "id": "c", "type": "if", "rules": [{
+                "kind": "state", "point": "fake:heater/temperature", "op": "lt",
+                "value": { "from": "fake:settings/comfort", "add": -1 }
+            }] },
+            { "id": "s", "type": "set", "point": "fake:heater/target",
+              "value": { "from": "fake:settings/comfort" } }
+        ],
+        "edges": [{ "from": "t", "to": "c" }, { "from": "c", "port": "yes", "to": "s" }]
+    })
+}
+
+#[tokio::test]
+async fn a_value_read_from_a_setting_follows_it() {
+    let (hub, autos, _c) = setup().await;
+    let a = approved(&autos, heat_to_comfort()).await;
+    let check = autos.check(&a.graph);
+    assert!(check.ok(), "{:?}", check.problems);
+    assert!(
+        check.summary.contains("« Comfort » de settings − 1"),
+        "{}",
+        check.summary
+    );
+
+    let dry = autos.run_now(&a.id, true, None, HUMAN).await.unwrap();
+    let said = dry.steps.iter().find(|s| s.node == "s").unwrap();
+    assert_eq!(said.detail.as_deref(), Some("→ 21,5 (Comfort)"));
+
+    autos
+        .run_now(&a.id, false, Some(&a.fingerprint()), HUMAN)
+        .await
+        .unwrap();
+    assert!(
+        target_is(&hub, 21.5).await,
+        "the setting, read when it runs"
+    );
+
+    // The household turns the setting up: same automation, new value.
+    hub.command(
+        &PointId::from("fake:settings/comfort"),
+        Value::Float(22.0),
+        Origin::Api,
+        None,
+    )
+    .await
+    .unwrap();
+    autos
+        .run_now(&a.id, false, Some(&a.fingerprint()), HUMAN)
+        .await
+        .unwrap();
+    assert!(target_is(&hub, 22.0).await);
+
+    // Warm enough (19 is not below 18 − 1): the rule reads the setting too.
+    hub.command(
+        &PointId::from("fake:settings/comfort"),
+        Value::Float(18.0),
+        Origin::Api,
+        None,
+    )
+    .await
+    .unwrap();
+    let run = autos.run_now(&a.id, true, None, HUMAN).await.unwrap();
+    assert!(run.steps.iter().all(|s| s.node != "s"), "{:?}", run.steps);
+}
+
+#[tokio::test]
+async fn a_setting_without_value_fails_the_step() {
+    let (hub, autos, _c) = setup().await;
+    let a = approved(
+        &autos,
+        serde_json::json!({
+            "nodes": [
+                { "id": "t", "type": "manual" },
+                { "id": "s", "type": "set", "point": "fake:heater/target",
+                  "value": { "from": "fake:settings/empty" } }
+            ],
+            "edges": [{ "from": "t", "to": "s" }]
+        }),
+    )
+    .await;
+    let run = autos
+        .run_now(&a.id, false, Some(&a.fingerprint()), HUMAN)
+        .await
+        .unwrap();
+    let mut status = run.status;
+    for _ in 0..100 {
+        if status != RunStatus::Running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        status = autos.runs(Some(&a.id), 1)[0].status;
+    }
+    assert_eq!(status, RunStatus::Failed, "never a guessed value");
+    assert_eq!(
+        hub.state(&PointId::from("fake:heater/target"))
+            .map(|s| s.value),
+        Some(Value::Float(18.0))
+    );
+}
+
+/// A thermostat setting on its own gateway: read at start when `sample` is
+/// given, otherwise only declared (its value is then the one restored from
+/// the cache) until `later` is notified.
+#[derive(Debug)]
+struct Thermostat {
+    sample: Option<f64>,
+    later: Option<(Arc<tokio::sync::Notify>, f64)>,
+}
+
+impl Driver for Thermostat {
+    fn kind(&self) -> &'static str {
+        "thermostat-test"
+    }
+
+    fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let id = ctx.device_id("setting");
+            ctx.upsert_device(Device {
+                id: id.clone(),
+                instance: ctx.instance().clone(),
+                native_name: "setting".into(),
+                manufacturer: None,
+                model: None,
+                description: None,
+                native_room: None,
+                members: Vec::new(),
+                points: vec![PointSpec {
+                    key: "comfort".into(),
+                    label: "Comfort".into(),
+                    kind: Kind::Numeric {
+                        min: Some(5.0),
+                        max: Some(30.0),
+                        step: Some(0.5),
+                    },
+                    access: Access {
+                        read: true,
+                        write: true,
+                    },
+                    unit: None,
+                    semantic: Semantic::Other,
+                }],
+            });
+            // The gateway answers: the device is there, its setting not read yet.
+            ctx.set_availability(&id, true);
+            if let Some(sample) = self.sample {
+                ctx.set_state(&id, "comfort", Value::Float(sample));
+            }
+            ctx.ready();
+            if let Some((fresh, sample)) = &self.later {
+                fresh.notified().await;
+                ctx.set_state(&id, "comfort", Value::Float(*sample));
+            }
+            ctx.cancelled().await;
+            Ok(())
+        })
+    }
+}
+
+/// After a restart, the value of the source restored from the cache is not
+/// a reading: the step fails until the device gives a fresh one.
+#[tokio::test]
+async fn a_value_restored_from_the_cache_is_not_read_before_a_fresh_sample() {
+    let dir = std::env::temp_dir().join(format!("moli-autos-restored-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let options = || HubOptions {
+        state_path: Some(dir.join("state.json")),
+        ..HubOptions::default()
+    };
+    let source = PointId::from("thermostat:setting/comfort");
+    let wait_for = |hub: Hub, wanted: Option<f64>| {
+        let source = source.clone();
+        async move {
+            for _ in 0..200 {
+                if hub.current_state(&source).and_then(|s| s.value.as_f64()) == wanted
+                    && hub
+                        .device(&"thermostat:setting".into())
+                        .is_some_and(|view| view.online == Some(true))
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the thermostat never reached {wanted:?}");
+        }
+    };
+
+    // Before the restart: read, then kept in the cache.
+    let (hub, _autos, cancel) = setup_with_options(options()).await;
+    let thermostat = spawn_driver(
+        &hub,
+        "thermostat".into(),
+        Arc::new(Thermostat {
+            sample: Some(23.0),
+            later: None,
+        }),
+        cancel.clone(),
+    );
+    wait_for(hub.clone(), Some(23.0)).await;
+    hub.persist_state().await.unwrap();
+    cancel.cancel();
+    thermostat.await.unwrap();
+
+    // Moli starts again; the thermostat answers but has not been read yet.
+    let fresh = Arc::new(tokio::sync::Notify::new());
+    let (hub, autos, cancel) = setup_with_options(options()).await;
+    let thermostat = spawn_driver(
+        &hub,
+        "thermostat".into(),
+        Arc::new(Thermostat {
+            sample: None,
+            later: Some((fresh.clone(), 22.5)),
+        }),
+        cancel.clone(),
+    );
+    wait_for(hub.clone(), None).await;
+    assert_eq!(
+        hub.state(&source).map(|s| s.value),
+        Some(Value::Float(23.0)),
+        "the restored value is there"
+    );
+    let a = approved(
+        &autos,
+        serde_json::json!({
+            "nodes": [
+                { "id": "t", "type": "manual" },
+                { "id": "s", "type": "set", "point": "fake:heater/target",
+                  "value": { "from": "thermostat:setting/comfort" } }
+            ],
+            "edges": [{ "from": "t", "to": "s" }]
+        }),
+    )
+    .await;
+    let run = autos.run_now(&a.id, true, None, HUMAN).await.unwrap();
+    let step = run.steps.iter().find(|s| s.node == "s").unwrap();
+    assert_eq!(step.status, StepStatus::Failed, "{:?}", step.detail);
+    assert!(
+        step.detail
+            .as_deref()
+            .is_some_and(|d| d.contains("thermostat:setting/comfort") && d.contains("relu")),
+        "{:?}",
+        step.detail
+    );
+
+    // A fresh sample: now it is read.
+    fresh.notify_one();
+    wait_for(hub.clone(), Some(22.5)).await;
+    let run = autos.run_now(&a.id, true, None, HUMAN).await.unwrap();
+    let step = run.steps.iter().find(|s| s.node == "s").unwrap();
+    assert_ne!(step.status, StepStatus::Failed, "{:?}", step.detail);
+    assert_eq!(step.detail.as_deref(), Some("→ 22,5 (Comfort)"));
+    cancel.cancel();
+    thermostat.await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_checker_reads_references_too() {
+    let (_hub, autos, _c) = setup().await;
+    let problems = |value: serde_json::Value| {
+        let graph = serde_json::from_value::<Graph>(serde_json::json!({
+            "nodes": [
+                { "id": "t", "type": "manual" },
+                { "id": "s", "type": "set", "point": "fake:heater/target", "value": value }
+            ],
+            "edges": [{ "from": "t", "to": "s" }]
+        }))
+        .unwrap();
+        autos.check(&graph).problems.len()
+    };
+    assert_eq!(
+        problems(serde_json::json!({ "from": "fake:settings/comfort" })),
+        0
+    );
+    assert_eq!(
+        problems(serde_json::json!({ "from": "fake:settings/comfort", "add": 0.5 })),
+        0
+    );
+    assert_eq!(
+        problems(serde_json::json!({ "from": "fake:nowhere/comfort" })),
+        1,
+        "unknown device"
+    );
+    assert_eq!(
+        problems(serde_json::json!({ "from": "fake:settings/word" })),
+        1,
+        "text into a number"
+    );
+    assert_eq!(
+        problems(serde_json::json!({ "from": "fake:settings/comfort", "plus": 1 })),
+        1,
+        "malformed"
+    );
+    assert_eq!(
+        problems(serde_json::json!({ "from": "fake:settings/comfort", "add": "1" })),
+        1,
+        "malformed add"
+    );
+    let into = |point: &str, value: serde_json::Value| {
+        let graph = serde_json::from_value::<Graph>(serde_json::json!({
+            "nodes": [
+                { "id": "t", "type": "manual" },
+                { "id": "s", "type": "set", "point": point, "value": value }
+            ],
+            "edges": [{ "from": "t", "to": "s" }]
+        }))
+        .unwrap();
+        autos.check(&graph).problems.len()
+    };
+    assert_eq!(
+        into(
+            "fake:lamp/on",
+            serde_json::json!({ "from": "fake:settings/comfort" })
+        ),
+        1,
+        "a number into a switch"
+    );
+    assert_eq!(
+        into(
+            "fake:lock/code",
+            serde_json::json!({ "from": "fake:settings/word" })
+        ),
+        1,
+        "whoever writes the setting would choose what the lock gets"
+    );
+    assert_eq!(
+        into("fake:lock/code", serde_json::json!("1234")),
+        0,
+        "a fixed value stays allowed"
+    );
+}
+
+#[tokio::test]
+async fn a_source_that_stopped_answering_is_not_trusted() {
+    let (hub, autos, _c) = setup().await;
+    let a = approved(
+        &autos,
+        serde_json::json!({
+            "nodes": [
+                { "id": "t", "type": "manual" },
+                { "id": "s", "type": "set", "point": "fake:heater/target",
+                  "value": { "from": "fake:away/value" } }
+            ],
+            "edges": [{ "from": "t", "to": "s" }]
+        }),
+    )
+    .await;
+    let run = autos.run_now(&a.id, true, None, HUMAN).await.unwrap();
+    let step = run.steps.iter().find(|s| s.node == "s").unwrap();
+    assert_eq!(step.status, StepStatus::Failed, "{:?}", step.detail);
+    assert_eq!(
+        hub.state(&PointId::from("fake:heater/target"))
+            .map(|s| s.value),
+        Some(Value::Float(18.0))
     );
 }
 
