@@ -1395,7 +1395,9 @@ impl Assistant {
             && !calls.is_empty()
             && calls.iter().all(|c| c["function"]["name"] == "set")
             && run.actions.iter().all(|a| a.status == "done")
-            && (said.is_empty() || said.chars().count() > 80)
+            // A long confirmation after a read is an answer: kept.
+            && (said.is_empty()
+                || (said.chars().count() > 80 && run.tools.iter().all(|tool| tool == "set")))
         {
             return Some(moli_i18n::tr!("assistant.reply.done"));
         }

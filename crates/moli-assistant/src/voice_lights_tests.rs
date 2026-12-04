@@ -261,3 +261,20 @@ async fn the_setting_keeps_every_other_protection() {
         assert!(is_on(&moli, target), "{target}");
     }
 }
+
+#[tokio::test]
+async fn a_long_answer_after_a_read_is_kept() {
+    let answer = "The lamp drew about sixty watts all evening, more than the others; it is off now, as asked.";
+    let read = json!({"choices":[{"message":{"role":"assistant", "content":null,
+    "tool_calls":[{"id":"read", "type":"function", "function":{
+        "name":"get_device", "arguments":json!({"device":"fake:lamp"}).to_string()
+    }}]}}]});
+    let set = json!({"choices":[{"message":{"role":"assistant", "content":answer,
+    "tool_calls":[{"id":"set", "type":"function", "function":{
+        "name":"set", "arguments":json!({"point":"fake:lamp/on","value":false}).to_string()
+    }}]}}]});
+    let moli = assistant_with_answers(vec![read.to_string(), set.to_string()], guard()).await;
+    let reply = speak(&moli).await;
+    assert!(!is_on(&moli, "fake:lamp/on"));
+    assert_eq!(reply.reply, answer);
+}
