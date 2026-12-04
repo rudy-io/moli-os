@@ -409,5 +409,13 @@
   "maison.alarme.reglage.keyboard_tone_en": "Keypad tones",
   "maison.alarme.reglage.arm_delay_tone_en": "Arming delay tone",
   "maison.alarme.reglage.alarm_delay_tone_en": "Alarm delay tone",
-  "maison.alarme.reglage.arm_disarm_tone_en": "Arm and disarm tone"
+  "maison.alarme.reglage.arm_disarm_tone_en": "Arm and disarm tone",
+  "maison.premiers_pas.titre": "Getting started",
+  "maison.premiers_pas.aide": "Moli knows no device in a room yet. Three ways to begin:",
+  "maison.premiers_pas.ajouter": "Add a plug",
+  "maison.premiers_pas.ajouter_aide": "By its network address: Moli recognises it, you name it and put it in a room.",
+  "maison.premiers_pas.brancher": "Connect a system",
+  "maison.premiers_pas.brancher_aide": "Zigbee, Hue, Sonos, Shelly, Tuya…: the list of drivers and how to set them up.",
+  "maison.premiers_pas.briques": "Choose the bricks",
+  "maison.premiers_pas.briques_aide": "Switch off what the house does not need, on every screen."
 }

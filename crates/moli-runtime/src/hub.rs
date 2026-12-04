@@ -1468,6 +1468,12 @@ impl Hub {
         }
     }
 
+    /// Tells the dashboards to read the layout again (a house-wide display
+    /// choice was saved, such as a brick switched off).
+    pub fn layout_changed(&self) {
+        self.emit(Event::LayoutChanged {});
+    }
+
     /// Where `instance` last reached its device.
     #[must_use]
     pub fn known_address(&self, instance: &InstanceId) -> Option<KnownAddress> {
