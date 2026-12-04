@@ -114,6 +114,7 @@
   "serveur.garde.expiree": "expirée",
   "serveur.garde.expiree_sans_decision": "expirée sans décision",
   "serveur.admin.cle_invalide": "Clé d’administration inconnue ou révoquée.",
+  "serveur.admin.personne_seule": "Point réservé à une personne ou pièce réservée aux personnes : une personne décide, pas une clé d’administration.",
   "serveur.admin.demande_acceptee_titre": "Demande #{id} acceptée par {qui}",
   "serveur.admin.demande_refusee_titre": "Demande #{id} refusée par {qui}",
   "serveur.admin.demande_echec_titre": "Demande #{id} acceptée par {qui}, mais l’ordre a échoué",

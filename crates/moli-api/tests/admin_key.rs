@@ -10,8 +10,9 @@ use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
-/// A switch named `.0`: a lamp, or a gate.
-struct Lamp(&'static str);
+/// A switch named `.0`, in the source system's room `.1`: a lamp, a gate,
+/// the alarm…
+struct Lamp(&'static str, Option<&'static str>);
 
 impl Driver for Lamp {
     fn kind(&self) -> &'static str {
@@ -28,7 +29,7 @@ impl Driver for Lamp {
                 manufacturer: None,
                 model: None,
                 description: None,
-                native_room: None,
+                native_room: self.1.map(Into::into),
                 members: Vec::new(),
                 points: vec![PointSpec {
                     key: "state".into(),
@@ -75,10 +76,22 @@ impl Drop for House {
 /// lamp switched off wants the code each time; `claude-code`'s admin key
 /// filed the way the CLI does it (straight in the vault file).
 async fn house(name: &str, demo: bool) -> House {
-    house_with(name, demo, false).await
+    house_with(name, demo, limits(false)).await
 }
 
-async fn house_with(name: &str, demo: bool, openings: bool) -> House {
+/// The house's `[mcp.admin]`: the alarm's room is a person's.
+fn limits(openings: bool) -> moli_runtime::AdminLimits {
+    moli_runtime::AdminLimits {
+        openings,
+        person_only_rooms: vec!["Sécurité".into()],
+    }
+}
+
+const ALARM: &str = "alarm:alarme/state";
+const BEDSIDE: &str = "bed:chevet/state";
+const TOWER: &str = "tower:tour/state";
+
+async fn house_with(name: &str, demo: bool, admin: moli_runtime::AdminLimits) -> House {
     let dir = std::env::temp_dir().join(format!("moli-admin-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -88,6 +101,8 @@ async fn house_with(name: &str, demo: bool, openings: bool) -> House {
         secrets: Some((vault.clone(), master.clone())),
         guard: moli_runtime::guard::GuardPolicy {
             protect_unassigned: true,
+            protected_rooms: vec!["Sécurité".into(), "Chambre".into()],
+            protected_points: vec![TOWER.into()],
             code_each_time: vec![moli_runtime::guard::CodeEachTime {
                 point: LAMP.into(),
                 values: vec!["false".into()],
@@ -97,21 +112,24 @@ async fn house_with(name: &str, demo: bool, openings: bool) -> House {
         ..HubOptions::default()
     })
     .unwrap();
-    for (instance, name) in [
-        ("fake", "lamp"),
-        ("gate", "portail"),
-        ("lock", "serrure"),
-        ("garage", "porte-de-garage"),
+    for (instance, name, room) in [
+        ("fake", "lamp", None),
+        ("gate", "portail", None),
+        ("lock", "serrure", None),
+        ("garage", "porte-de-garage", None),
+        ("alarm", "alarme", Some("Sécurité")),
+        ("bed", "chevet", Some("Chambre")),
+        ("tower", "tour", None),
     ] {
         spawn_driver(
             &hub,
             InstanceId::from(instance),
-            Arc::new(Lamp(name)),
+            Arc::new(Lamp(name, room)),
             CancellationToken::new(),
         );
     }
     for _ in 0..200 {
-        if hub.stats().drivers_running == 4 {
+        if hub.stats().drivers_running == 7 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -140,7 +158,7 @@ async fn house_with(name: &str, demo: bool, openings: bool) -> House {
     let options = moli_api::Options {
         automations: Some(autos.clone()),
         demo,
-        mcp_admin_openings: openings,
+        mcp_admin: admin,
         ..moli_api::Options::default()
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -519,7 +537,7 @@ async fn an_admin_key_opens_no_gate_unless_the_house_allows_it() {
     assert!(body.contains("\\\"approved\\\":false"), "{body}");
     drop(h);
 
-    let h = house_with("gate-allowed", false, true).await;
+    let h = house_with("gate-allowed", false, limits(true)).await;
     let open = held_on(&h.hub, GATE, true, &h.addr).await;
     let (_, body) = call(
         &h.addr,
@@ -579,12 +597,98 @@ async fn an_admin_key_approves_no_automation_that_opens() {
     h.autos.approve(id, fingerprint, person).await.unwrap();
     drop(h);
 
-    let h = house_with("opens-allowed", false, true).await;
+    let h = house_with("opens-allowed", false, limits(true)).await;
     let (_, body) = call(
         &h.addr,
         None,
         "save_automation_draft",
         routine("Ouvre", &steps[0]),
+    )
+    .await;
+    let id = draft_id(&body);
+    let fingerprint = h.autos.get(&id).unwrap().fingerprint();
+    let (_, body) = call(
+        &h.addr,
+        Some(KEY),
+        "approve_automation",
+        json!({ "id": id, "fingerprint": fingerprint }),
+    )
+    .await;
+    assert!(body.contains("\\\"live\\\":true"), "{body}");
+}
+
+/// The alarm's room and the values the house keeps for a person are a
+/// person's: the admin key accepts no held order there, approves no
+/// automation that reaches them; it may still deny. Another protected room
+/// stays the key's to decide.
+#[tokio::test]
+async fn what_the_house_keeps_for_a_person_stays_a_persons() {
+    let h = house("person", false).await;
+    for point in [ALARM, TOWER] {
+        let request = held_on(&h.hub, point, true, &h.addr).await;
+        let (_, body) = call(
+            &h.addr,
+            Some(KEY),
+            "decide_request",
+            json!({ "id": request, "approve": true }),
+        )
+        .await;
+        assert!(body.contains("a room kept for people"), "{point}: {body}");
+        assert!(h.hub.approvals().iter().any(|r| r.id == request), "{point}");
+        let (_, body) = call(
+            &h.addr,
+            Some(KEY),
+            "decide_request",
+            json!({ "id": request, "approve": false }),
+        )
+        .await;
+        assert!(body.contains("\\\"approved\\\":false"), "{point}: {body}");
+    }
+    let steps = [
+        json!({ "id": "s", "type": "set", "point": ALARM, "value": false }),
+        json!({ "id": "s", "type": "toggle", "point": ALARM }),
+        json!({ "id": "s", "type": "set", "point": TOWER, "value": false }),
+        json!({ "id": "s", "type": "set", "point": TOWER, "value": { "from": LAMP } }),
+    ];
+    for (n, step) in steps.iter().enumerate() {
+        let (_, body) = call(
+            &h.addr,
+            None,
+            "save_automation_draft",
+            routine(&format!("Garde {n}"), step),
+        )
+        .await;
+        let id = draft_id(&body);
+        let fingerprint = h.autos.get(&id).unwrap().fingerprint();
+        let (_, body) = call(
+            &h.addr,
+            Some(KEY),
+            "approve_automation",
+            json!({ "id": id, "fingerprint": fingerprint }),
+        )
+        .await;
+        assert!(body.contains("a room kept for people"), "{n}: {body}");
+        assert!(!h.autos.get(&id).unwrap().is_live(), "{n}");
+    }
+
+    // Another protected room: held for a person or the key, the key decides.
+    let request = held_on(&h.hub, BEDSIDE, true, &h.addr).await;
+    let (_, body) = call(
+        &h.addr,
+        Some(KEY),
+        "decide_request",
+        json!({ "id": request, "approve": true }),
+    )
+    .await;
+    assert!(body.contains("\\\"approved\\\":true"), "{body}");
+    let (_, body) = call(
+        &h.addr,
+        None,
+        "save_automation_draft",
+        routine(
+            "Chevet",
+            &json!({ "id": "s", "type": "set", "point": BEDSIDE, "value": false }),
+        ),
     )
     .await;
     let id = draft_id(&body);

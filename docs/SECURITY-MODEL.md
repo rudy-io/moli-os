@@ -15,7 +15,8 @@ Décidé dans #136. La suite se fait par petites PR, chacune validée au vu du c
    la place d'une personne de la maison. Seule exception, choisie par le propriétaire : son agent
    d'administration, avec une clé créée sur la machine (`moli-os admin-key new`, `components/api.md`
    § 4.5), valide automatismes et ordres retenus, journalisé et annoncé à la maison, jamais ce qui
-   demande le code de la maison.
+   demande le code de la maison, ni les `protected_points`, ni les pièces de `[mcp.admin]
+   person_only_rooms`.
 4. **Secrets** : coffre, clé maître, clés d'API des fournisseurs.
 5. **Disponibilité** : la maison marche sans Internet et sans accès distant.
 
