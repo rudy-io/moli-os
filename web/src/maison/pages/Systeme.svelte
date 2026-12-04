@@ -12,6 +12,7 @@
   import WallCard from '../ui/WallCard.svelte';
   import PeopleCard from '../ui/PeopleCard.svelte';
   import CalendarCard from '../ui/CalendarCard.svelte';
+  import BricksCard from '../ui/BricksCard.svelte';
   import { hub, home, hidden, watches } from '../lib/home.svelte.js';
   import { airzonePresent } from '../lib/airzone.js';
   import { somfyPresent } from '../lib/somfy-cloud.js';
@@ -101,11 +102,22 @@
   };
 
   // ---- words ------------------------------------------------------------------
-  // Driver kinds: their name and description are in the catalog
-  // (systeme.pilotes.<kind>.nom / .desc); a kind not listed shows as it is.
-  const KINDS = ['z2m', 'zwave', 'rfxcom2mqtt', 'hue', 'tuya', 'reolink', 'sonos', 'helpers', 'philips', 'frigate', 'bambu', 'tapo', 'shelly', 'igd', 'presence', 'telegram', 'phones', 'profile', 'izypower', 'solarman'];
-  const kindWord = (kind, part) => (KINDS.includes(kind) ? t(`systeme.pilotes.${kind}.${part}`) : null);
-  const driverName = (d) => (d.kind === 'profile' ? d.instance.charAt(0).toUpperCase() + d.instance.slice(1) : (kindWord(d.kind, 'nom') ?? d.kind));
+  // Driver kinds: their name and description in the catalog when it has
+  // them (systeme.pilotes.<kind>.nom / .desc), else the brand's own name,
+  // else the kind as it is.
+  const BRANDS = {
+    zigbee: 'Zigbee', homeassistant: 'Home Assistant', overkiz: 'Somfy TaHoma', dirigera: 'IKEA Dirigera', enedis: 'Enedis', grdf: 'GRDF',
+    'linky-tic': 'Linky', freebox: 'Freebox', melcloud: 'MELCloud', matter: 'Matter', lifx: 'LIFX', govee: 'Govee', voltalis: 'Voltalis',
+    airzone: 'Airzone', synology: 'Synology', solcast: 'Solcast', proxmox: 'Proxmox', vicare: 'Viessmann', solarman: 'Solarman', jackery: 'Jackery',
+    androidtv: 'Android TV', appletv: 'Apple TV', esphome: 'ESPHome', alexa: 'Alexa', moonraker: 'Klipper', airplay: 'AirPlay', pushover: 'Pushover',
+    kasa: 'Kasa', shelly: 'Shelly', izypower: 'IzyPower', engie: 'Engie',
+  };
+  const kindWord = (kind, part) => {
+    const key = `systeme.pilotes.${kind}.${part}`;
+    const word = t(key);
+    return word === key ? null : word;
+  };
+  const driverName = (d) => (d.kind === 'profile' ? d.instance.charAt(0).toUpperCase() + d.instance.slice(1) : (kindWord(d.kind, 'nom') ?? BRANDS[d.kind] ?? d.kind));
 
   // Bricks: their icon here, their description in the catalog (systeme.briques.<id>.desc).
   const BRICKS = { guard: 'shield', history: 'history', energy: 'bolt', automations: 'robot', assistant: 'sparkles', cameras: 'cctv' };
@@ -177,6 +189,9 @@
 
   <DashboardCode />
 
+  <!-- What the house shows, for every screen. -->
+  <BricksCard />
+
   <!-- In the Moli app on an Android tablet only. -->
   <WallCard />
 
@@ -185,16 +200,15 @@
 
   <a class="somfy-entry" href="#/ajouter"><Icon name="plus" size={24} /><span><strong>{t('ajout.titre')}</strong><br />{t('ajout.entree')}</span><Icon name="chevron-right" size={20} /></a>
 
-  <!-- The full Airzone block only in a house with Airzone (as its menu entry);
-       elsewhere, one line to the gateways page, which still adds a first gateway
-       and finds a paused one. -->
+  <!-- The Airzone block only in a house with Airzone (as its menu entry);
+       elsewhere a single small link, for a first gateway or a paused one. -->
   {#if airzonePresent(hub.drivers)}
     <section class="gateway-entry" aria-label={t('systeme.airzone.title')}>
       <div><h2>{t('systeme.airzone.title')}</h2><p>{t('systeme.airzone.help')}</p></div>
       <div class="gateway-links"><a href="#/airzone/installation">{t('airzone_gateways.manage')}<Icon name="chevron-right" size={18} /></a><a href="#/airzone/add">{t('systeme.airzone.add')}<Icon name="chevron-right" size={18} /></a></div>
     </section>
   {:else}
-    <a class="somfy-entry" href="#/airzone/installation"><Icon name="air-conditioner" size={24} /><span><strong>{t('airzone_gateways.title')}</strong><br />{t('systeme.airzone.entry')}</span><Icon name="chevron-right" size={20} /></a>
+    <a class="more-link" href="#/airzone/installation">{t('systeme.airzone.entry_court')}<Icon name="chevron-right" size={16} /></a>
   {/if}
 
   <AssistantSettings />
@@ -306,10 +320,6 @@
               <span><b>{b.name}</b><small>{brickFacts(b)}</small></span>
             </button>
           {/each}
-          <div class="node soon">
-            <span class="ic"><Icon name="plus" size={18} /></span>
-            <span><b>{t('systeme.page.bientot')}</b><small>{t('systeme.page.bientot_aide')}</small></span>
-          </div>
         </div>
       </section>
 
@@ -355,6 +365,21 @@
 </div>
 
 <style>
+  .more-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    justify-self: start;
+    margin-top: -6px;
+    color: var(--ink-3);
+    font-size: 14px;
+    text-decoration: none;
+  }
+
+  .more-link:hover {
+    color: var(--ink);
+  }
+
   .somfy-entry { display: flex; align-items: center; gap: 14px; padding: 18px; border: 1px solid var(--line); border-radius: var(--r-md); color: var(--ink); text-decoration: none; background: var(--surface); }
   .somfy-entry span { flex: 1; }
   .somfy-entry:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }

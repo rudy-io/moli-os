@@ -13,6 +13,21 @@ const has = (d, keys) => !!d?.points?.some((p) => keys.includes(p.key));
 export const printersPresent = (devices) =>
   Object.values(devices ?? {}).some((d) => has(d, ['progress']) && has(d, ['nozzle_temperature']));
 
+/** Something that can say a sentence: a writable `say`, or `announce` (Parler). */
+export const speakersPresent = (devices) =>
+  Object.values(devices ?? {}).some((d) => !!d?.points?.some((p) => ['say', 'announce'].includes(p.key) && p.access?.write && p.kind?.type === 'text'));
+
+/** The remote drives the television or the speaker chosen for the living room. */
+export const salonUseful = (config) => !!(config?.salon?.tv || config?.salon?.speaker);
+
+/** Outside: a forecast or a station (`weather_code`), the outside device, or
+ *  something the layout puts outside (pool, garden lights, weather). */
+export function outdoorUseful(devices, config) {
+  const out = config?.outdoor ?? {};
+  if (Object.values(out).some((v) => (Array.isArray(v) ? v.length : !!v))) return true;
+  return Object.values(devices ?? {}).some((d) => d?.id === 'dehors:meteo' || has(d, ['weather_code']));
+}
+
 /** The Caméras page also holds the Sécurité card (doors, what moves, the alarm):
  *  its tab shows while either has something, never hiding a door left open. */
 export function camerasUseful(devices, drivers, config) {

@@ -883,6 +883,7 @@ async fn session(
         config.media_base.clone(),
         id.clone(),
         config.speaker.clone(),
+        entities.media_player,
     );
 
     let mut ping = tokio::time::interval(PING_EVERY);
@@ -1017,6 +1018,7 @@ async fn on_message(
                 );
                 ctx.set_state(id, "muted", Value::Bool(state.muted));
                 voice.on_player_visual(state.state);
+                voice.on_media_state(ctx, id, tx, state.state).await?;
             }
         }
         api::SWITCH_STATE => {

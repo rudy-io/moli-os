@@ -69,6 +69,24 @@ son interrupteur. Le thème choisi est retenu par écran (`maison-palette` dans 
 sans choix, l'écran prend celui de la maison (`theme` de `home.json`), sinon Porcelaine. Seuls les onglets éteints sont mémorisés (`maison-onglets` dans le navigateur) :
 chaque écran a son menu, et un onglet qui apparaît plus tard (une première caméra) se montre de
 lui-même. Accueil ne s'éteint pas. Un onglet que la maison n'a rien pour remplir n'est pas listé.
+
+**Les briques de la maison** (carte de Système, `ui/BricksCard.svelte`, `lib/bricks.js`) : le
+même choix, mais pour **tous les écrans**. Une brique possède des pages (Moli, Parler,
+Télécommande, Plan, Carte, Chauffage et clim, Volets Somfy, Sécurité, Énergie, Dehors, Impression
+3D, Automatismes, Serveurs) ; éteinte, ses pages quittent le menu de chaque écran, les blocs de
+l'accueil qui y mènent disparaissent, et un lien vers une de ses pages ramène à l'accueil.
+Éteindre l'assistant retire aussi la bulle « Demander à Moli ». Rien d'autre ne s'arrête : les
+pilotes tournent, l'historique enregistre, Moli et les agents (MCP) atteignent toujours les
+appareils. Enregistré dans `home.json` (`bricks.off`) par `PUT /api/bricks/{id}` (une personne,
+code demandé) ; les autres écrans relisent la mise en page aussitôt. Une brique allumée sans rien
+à montrer le dit (« En attente d’un appareil »). Accueil, Pièces et Système
+ne sont pas des briques.
+
+Une page sans rien à montrer n'est pas listée : Télécommande sans télé ni enceinte choisies pour le
+salon (`salon` de `home.json`), Parler sans enceinte qui parle (`say` ou `announce` inscriptible),
+Énergie sans compteur (`/api/energy` répond 404), Dehors sans météo, station, piscine ni jardin
+(`lib/tabs.js`). Une maison sans appareil rangé dans une pièce voit, en haut de l'accueil, une
+carte « Pour commencer » (ajouter une prise, brancher un système, choisir les briques).
 Une page éteinte s'ouvre toujours par son adresse (`#/plan`).
 
 La feuille règle aussi **le menu** de l'écran (`lib/menu.js`) : sa **position** (gauche, droite,
@@ -181,6 +199,9 @@ telles que les appareils les nomment).
   carte, qui remplace alors la carte « box » d'avant : une seule carte par box.
 - `themes` et `theme` : les thèmes de la maison et celui qu'un nouvel écran prend (voir
   « Les thèmes » ci-dessous).
+- `bricks` (facultatif) : `{ "off": ["plan", "voix"] }`, les briques éteintes pour toute la
+  maison (voir « Les briques de la maison » plus haut). Écrit par la carte de Système ; un mot
+  inconnu est ignoré.
 - `menu` (facultatif) : le menu qu'un écran prend tant qu'il n'a rien choisi,
   `{ "position": "bottom", "shape": "floating", "order": ["salon", "plan"] }` ; `position` parmi
   `left`, `right`, `top`, `bottom`, `shape` parmi `classic`, `compact`, `floating`, `order` les
