@@ -409,5 +409,13 @@
   "maison.alarme.reglage.keyboard_tone_en": "Tonalités du clavier",
   "maison.alarme.reglage.arm_delay_tone_en": "Tonalité du délai d'armement",
   "maison.alarme.reglage.alarm_delay_tone_en": "Tonalité du délai d'alarme",
-  "maison.alarme.reglage.arm_disarm_tone_en": "Tonalité d'armement et de désarmement"
+  "maison.alarme.reglage.arm_disarm_tone_en": "Tonalité d'armement et de désarmement",
+  "maison.premiers_pas.titre": "Pour commencer",
+  "maison.premiers_pas.aide": "Moli ne connaît encore aucun appareil rangé dans une pièce. Trois façons de démarrer :",
+  "maison.premiers_pas.ajouter": "Ajouter une prise",
+  "maison.premiers_pas.ajouter_aide": "Par son adresse sur le réseau : Moli la reconnaît, tu la nommes et la ranges.",
+  "maison.premiers_pas.brancher": "Brancher un système",
+  "maison.premiers_pas.brancher_aide": "Zigbee, Hue, Sonos, Shelly, Tuya… : la liste des pilotes et leur réglage.",
+  "maison.premiers_pas.briques": "Choisir les briques",
+  "maison.premiers_pas.briques_aide": "Éteindre ce dont la maison n’a pas besoin, pour tous les écrans."
 }

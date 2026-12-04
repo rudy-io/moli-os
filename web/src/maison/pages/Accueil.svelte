@@ -19,6 +19,8 @@
   import Routines from '../ui/Routines.svelte';
   import SkyHero from '../ui/SkyHero.svelte';
   import { readOutside } from '../lib/outside.js';
+  import { pageShown as pageOn } from '../lib/bricks.js';
+  import FirstSteps from '../ui/FirstSteps.svelte';
   import AlarmCard from '../ui/AlarmCard.svelte';
 
   const cfg = $derived(home.config ?? {});
@@ -226,6 +228,8 @@
 <div class="accueil">
   <SkyHero />
 
+  <FirstSteps />
+
   {#if shortcuts.length}
     <div class="shortcuts" role="group" aria-label={t('maison.accueil.raccourcis')}>
       {#each shortcuts as s (s.point)}
@@ -298,8 +302,10 @@
     </section>
 
     <div class="side">
-      <EnergyCard />
-      <EnergyFlow home />
+      {#if pageOn('energie', home.present, home.config)}
+        <EnergyCard />
+        <EnergyFlow home />
+      {/if}
       {#each cfg.charts ?? [] as c, i (i)}
         <HistoryChart title={c.title} minutes={c.minutes ?? 60} points={c.points ?? []} />
       {/each}
@@ -336,7 +342,7 @@
       </section>
     {/if}
 
-    <a class="card remote" href="#/salon">
+    {#if pageOn('salon', home.present, home.config)}<a class="card remote" href="#/salon">
       <span class="tv-object" aria-hidden="true">
         <span class="screen" class:lit={tvOn}></span>
         <span class="stand"></span>
@@ -346,9 +352,9 @@
         <span class="muted">{tvOn ? t('maison.accueil.tele_allumee') : t('maison.accueil.tele_veille')}{playing ? ` · ${t('maison.accueil.son_joue')}` : ''}</span>
       </span>
       <span class="go"><Icon name="arrow-top-right" size={20} /></span>
-    </a>
+    </a>{/if}
 
-    <a class="card outside" href="#/dehors">
+    {#if pageOn('dehors', home.present, home.config)}<a class="card outside" href="#/dehors">
       <div class="card-head"><h2><Icon name="flower-outline" size={18} />{t('maison.accueil.dehors')}</h2><span class="more" aria-hidden="true"><Icon name="arrow-top-right" size={18} /></span></div>
       <div class="facts">
         <div><small>{t('maison.accueil.air')}</small><b>{aqiWord}</b></div>
@@ -358,7 +364,7 @@
           <div><small>{t('maison.accueil.piscine')}</small><b class="num">{value(out.pool, 'temperature') != null ? `${num(value(out.pool, 'temperature'), 1)}°` : '—'}</b></div>
         {/if}
       </div>
-    </a>
+    </a>{/if}
   </div>
 </div>
 

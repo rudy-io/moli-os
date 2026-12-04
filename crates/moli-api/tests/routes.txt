@@ -28,6 +28,7 @@ GET    /api/devices/{id}/review/events/{event}/{what}  foyer   non   # same rule
 GET    /api/devices/{id}/review/recording  foyer   non   # same rules as the snapshot; at home only (the past, clips the most)
 POST   /api/devices/{id}/print             humain  oui
 PUT    /api/devices/{id}/visibility        foyer   oui   # origin ui (a person) checked after the body
+PUT    /api/bricks/{id}                    foyer   oui   # origin ui (a person) checked after the body
 GET    /api/infra                          foyer   non
 GET    /api/calendars                      foyer   oui   # the calendars' coming events, read only; not for a guest
 GET    /api/plan                           foyer   oui
