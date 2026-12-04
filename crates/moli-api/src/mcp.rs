@@ -788,7 +788,7 @@ impl MoliMcp {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = true),
-        description = "Approve an automation and switch it on (admin key only: `Authorization: Bearer <key>`; without one a person approves it in the dashboard). Give the `fingerprint` of the version you checked (get_automation or save_automation_draft): another version in between is refused. Refused when one of its orders wants the house's code each time (disarming the alarm): a person approves those. The house is told, and the journal names you."
+        description = "Approve an automation and switch it on (admin key only: `Authorization: Bearer <key>`; without one a person approves it in the dashboard). Give the `fingerprint` of the version you checked (get_automation or save_automation_draft): another version in between is refused. Refused when one of its orders wants the house's code each time (disarming the alarm), or goes to a lock, a garage door or a gate (unless the house set `[mcp.admin] openings = true`): a person approves those. The house is told, and the journal names you."
     )]
     async fn approve_automation(
         &self,
@@ -805,13 +805,19 @@ impl MoliMcp {
             return Ok(fail("automations are not running"));
         };
         let fingerprint = args.fingerprint;
-        match autos.approve_as_admin(&args.id, &fingerprint, &admin).await {
+        match autos
+            .approve_as_admin(&args.id, &fingerprint, &admin, self.admin_openings)
+            .await
+        {
             Ok(a) => ok(&json!({
                 "ok": true,
                 "id": a.id,
                 "fingerprint": fingerprint,
                 "live": a.is_live(),
             })),
+            Err(moli_automation::AutomationError::OpeningNeedsPerson) => Ok(fail(
+                "Refused: one of its orders goes to a lock, a garage door or a gate; a person approves it in the dashboard (or the house sets [mcp.admin] openings = true).",
+            )),
             Err(moli_automation::AutomationError::CodeNeeded) => Ok(fail(
                 "Refused: one of its orders wants the house's code each time; an admin key never typed it. A person approves it in the dashboard, with the code.",
             )),

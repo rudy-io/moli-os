@@ -82,7 +82,8 @@ timezone = "Europe/Paris"
 #
 # The owner's admin agent (a key made by `moli-os admin-key new <name>`) may
 # approve automations and held orders, never what wants the house's code.
-# Opening a lock, a garage door or a gate stays a person's unless:
+# Opening a lock, a garage door or a gate stays a person's, neither a held
+# order nor an automation acting on one, unless:
 # [mcp.admin]
 # openings = true
 

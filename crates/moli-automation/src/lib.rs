@@ -133,6 +133,11 @@ pub enum AutomationError {
     /// code_each_time`): approving it, or switching it on, wants it typed now.
     #[error("the house's code is needed to approve this automation")]
     CodeNeeded,
+    /// One of its orders goes to what opens the way into the house (a
+    /// lock, a garage door, a gate): an admin agent may not approve it
+    /// unless the house allows it (`[mcp.admin] openings`).
+    #[error("{}", tr!("moteur.refus.ouverture"))]
+    OpeningNeedsPerson,
     #[error("cannot save: {0}")]
     Io(String),
 }
@@ -606,12 +611,25 @@ impl Automations {
     /// (admin) »), and the house hears it. Never with the code: an
     /// automation with an order that wants it each time is refused
     /// ([`AutomationError::CodeNeeded`]), a person approves it.
+    ///
+    /// Nor, unless `openings` (`[mcp.admin] openings = true`), one with an
+    /// order to what opens the way into the house: an approved automation
+    /// passes the guard, so it would open what the admin key may not
+    /// ([`AutomationError::OpeningNeedsPerson`]).
     pub async fn approve_as_admin(
         &self,
         id: &str,
         fingerprint: &str,
         name: &str,
+        openings: bool,
     ) -> Result<Automation, AutomationError> {
+        if !openings
+            && let Some(current) = self.get(id)
+            && current.fingerprint() == fingerprint
+            && self.reaches_an_opening(&current.graph)
+        {
+            return Err(AutomationError::OpeningNeedsPerson);
+        }
         let by = Actor {
             human: false,
             admin: true,
@@ -672,6 +690,28 @@ impl Automations {
             );
         }
         Ok(a)
+    }
+
+    /// Whether one of its orders (`set`, whatever its value, or `toggle`)
+    /// goes to a lock, a garage door or a gate (the guard's own reading of
+    /// a device: its points, its names).
+    #[must_use]
+    pub fn reaches_an_opening(&self, graph: &Graph) -> bool {
+        let hub = &self.0.hub;
+        graph.nodes.iter().any(|node| {
+            let (Step::Set { point, .. } | Step::Toggle { point }) = &node.step else {
+                return false;
+            };
+            let Some((device, _)) = PointId::from(point.as_str()).split() else {
+                return false;
+            };
+            hub.describe(&device).is_some_and(|(found, label)| {
+                let names: Vec<&str> = std::iter::once(&*found.native_name)
+                    .chain(label.name.as_deref())
+                    .collect();
+                moli_runtime::opener(&names, &found.points) != moli_runtime::Opener::None
+            })
+        })
     }
 
     /// Whether one of its orders wants the house's code each time: a `set`

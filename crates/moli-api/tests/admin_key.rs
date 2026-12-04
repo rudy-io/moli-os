@@ -97,7 +97,12 @@ async fn house_with(name: &str, demo: bool, openings: bool) -> House {
         ..HubOptions::default()
     })
     .unwrap();
-    for (instance, name) in [("fake", "lamp"), ("gate", "portail")] {
+    for (instance, name) in [
+        ("fake", "lamp"),
+        ("gate", "portail"),
+        ("lock", "serrure"),
+        ("garage", "porte-de-garage"),
+    ] {
         spawn_driver(
             &hub,
             InstanceId::from(instance),
@@ -106,7 +111,7 @@ async fn house_with(name: &str, demo: bool, openings: bool) -> House {
         );
     }
     for _ in 0..200 {
-        if hub.stats().drivers_running == 2 {
+        if hub.stats().drivers_running == 4 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -185,6 +190,16 @@ fn draft(name: &str, value: bool) -> Json {
                 { "id": "t", "type": "manual" },
                 { "id": "s", "type": "set", "point": LAMP, "value": value }
             ],
+            "edges": [{ "from": "t", "to": "s" }]
+        }
+    }})
+}
+
+fn routine(name: &str, step: &Json) -> Json {
+    json!({ "automation": {
+        "name": name,
+        "graph": {
+            "nodes": [{ "id": "t", "type": "manual" }, step],
             "edges": [{ "from": "t", "to": "s" }]
         }
     }})
@@ -514,4 +529,72 @@ async fn an_admin_key_opens_no_gate_unless_the_house_allows_it() {
     )
     .await;
     assert!(body.contains("\\\"approved\\\":true"), "{body}");
+}
+
+/// An approved automation passes the guard: what opens the way into the
+/// house is not the admin key's to approve either, unless the house said so.
+#[tokio::test]
+async fn an_admin_key_approves_no_automation_that_opens() {
+    use moli_automation::{Actor, Author};
+    let steps = [
+        json!({ "id": "s", "type": "set", "point": "gate:portail/state", "value": true }),
+        json!({ "id": "s", "type": "toggle", "point": "lock:serrure/state" }),
+        json!({ "id": "s", "type": "set", "point": "garage:porte-de-garage/state", "value": true }),
+        json!({ "id": "s", "type": "set", "point": "gate:portail/state", "value": { "from": LAMP } }),
+    ];
+    let h = house("opens", false).await;
+    let mut ids = Vec::new();
+    for (n, step) in steps.iter().enumerate() {
+        // Saved by an agent without a key.
+        let (_, body) = call(
+            &h.addr,
+            None,
+            "save_automation_draft",
+            routine(&format!("Ouvre {n}"), step),
+        )
+        .await;
+        let id = draft_id(&body);
+        let fingerprint = h.autos.get(&id).unwrap().fingerprint();
+        let (_, body) = call(
+            &h.addr,
+            Some(KEY),
+            "approve_automation",
+            json!({ "id": id, "fingerprint": fingerprint }),
+        )
+        .await;
+        assert!(
+            body.contains("a lock, a garage door or a gate"),
+            "{n}: {body}"
+        );
+        assert!(!h.autos.get(&id).unwrap().is_live(), "{n}");
+        ids.push((id, fingerprint));
+    }
+    // A person still approves what opens (the checker permitting).
+    let person = Actor {
+        human: true,
+        admin: false,
+        author: Author::Human,
+    };
+    let (id, fingerprint) = &ids[0];
+    h.autos.approve(id, fingerprint, person).await.unwrap();
+    drop(h);
+
+    let h = house_with("opens-allowed", false, true).await;
+    let (_, body) = call(
+        &h.addr,
+        None,
+        "save_automation_draft",
+        routine("Ouvre", &steps[0]),
+    )
+    .await;
+    let id = draft_id(&body);
+    let fingerprint = h.autos.get(&id).unwrap().fingerprint();
+    let (_, body) = call(
+        &h.addr,
+        Some(KEY),
+        "approve_automation",
+        json!({ "id": id, "fingerprint": fingerprint }),
+    )
+    .await;
+    assert!(body.contains("\\\"live\\\":true"), "{body}");
 }

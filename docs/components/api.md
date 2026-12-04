@@ -961,7 +961,7 @@ gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1
 | `list_automations` | aucun | `{automations:[{id, name, summary, enabled, approved, live, author}]}` | `live` = allumé **et** validé par une personne |
 | `get_automation` | `id` | `{fingerprint, automation, check, runs (5 dernières, étape par étape)}` | `unknown automation` |
 | `save_automation_draft` | `automation` : objet comme `get_automation` le renvoie (`name`, `mode`, `graph` ; `id` pour retravailler un existant ; `id` et `enabled` complétés par défaut) | `{id, fingerprint, status:"draft: a person must approve it in the dashboard", check}` ; avec une clé d'administration, `status` dit d'appeler `approve_automation` | toujours un **brouillon** d'auteur `agent`, clé d'administration ou non ; modifier la logique d'un automatisme validé lui fait perdre sa validation ; ne peut pas allumer |
-| `approve_automation` | `id`, `fingerprint` (obligatoire : la version vérifiée, de `get_automation`) | `{ok:true, id, fingerprint, live}` | **clé d'administration seulement** (§ 4.5), sinon `Refused: this needs a person in the Moli OS dashboard, or an admin key …` ; refusé si l'un de ses ordres demande le code à chaque fois (`… an admin key never typed it …`) ; empreinte périmée : `this automation changed since you looked at it` ; journal au nom `<clé> (admin)`, notice à la maison ; refusé en maison démo |
+| `approve_automation` | `id`, `fingerprint` (obligatoire : la version vérifiée, de `get_automation`) | `{ok:true, id, fingerprint, live}` | **clé d'administration seulement** (§ 4.5), sinon `Refused: this needs a person in the Moli OS dashboard, or an admin key …` ; refusé si l'un de ses ordres demande le code à chaque fois (`… an admin key never typed it …`) ou va vers une serrure, une porte de garage ou un portail, sauf `[mcp.admin] openings = true` ; empreinte périmée : `this automation changed since you looked at it` ; journal au nom `<clé> (admin)`, notice à la maison ; refusé en maison démo |
 | `decide_request` | `id` (le `request` de `send_command`), `approve` (booléen) | `{ok:true, request, approved}` | **clé d'administration seulement** ; accepter un ordre qui demande le code à chaque fois, ou qui ouvre une serrure, un garage ou un portail (sauf `[mcp.admin] openings = true`), est refusé (le refuser reste possible) ; ordre accepté qui échoue : notice à la maison ; `unknown or already decided request`, `request expired` ; journal au nom `<clé> (admin)`, notice à la maison |
 | `test_automation` | `id` | `Run` à blanc (chemin suivi, étape par étape) | conditions lues pour de vrai, rien n'agit, rien n'attend |
 | `pantry_overview` | aucun | `{items, products, offers, providers:[{info, settings}], threshold, basket\|null}` (fiche : `status` pending\|confirmed ; article : `basket`, le panier choisi qui l'achète, ou `null`) | tout le Cellier d'un coup ; brique absente : `Le Cellier n'est pas activé sur cette instance` |
@@ -1041,14 +1041,18 @@ restent soumis à la validation. Code : `crates/moli-api/src/admin_key.rs`, `cal
   d'administration ; un client ou une passerelle MCP qui en envoyait déjà un autre (un jeton à
   lui) reçoit désormais `401` : le retirer de sa configuration.
 - **Ce que la clé ouvre** : `approve_automation` (valider et allumer la version vérifiée :
-  `fingerprint` obligatoire, renvoyé par `get_automation` et `save_automation_draft`),
+  `fingerprint` obligatoire, renvoyé par `get_automation` et `save_automation_draft` ;
+  sauf `openings`, jamais un automatisme qui agit sur un ouvrant),
   `decide_request` (accepter ou refuser un ordre retenu par la garde : pièce protégée, heures
   calmes, machine…). Chaque décision est journalisée au nom `<clé> (admin)`, origine `mcp`, et
   la maison reçoit une notice, pour qu'une personne la voie (aussi quand l'ordre accepté
   échoue).
-- **Ouvertures** : par défaut, la clé n'accepte **pas** un ordre retenu qui ouvre une serrure,
-  une porte de garage ou un portail (`opening a lock, a garage door or a gate: a person approves
-  it`) ; elle peut le refuser. Le propriétaire l'autorise explicitement dans `moli.toml` :
+- **Ouvertures** : par défaut, la clé n'accepte **ni ordre retenu ni automatisme qui ouvre** :
+  un ordre retenu qui ouvre une serrure, une porte de garage ou un portail est refusé (elle peut
+  le refuser, lui) ; un automatisme dont un ordre (`set`, quelle que soit sa valeur, `from`
+  compris, ou `toggle`) va vers une serrure, une porte de garage ou un portail ne se valide pas
+  par la clé (un automatisme validé passe la garde : il ouvrirait ce que la clé ne peut pas
+  ouvrir). Une personne les valide. Le propriétaire l'autorise explicitement dans `moli.toml` :
 
   ```toml
   [mcp.admin]
