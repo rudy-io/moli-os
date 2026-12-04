@@ -353,6 +353,8 @@
   "automatismes.carte.agit_dans": "Acts in: {pieces}",
   "automatismes.carte.valider": "Approve",
   "automatismes.carte.voir": "See the diagram",
+  "automatismes.resume.lire_suite": "Read more",
+  "automatismes.resume.reduire": "Show less",
   "automatismes.carte.change_entre_temps": "It changed in the meantime: read it again before you approve.",
 
   "automatismes.routines.titre": "Routines",

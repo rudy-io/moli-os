@@ -3,6 +3,7 @@
   import Icon from '../ui/Icon.svelte';
   import Canvas from './Canvas.svelte';
   import Inspector from './Inspector.svelte';
+  import Summary from './Summary.svelte';
   import Palette from './Palette.svelte';
   import Mascot from '../moli/Mascot.svelte';
   import { home, note, relative, clock } from '../lib/home.svelte.js';
@@ -368,7 +369,7 @@
     </header>
 
     <section class="sentence" class:bad={errors.length}>
-      <p>{check.summary || '…'}</p>
+      <div class="said"><Summary text={check.summary || '…'} folded={meta.approved && !dirty} /></div>
       {#if check.protected?.length}
         <p class="warn"><Icon name="lock" size={16} />{t('automatismes.editeur.protegee', { pieces: check.protected.join(', ') })}</p>
       {/if}
@@ -622,13 +623,15 @@
     box-shadow: var(--shadow);
   }
 
-  .sentence > p:first-child {
+  .sentence > .said {
+    display: grid;
+    gap: 2px;
     font-size: 17px;
     font-weight: 600;
     line-height: 1.45;
   }
 
-  .sentence.bad > p:first-child {
+  .sentence.bad > .said {
     color: var(--ink-2);
   }
 

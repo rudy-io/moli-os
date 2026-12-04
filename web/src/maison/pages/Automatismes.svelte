@@ -3,6 +3,7 @@
   import Icon from '../ui/Icon.svelte';
   import Mascot from '../moli/Mascot.svelte';
   import Editor from '../auto/Editor.svelte';
+  import Summary from '../auto/Summary.svelte';
   import { home, note, relative } from '../lib/home.svelte.js';
   import { api, asHuman, pending, liveRuns, CATALOG, CANCELLED } from '../lib/auto.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
@@ -113,7 +114,7 @@
       <h3>{a.name}</h3>
       <button class="switch" class:on={item.live} onclick={() => toggle(item)} aria-label={item.live ? t('automatismes.liste.couper') : t('automatismes.liste.activer')} aria-pressed={item.live}><i></i></button>
     </div>
-    <p class="summary">{item.summary}</p>
+    <div class="summary"><Summary text={item.summary} folded toggle={false} /></div>
     <footer>
       <span class="pill {st}">{label}</span>
       {#if AUTHOR[a.author]}<span class="pill">{AUTHOR[a.author]}</span>{/if}
