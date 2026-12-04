@@ -19,9 +19,11 @@ use anyhow::{Context as _, bail};
 
 /// SQLite databases: copied through SQLite itself.
 const DATABASES: [&str; 3] = ["history.db", "energy.db", "pantry.db"];
+/// Whether a file name is one a folder of [`FOLDERS`] keeps.
+type NameCheck = fn(&str) -> bool;
 /// Folders of images, each with the check its file names pass: only those
 /// are copied, and a manifest naming anything else is refused.
-const FOLDERS: [(&str, fn(&str) -> bool); 2] = [
+const FOLDERS: [(&str, NameCheck); 2] = [
     ("plan", moli_api::plan_image_name_ok),
     ("receipts", moli_pantry::receipt_photo_name_ok),
 ];
