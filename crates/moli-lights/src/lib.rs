@@ -321,8 +321,23 @@ pub fn plan(r: &Reading, order: &Setting) -> Plan {
 struct Keys {
     on: Option<Switch>,
     brightness: Option<(Arc<str>, f64)>,
-    color_temp: Option<(Arc<str>, Option<f64>, Option<f64>)>,
+    /// Its key and range in mireds, and whether the bulb itself counts in
+    /// kelvins (a fixture always speaks mireds).
+    color_temp: Option<WhiteKey>,
     color: Option<Arc<str>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct WhiteKey {
+    key: Arc<str>,
+    min: Option<f64>,
+    max: Option<f64>,
+    kelvin: bool,
+}
+
+/// Mireds ↔ kelvins (the same formula both ways).
+fn flip(v: f64) -> f64 {
+    (1_000_000.0 / v).round()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -357,9 +372,22 @@ fn keys(device: &Device) -> Keys {
             };
             (p.key.clone(), max)
         }),
-        color_temp: by(Semantic::ColorTemp).map(|p| match &p.kind {
-            Kind::Numeric { min, max, .. } => (p.key.clone(), *min, *max),
-            _ => (p.key.clone(), None, None),
+        color_temp: by(Semantic::ColorTemp).map(|p| {
+            let (min, max) = match &p.kind {
+                Kind::Numeric { min, max, .. } => (*min, *max),
+                _ => (None, None),
+            };
+            // Kelvins by its unit, or by its range (no lamp is warmer than
+            // 1000 mireds, none is cooler than 1000 K).
+            let kelvin = matches!(&p.unit, Some(Unit::Other(u))
+                    if u.eq_ignore_ascii_case("k") || u.eq_ignore_ascii_case("kelvin"))
+                || min.is_some_and(|m| m >= 1000.0);
+            WhiteKey {
+                key: p.key.clone(),
+                min,
+                max,
+                kelvin,
+            }
         }),
         color: by(Semantic::Color)
             .filter(|p| p.kind == Kind::Text)
@@ -408,10 +436,10 @@ fn read(hub: &Hub, fixture: &Fixture) -> (Reading, Vec<Keys>) {
                     .brightness
                     .as_ref()
                     .and_then(|(key, max)| Some(get(key)?.as_f64()? * 100.0 / max)),
-                color_temp: k
-                    .color_temp
-                    .as_ref()
-                    .and_then(|(key, ..)| get(key)?.as_f64()),
+                color_temp: k.color_temp.as_ref().and_then(|w| {
+                    let v = get(&w.key)?.as_f64().filter(|v| *v > 0.0)?;
+                    Some(if w.kelvin { flip(v) } else { v })
+                }),
                 color: k.color.as_ref().and_then(|key| match get(key)? {
                     Value::Text(t) => Some(t.to_string()),
                     _ => None,
@@ -455,9 +483,12 @@ fn orders(bulb: &str, keys: &Keys, settings: &[Setting]) -> Vec<(PointId, Value)
                     (key.clone(), Value::Float(v))
                 }
                 Setting::ColorTemp(m) => {
-                    let (key, min, max) = keys.color_temp.as_ref()?;
-                    let v = m.max(min.unwrap_or(f64::MIN)).min(max.unwrap_or(f64::MAX));
-                    (key.clone(), Value::Float(v))
+                    let w = keys.color_temp.as_ref()?;
+                    let v = if w.kelvin && *m > 0.0 { flip(*m) } else { *m };
+                    let v = v
+                        .max(w.min.unwrap_or(f64::MIN))
+                        .min(w.max.unwrap_or(f64::MAX));
+                    (w.key.clone(), Value::Float(v))
                 }
                 Setting::Color(c) => (keys.color.clone()?, Value::Text(c.clone())),
             };
@@ -604,7 +635,16 @@ fn device(id: DeviceId, instance: &InstanceId, fixture: &Fixture, keyring: &[Key
     }
     let temps: Vec<(Option<f64>, Option<f64>)> = keyring
         .iter()
-        .filter_map(|k| k.color_temp.as_ref().map(|(_, min, max)| (*min, *max)))
+        .filter_map(|k| {
+            k.color_temp.as_ref().map(|w| {
+                if w.kelvin {
+                    // The warmest kelvins are the most mireds.
+                    (w.max.map(flip), w.min.map(flip))
+                } else {
+                    (w.min, w.max)
+                }
+            })
+        })
         .collect();
     if !temps.is_empty() {
         // What every warm bulb can take.
@@ -929,6 +969,41 @@ mod tests {
         let shown = back.shown();
         assert!(shown.on && !shown.powered && shown.online);
         assert_eq!(plan(&back, &Setting::On(false)), Plan::PowerDown);
+    }
+
+    #[test]
+    fn a_bulb_in_kelvins_takes_and_gives_mireds() {
+        let white = |kelvin: bool, min: f64, max: f64| Keys {
+            color_temp: Some(WhiteKey {
+                key: "color_temp".into(),
+                min: Some(min),
+                max: Some(max),
+                kelvin,
+            }),
+            ..Keys::default()
+        };
+        let tapo = white(true, 2500.0, 6500.0);
+        let hue = white(false, 153.0, 500.0);
+        let warm = [Setting::ColorTemp(400.0)];
+        assert_eq!(
+            orders("tapo:a", &tapo, &warm),
+            vec![(
+                PointId::new(&DeviceId::from("tapo:a"), "color_temp"),
+                Value::Float(2500.0)
+            )]
+        );
+        assert_eq!(
+            orders("hue:a", &hue, &warm),
+            vec![(
+                PointId::new(&DeviceId::from("hue:a"), "color_temp"),
+                Value::Float(400.0)
+            )]
+        );
+        assert_eq!(
+            orders("tapo:a", &tapo, &[Setting::ColorTemp(250.0)])[0].1,
+            Value::Float(4000.0)
+        );
+        assert_eq!(flip(2700.0), 370.0);
     }
 
     #[test]

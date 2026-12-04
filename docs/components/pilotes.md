@@ -1514,7 +1514,7 @@ host = "192.168.1.x"
 - **Protocole** : 100 % local, HTTP (port 80) avec le chiffrement **KLAP v2** : `handshake1` / `handshake2`, cookie `TP_SESSIONID`, AES-128-CBC + signature SHA-256. Interrogation toutes les 5 s.
 - **Configuration** : `host`, `port` (80 par défaut), `mac` (facultative : pour retrouver l'ampoule si la box lui donne une autre adresse avant que Moli ait appris sa MAC).
 - **Secrets** : `auth_hash` = `sha256(sha1(utilisateur) + sha1(mot de passe))` en base64, comme HA le garde ; jamais le mot de passe. `moli-os secrets set <instance> auth_hash`.
-- **Points** (selon ce que l'appareil annonce), **tous écrivables** : `on`, `brightness` (1-100 %), `color_temp` (2500-6500 K), `hue` (0-360), `saturation` (%).
+- **Points** (selon ce que l'appareil annonce), **tous écrivables** : `on`, `brightness` (1-100 %), `color_temp` (2500-6500 K), `hue` (0-360), `saturation` (%), et avec la teinte `color` (`#rrggbb`, la teinte et la saturation à pleine luminosité ; vide en blanc). Une température de 0 (la lampe affiche une couleur) n'est pas publiée : `color_temp` garde le dernier blanc.
 - **Identité** : `device_id` renvoyé par l'appareil (à défaut : l'adresse `host`). Nom = `nickname` décodé.
 - **Adresse qui change** : comme les profils (`profils.md`, « Une adresse qui change », même `moli_net::lan::relocate`, même `data/addresses.json`) : injoignable (3 relevés en marche, ou au démarrage), l'ampoule est cherchée par sa MAC (retenue, sinon celle de `mac`) ; une candidate n'est prise que si elle réussit la poignée de main KLAP avec la clé du compte (`handshake1` prouve que l'appareil la connaît avant que Moli envoie quoi que ce soit) **et** donne le même `device_id`. Journal « retrouvé à une nouvelle adresse ». Une autre ampoule à une adresse apprise n'est jamais prise ; à l'adresse de la config, jamais seule quand la MAC de la sienne est connue (coupée au mur des heures, c'est normal, et toutes les ampoules du compte réussissent la poignée de main) : pour remplacer une ampoule à la même adresse, donner sa MAC dans `mac`. Une adresse ou une MAC changée par une personne est obéie. Tant qu'elle est introuvable, chaque minute : l'adresse où elle a répondu la dernière fois, puis celle de la config. En marche, un autre `device_id` à l'adresse arrête le pilote (relancé, il cherche).
 - **Pièges** : ampoule coupée au mur : statut `waiting` et nouvel essai chaque minute. Session expirée : une nouvelle poignée de main, une fois. Un changement de teinte/saturation remet `color_temp` à 0 (et inversement côté appareil).
@@ -1688,7 +1688,8 @@ pièces ; il commande ensuite les membres en origine `system` (journal : `lumina
 - **Lecture** : chaque événement d'un membre recalcule l'état (une ampoule injoignable n'est
   jamais allumée ; le luminaire est allumé si une ampoule joignable l'est et que le relais
   n'est pas coupé). Membres de toute marque, par sens (`OnOff`, `Brightness` en % ou sur 254,
-  `ColorTemp`, `Color` texte ; « ON »/« OFF » ou booléen).
+  `ColorTemp` en mireds ou en kelvins (convertis : le luminaire parle toujours en mireds),
+  `Color` texte ; « ON »/« OFF » ou booléen).
 - **Ordres** (fonction pure `plan`, testée) : éteindre → les ampoules joignables, le relais
   seulement si aucune ne répond ; allumer ou régler → le relais d'abord s'il est coupé
   (réponse dès qu'il a obéi, puis les ampoules réglées en tâche de fond quand elles

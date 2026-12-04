@@ -78,7 +78,16 @@
       })
       .filter((s) => s.id && s.key && device(s.id)),
   );
+  // A shortcut with a `value` writes that value (a scene, a mode) and is
+  // lit while the point holds it; without, it switches the point on or off.
+  function shortcutOn(s) {
+    return s.value === undefined ? isOn(s.id, s.key) : value(s.id, s.key) === s.value;
+  }
   function toggleShortcut(s) {
+    if (s.value !== undefined) {
+      act(s.point, s.value, t('maison.accueil.raccourci_lancer', { name: s.name }));
+      return;
+    }
     const on = isOn(s.id, s.key);
     act(s.point, !on, t(on ? 'maison.accueil.raccourci_eteindre' : 'maison.accueil.raccourci_allumer', { name: s.name }));
   }
@@ -234,7 +243,7 @@
   {#if shortcuts.length}
     <div class="shortcuts" role="group" aria-label={t('maison.accueil.raccourcis')}>
       {#each shortcuts as s (s.point)}
-        {@const on = isOn(s.id, s.key)}
+        {@const on = shortcutOn(s)}
         <button
           class:on
           aria-pressed={on}
