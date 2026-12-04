@@ -20,5 +20,7 @@
 - **Lu toutes les 30 s** (`poll_secs`), et 4 s après un ordre. Le MQTT temps réel de Navimow n'est pas
   encore utilisé (l'intégration officielle retombe elle aussi sur cette relève quand il se tait).
 - Pas de position ni de zones : l'API publique ne les donne pas pour les modèles sans LiDAR (i105).
-- `fixtures/` : réponses **reconstituées** d'après le SDK officiel et le schéma de Google, pas encore
-  comparées à un vrai compte.
+- `fixtures/` : réponses reconstituées d'après le SDK officiel et le schéma de Google, comparées à un vrai
+  compte (i105, novembre 2026) : même forme.
+- Essayé sur une i105 depuis le 20 novembre 2026 : connexion, jeton renouvelé seul pendant plus de deux
+  semaines, état et batterie, ordres tondre, arrêter et retour à la base.
