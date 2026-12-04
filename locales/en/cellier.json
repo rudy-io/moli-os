@@ -91,6 +91,7 @@
   "cellier.produits.enregistre": "Saved: {nom}",
   "cellier.reglages.seuil": "Threshold to split between two drives",
   "cellier.reglages.seuil_aide": "The split basket is only recommended when it costs at least {pct} % less than the best single drive.",
+  "cellier.reglages.aucune_enseigne": "No chain yet: the shopping list works, without price comparison. To compare drives, list them in moli.toml ([[pantry.chains]]).",
   "cellier.reglages.enseignes": "Stores",
   "cellier.reglages.drive": "Drive",
   "cellier.reglages.en_ligne": "Online",

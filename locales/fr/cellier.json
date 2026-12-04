@@ -91,6 +91,7 @@
   "cellier.produits.enregistre": "Enregistré : {nom}",
   "cellier.reglages.seuil": "Seuil pour répartir entre deux drives",
   "cellier.reglages.seuil_aide": "Le panier réparti n’est recommandé que s’il coûte au moins {pct} % de moins que le meilleur drive seul.",
+  "cellier.reglages.aucune_enseigne": "Aucune enseigne pour l’instant : la liste de courses marche, sans comparaison de prix. Pour comparer des drives, liste-les dans moli.toml ([[pantry.chains]]).",
   "cellier.reglages.enseignes": "Enseignes",
   "cellier.reglages.drive": "Drive",
   "cellier.reglages.en_ligne": "En ligne",

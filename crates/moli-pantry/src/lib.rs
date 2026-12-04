@@ -39,7 +39,6 @@ pub use model::{
     OfferStatus, Product, ProviderInfo, ProviderKind, ProviderSettings, Purchase, Reading, Receipt,
     ReceiptDraft, ReceiptStatus,
 };
-pub use providers::PROVIDERS;
 pub use receipts::{MAX_PHOTOS, photo_name_ok as receipt_photo_name_ok};
 pub use store::{PantryError, Store};
 
@@ -55,6 +54,10 @@ pub struct Config {
     /// configuration is read; empty for UTC. Where a receipt's day begins.
     #[serde(skip)]
     pub timezone: String,
+    /// The chains the house compares (`[[pantry.chains]]`); none: a shopping
+    /// list without price comparison.
+    #[serde(default)]
+    pub chains: Vec<ProviderInfo>,
 }
 
 /// Cheap handle used by the surfaces: the store, and the hub it announces
@@ -76,13 +79,16 @@ impl Pantry {
     /// Opens (or creates) `data_dir/pantry.db`, and erases the receipt photos
     /// that are past their keeping time.
     pub fn open_with(hub: &Hub, data_dir: &Path, config: &Config) -> Result<Self, PantryError> {
+        providers::check(&config.chains).map_err(PantryError::Invalid)?;
         let tz = match config.timezone.trim() {
             "" => jiff::tz::TimeZone::UTC,
             name => jiff::tz::TimeZone::get(name)
                 .map_err(|e| PantryError::Invalid(format!("time zone {name}: {e}")))?,
         };
         let pantry = Self {
-            store: Arc::new(Store::open_in(&data_dir.join(FILE), tz)?),
+            store: Arc::new(
+                Store::open_in(&data_dir.join(FILE), tz)?.with_chains(config.chains.clone()),
+            ),
             hub: hub.clone(),
             data_dir: data_dir.to_path_buf(),
         };
@@ -90,6 +96,11 @@ impl Pantry {
             tracing::warn!(error = %e, "cannot erase the old receipt photos");
         }
         Ok(pantry)
+    }
+
+    /// The chains the house compares (`[[pantry.chains]]`).
+    pub fn chains(&self) -> &[ProviderInfo] {
+        self.store.chains()
     }
 
     /// The folder holding the photos of the receipts.
@@ -109,7 +120,8 @@ impl Pantry {
     /// time yet.
     pub async fn overview(&self, _now: u64) -> Result<serde_json::Value, PantryError> {
         self.read(|s| {
-            let providers: Vec<serde_json::Value> = PROVIDERS
+            let providers: Vec<serde_json::Value> = s
+                .chains()
                 .iter()
                 .zip(s.provider_settings()?)
                 .map(|(info, settings)| json!({ "info": info, "settings": settings }))
@@ -448,7 +460,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("moli-pantry-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let hub = Hub::new(HubOptions::default()).unwrap();
-        let pantry = Pantry::open(&hub, &dir).unwrap();
+        let pantry = Pantry::open_with(
+            &hub,
+            &dir,
+            &Config {
+                chains: providers::sample(),
+                ..Config::default()
+            },
+        )
+        .unwrap();
         assert!(dir.join("pantry.db").exists());
         (pantry, hub, dir)
     }
@@ -493,9 +513,9 @@ mod tests {
         assert_eq!(view["products"], serde_json::json!([]));
         assert_eq!(view["offers"], serde_json::json!([]));
         let providers = view["providers"].as_array().unwrap();
-        assert_eq!(providers.len(), PROVIDERS.len());
-        assert_eq!(providers[0]["info"]["id"], PROVIDERS[0].id);
-        assert_eq!(providers[0]["settings"]["id"], PROVIDERS[0].id);
+        assert_eq!(providers.len(), pantry.chains().len());
+        assert_eq!(providers[0]["info"]["id"], pantry.chains()[0].id);
+        assert_eq!(providers[0]["settings"]["id"], pantry.chains()[0].id);
         assert_eq!(view["threshold"], 0.3);
         assert!(view["basket"].is_null(), "no basket yet");
 

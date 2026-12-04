@@ -3,11 +3,16 @@
 Un adaptateur dit à l'agent comment se servir du site d'une enseigne : où lire, où cliquer, et
 surtout où s'arrêter. Le skill `cellier` (`../SKILL.md`) ne pilote que les enseignes qui en ont un.
 
+Ce dossier n'en contient aucun : un adaptateur décrit le site d'une enseigne précise, tel que la
+maison l'utilise, et reste avec la maison (son propre dépôt, ses propres skills). Ce fichier dit
+comment l'écrire.
+
 ## Ajouter une enseigne
 
-1. **Côté Moli** : une ligne dans `PROVIDERS` (`crates/moli-pantry/src/providers.rs`) avec son `id`,
-   son nom, son genre (`Drive` ou `Online`) et son site. Le minimum de commande et les frais de
-   préparation se règlent dans les réglages de Moli, pas ici.
+1. **Côté Moli** : un bloc `[[pantry.chains]]` dans `moli.toml` avec son `id`, son nom, son genre
+   (`drive` ou `online`) et son site (voir `moli.example.toml`). Moli ne livre aucune enseigne : chaque
+   maison déclare les siennes. Le minimum de commande et les frais de préparation se règlent dans les
+   réglages de Moli, pas ici.
 2. **Côté skill** : un fichier `adapters/<id>.md`, construit **en observant le vrai site** dans le
    Chrome de l'utilisateur, connecté, magasin déjà choisi, en lecture seule et sans rien commander.
 3. **Vérifier** avec l'adaptateur seul : relever le prix de trois produits courants, ajouter puis

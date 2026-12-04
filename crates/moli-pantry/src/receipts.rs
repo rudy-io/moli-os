@@ -763,7 +763,9 @@ mod tests {
     fn setup(name: &str) -> (Store, PathBuf) {
         let dir = std::env::temp_dir().join(format!("moli-receipts-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("pantry.db")).unwrap();
+        let store = Store::open(&dir.join("pantry.db"))
+            .unwrap()
+            .with_chains(crate::providers::sample());
         (store, dir)
     }
 
@@ -1314,7 +1316,9 @@ mod tests {
             )
             .unwrap();
         }
-        let store = Store::open(&path).unwrap();
+        let store = Store::open(&path)
+            .unwrap()
+            .with_chains(crate::providers::sample());
         let old = store.receipts(None).unwrap();
         assert_eq!(old.len(), 1);
         assert_eq!(old[0].version, 1);
@@ -1389,7 +1393,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("moli-receipts-day-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let paris = jiff::tz::TimeZone::get("Europe/Paris").unwrap();
-        let store = Store::open_in(&dir.join("pantry.db"), paris).unwrap();
+        let store = Store::open_in(&dir.join("pantry.db"), paris)
+            .unwrap()
+            .with_chains(crate::providers::sample());
         product(&store, "p1", "Lait");
         // NOW is 01:46 UTC (03:46 in Paris); two hours before is the day
         // before in UTC, the same day in Paris.
@@ -1601,7 +1607,18 @@ mod tests {
             std::env::temp_dir().join(format!("moli-receipts-p-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let hub = Hub::new(HubOptions::default()).unwrap();
-        (Pantry::open(&hub, &dir).unwrap(), dir)
+        (
+            Pantry::open_with(
+                &hub,
+                &dir,
+                &crate::Config {
+                    chains: crate::providers::sample(),
+                    ..crate::Config::default()
+                },
+            )
+            .unwrap(),
+            dir,
+        )
     }
 
     fn jpeg(n: usize) -> Vec<Vec<u8>> {
@@ -1769,7 +1786,15 @@ mod tests {
             .await
             .unwrap();
         drop(pantry);
-        let reopened = Pantry::open(&Hub::new(HubOptions::default()).unwrap(), &dir).unwrap();
+        let reopened = Pantry::open_with(
+            &Hub::new(HubOptions::default()).unwrap(),
+            &dir,
+            &crate::Config {
+                chains: crate::providers::sample(),
+                ..crate::Config::default()
+            },
+        )
+        .unwrap();
         assert!(!reopened.photo_path(r.id, 1).exists());
         assert_eq!(reopened.receipt(r.id).await.unwrap().photos, 0);
         let _ = std::fs::remove_dir_all(dir);

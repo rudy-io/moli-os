@@ -574,7 +574,7 @@ Limites de `Turn` : 14 derniers messages renvoyés au modèle, 2 000 caractères
 
 **Le Cellier : tickets de caisse et achats** (`crates/moli-api/src/pantry.rs`)
 
-Sans `[pantry]`, toutes ces routes répondent `404` `the pantry is not set up ([pantry])`. Un invité y est
+Les enseignes comparées sont celles que la maison liste dans `[[pantry.chains]]` (`id`, `name`, `kind` = `drive` \| `online`, `site` ; voir `moli.example.toml`) : Moli n'en livre aucune, et une fiche, un prix ou un réglage d'une enseigne absente de la liste est refusé. Sans `[pantry]`, toutes ces routes répondent `404` `the pantry is not set up ([pantry])`. Un invité y est
 refusé (`403`), et en maison démo les écritures le sont aussi. Les autres routes `/api/cellier*` (liste,
 produits, fiches, réglages, paniers) sont décrites dans l'en-tête de `pantry.rs`. Les montants sont en
 centimes, les dates en ms. Un ticket est un `Receipt` : `{id, status:"draft"\|"validated", photos (encore

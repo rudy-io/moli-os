@@ -430,7 +430,7 @@ mod tests {
     fn fixed_provider_is_set_aside() {
         let mut lines = xy(1000, 200, 200, 1000);
         let mut capsules = line(7, Some(50), Some(50));
-        capsules.fixed_provider = Some("nespresso".into());
+        capsules.fixed_provider = Some("online-b".into());
         lines.push(capsules);
         let o = compute(&lines, &free_terms(), 0.30);
         assert_eq!(o.elsewhere, vec![7]);

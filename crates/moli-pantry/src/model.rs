@@ -104,7 +104,7 @@ pub struct Offer {
     #[serde(default)]
     pub id: i64,
     pub product: String,
-    /// Chain id, see [`crate::PROVIDERS`].
+    /// Chain id, one of the house's `[[pantry.chains]]`.
     pub provider: String,
     /// The chain's own reference for the product.
     pub reference: String,
@@ -140,7 +140,7 @@ pub struct Reading {
     pub read_by: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
     /// Groceries collected at a store.
@@ -149,13 +149,20 @@ pub enum ProviderKind {
     Online,
 }
 
-/// A store chain the Cellier knows how to compare.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// A store chain the Cellier compares, as the house names it in
+/// `[[pantry.chains]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProviderInfo {
-    pub id: &'static str,
-    pub name: &'static str,
+    /// The word saved with each sheet and price (`drive-a`).
+    pub id: String,
+    /// What people read (`Drive du centre`).
+    pub name: String,
+    /// `drive` (collected at a store, compared) or `online` (delivered).
     pub kind: ProviderKind,
-    pub site: &'static str,
+    /// The chain's site, for the agent that reads its prices.
+    #[serde(default)]
+    pub site: String,
 }
 
 /// What the household set for a chain.

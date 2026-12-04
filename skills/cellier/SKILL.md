@@ -1,6 +1,6 @@
 ---
 name: cellier
-description: Prépare les courses du foyer avec le Cellier de Moli OS (outils MCP pantry_*) et les drives de l'utilisateur dans son propre Chrome (Claude in Chrome) - relève les vrais prix, propose un panier, remplit le ou les paniers des drives et s'arrête avant le paiement. Déclencheurs - « ajoute … aux courses », « prépare les courses », « compare Inter et Carrefour », « j'ai passé la commande », « on a récupéré le drive », « voilà le ticket de caisse », « qu'est-ce qu'on a acheté ».
+description: Prépare les courses du foyer avec le Cellier de Moli OS (outils MCP pantry_*) et les drives de l'utilisateur dans son propre Chrome (Claude in Chrome) - relève les vrais prix, propose un panier, remplit le ou les paniers des drives et s'arrête avant le paiement. Déclencheurs - « ajoute … aux courses », « prépare les courses », « compare les drives », « j'ai passé la commande », « on a récupéré le drive », « voilà le ticket de caisse », « qu'est-ce qu'on a acheté ».
 ---
 
 <!--
@@ -52,8 +52,9 @@ relevés. Moli compare ; l'agent lit les vrais prix sur les sites, remplit les p
 - Claude in Chrome est connecté au **Chrome de l'utilisateur**, avec les comptes des enseignes
   ouverts et le magasin de chaque enseigne déjà choisi sur le site.
 - La connexion et les captchas se font **toujours par l'humain**, jamais par l'agent.
-- Une fiche par enseigne : lire l'adaptateur correspondant dans `adapters/` (`intermarche.md`,
-  `carrefour.md`) avant de toucher au site. Une enseigne sans adaptateur ne se pilote pas.
+- Une fiche par enseigne : lire l'adaptateur correspondant (`adapters/<id>.md`, écrit pour la
+  maison, voir `adapters/README.md`) avant de toucher au site. Une enseigne sans adaptateur ne se
+  pilote pas.
 - Un adaptateur au statut brouillon sert à relever les prix en lecture seule : on ne touche ni au
   panier ni au compte tant que sa limite de paiement n'est pas décrite et vérifiée.
 

@@ -294,7 +294,7 @@ struct RemoveItemArgs {
 /// A product as one chain sells it. Always saved as `pending`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct OfferArg {
-    /// Chain id: intermarche, carrefour, amazon or nespresso.
+    /// Chain id, one of the house's chains (`pantry_overview`).
     provider: String,
     /// The chain's own reference for the product.
     reference: String,

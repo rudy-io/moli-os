@@ -7,8 +7,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use jiff::tz::TimeZone;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::model::{Flexibility, Item, Offer, OfferStatus, Product, ProviderSettings, Reading};
-use crate::providers::PROVIDERS;
+use crate::model::{
+    Flexibility, Item, Offer, OfferStatus, Product, ProviderInfo, ProviderSettings, Reading,
+};
 
 /// The whole schema for a new database. The offers, readings, baskets and
 /// purchases tables are filled by later features but exist from day one.
@@ -217,6 +218,8 @@ pub struct Store {
     conn: Mutex<Connection>,
     /// The house's time zone: where its days begin and end.
     tz: TimeZone,
+    /// The chains the house compares (`[[pantry.chains]]`).
+    chains: Vec<ProviderInfo>,
 }
 
 impl std::fmt::Debug for Store {
@@ -398,7 +401,20 @@ impl Store {
             path: path.to_path_buf(),
             conn: Mutex::new(conn),
             tz,
+            chains: Vec::new(),
         })
+    }
+
+    /// The store comparing these chains (checked by [`crate::providers::check`]).
+    #[must_use]
+    pub fn with_chains(mut self, chains: Vec<ProviderInfo>) -> Self {
+        self.chains = chains;
+        self
+    }
+
+    /// The chains the house compares, in the order it listed them.
+    pub fn chains(&self) -> &[ProviderInfo] {
+        &self.chains
     }
 
     /// The house's time zone.
@@ -674,20 +690,20 @@ impl Store {
             .collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// One line per known chain, in the order of [`PROVIDERS`]; a chain nobody
+    /// One line per chain of the house, in its order; a chain nobody
     /// has set up yet is disabled.
     pub fn provider_settings(&self) -> Result<Vec<ProviderSettings>, PantryError> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
             "SELECT enabled, store, min_order_cents, fee_cents FROM providers WHERE id = ?1",
         )?;
-        PROVIDERS
+        self.chains
             .iter()
             .map(|p| {
                 let saved = stmt
-                    .query_row([p.id], |r| {
+                    .query_row([&p.id], |r| {
                         Ok(ProviderSettings {
-                            id: p.id.into(),
+                            id: p.id.clone(),
                             enabled: r.get(0)?,
                             store: r.get(1)?,
                             min_order_cents: r.get(2)?,
@@ -696,7 +712,7 @@ impl Store {
                     })
                     .optional()?;
                 Ok(saved.unwrap_or_else(|| ProviderSettings {
-                    id: p.id.into(),
+                    id: p.id.clone(),
                     enabled: false,
                     store: String::new(),
                     min_order_cents: 0,
@@ -707,7 +723,7 @@ impl Store {
     }
 
     pub fn save_provider_settings(&self, s: &ProviderSettings) -> Result<(), PantryError> {
-        if !PROVIDERS.iter().any(|p| p.id == s.id) {
+        if !self.chains.iter().any(|p| p.id == s.id) {
             return Err(PantryError::Invalid(format!("unknown provider: {}", s.id)));
         }
         if s.min_order_cents < 0 || s.fee_cents < 0 {
@@ -768,7 +784,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("moli-pantry-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("pantry.db");
-        (Store::open(&path).unwrap(), dir)
+        (
+            Store::open(&path)
+                .unwrap()
+                .with_chains(crate::providers::sample()),
+            dir,
+        )
     }
 
     /// The `purchases` table as the first version created it.
@@ -787,7 +808,7 @@ mod tests {
             status      TEXT NOT NULL DEFAULT 'confirmed'
         );
         INSERT INTO purchases(product, provider, store, qty, price_cents, at, source, status)
-        VALUES ('lait', 'carrefour', 'Ville-A', 2.0, 399, 1000, 'ticket', 'confirmed');";
+        VALUES ('lait', 'drive-a', 'Ville-A', 2.0, 399, 1000, 'ticket', 'confirmed');";
 
     #[test]
     fn an_old_database_is_migrated_once() {
@@ -800,7 +821,9 @@ mod tests {
             .execute_batch(V1_PURCHASES)
             .unwrap();
         for _ in 0..2 {
-            let store = Store::open(&path).unwrap();
+            let store = Store::open(&path)
+                .unwrap()
+                .with_chains(crate::providers::sample());
             let lines = store.purchases(0, u64::MAX / 4).unwrap();
             assert_eq!(lines.len(), 1);
             assert_eq!(lines[0].line_cents, Some(798));
@@ -987,7 +1010,9 @@ mod tests {
         store.add_item("sel", None, 1.0, "Sam", "ui").unwrap();
         let path = dir.join("pantry.db");
         drop(store);
-        let again = Store::open(&path).unwrap();
+        let again = Store::open(&path)
+            .unwrap()
+            .with_chains(crate::providers::sample());
         assert_eq!(again.open_items().unwrap().len(), 1);
         drop(again);
         let _ = std::fs::remove_dir_all(dir);
@@ -1020,14 +1045,14 @@ mod tests {
     fn confirming_an_offer_unconfirms_its_rivals() {
         let (store, dir) = store("confirm");
         let first = store
-            .save_offer(&offer("couches", "carrefour", "A1"))
+            .save_offer(&offer("couches", "drive-a", "A1"))
             .unwrap();
         let second = store
-            .save_offer(&offer("couches", "carrefour", "B2"))
+            .save_offer(&offer("couches", "drive-a", "B2"))
             .unwrap();
         // Another chain's sheet for the same product is not a rival.
         let other = store
-            .save_offer(&offer("couches", "intermarche", "C3"))
+            .save_offer(&offer("couches", "drive-b", "C3"))
             .unwrap();
         store.confirm_offer(other, "Sam").unwrap();
         store.confirm_offer(first, "Élodie").unwrap();
@@ -1055,7 +1080,7 @@ mod tests {
     #[test]
     fn saving_an_offer_again_updates_it_in_place() {
         let (store, dir) = store("offer-upsert");
-        let mut o = offer("lait", "carrefour", "L1");
+        let mut o = offer("lait", "drive-a", "L1");
         let id = store.save_offer(&o).unwrap();
         store.confirm_offer(id, "Sam").unwrap();
         // Same data again: the human's check still stands.
@@ -1077,16 +1102,16 @@ mod tests {
         assert_eq!(all[0].unit_qty, Some(1.0));
         assert_eq!(all[0].status, OfferStatus::Pending);
         // Another reference of the same product and chain is a new candidate.
-        let other = store.save_offer(&offer("lait", "carrefour", "L2")).unwrap();
+        let other = store.save_offer(&offer("lait", "drive-a", "L2")).unwrap();
         assert_ne!(other, id);
         assert_eq!(store.offers(Some("lait")).unwrap().len(), 2);
         assert!(store.offers(Some("riz")).unwrap().is_empty());
         assert!(matches!(
-            store.save_offer(&offer("", "carrefour", "L3")),
+            store.save_offer(&offer("", "drive-a", "L3")),
             Err(PantryError::Invalid(_))
         ));
         assert!(matches!(
-            store.save_offer(&offer("lait", "carrefour", " ")),
+            store.save_offer(&offer("lait", "drive-a", " ")),
             Err(PantryError::Invalid(_))
         ));
         drop(store);
@@ -1096,7 +1121,7 @@ mod tests {
     #[test]
     fn changing_a_confirmed_offer_sends_it_back_to_pending() {
         let (store, dir) = store("offer-reset");
-        let mut o = offer("lait", "carrefour", "L1");
+        let mut o = offer("lait", "drive-a", "L1");
         o.unit_qty = Some(1.0);
         let id = store.save_offer(&o).unwrap();
         store.confirm_offer(id, "Sam").unwrap();
@@ -1130,7 +1155,7 @@ mod tests {
     fn latest_reading_wins_and_old_ones_are_ignored() {
         let (store, dir) = store("readings");
         let id = store
-            .save_offer(&offer("couches", "carrefour", "A1"))
+            .save_offer(&offer("couches", "drive-a", "A1"))
             .unwrap();
         store
             .record_readings(&[reading(id, 1_000, 1_000), reading(id, 1_200, 2_000)])
@@ -1150,10 +1175,10 @@ mod tests {
     fn readings_are_kept_per_offer_and_store() {
         let (store, dir) = store("readings-store");
         let a = store
-            .save_offer(&offer("couches", "carrefour", "A1"))
+            .save_offer(&offer("couches", "drive-a", "A1"))
             .unwrap();
         let b = store
-            .save_offer(&offer("couches", "intermarche", "B1"))
+            .save_offer(&offer("couches", "drive-b", "B1"))
             .unwrap();
         let mut elsewhere = reading(a, 1_100, 1_500);
         elsewhere.store = "Ville-B".into();
@@ -1190,11 +1215,11 @@ mod tests {
     fn provider_settings_list_every_chain_disabled_until_set() {
         let (store, dir) = store("providers");
         let all = store.provider_settings().unwrap();
-        assert_eq!(all.len(), PROVIDERS.len());
+        assert_eq!(all.len(), store.chains().len());
         assert!(all.iter().all(|s| !s.enabled && s.store.is_empty()));
-        assert!(all.iter().zip(PROVIDERS).all(|(s, p)| s.id == p.id));
+        assert!(all.iter().zip(store.chains()).all(|(s, p)| s.id == p.id));
         let set = ProviderSettings {
-            id: "carrefour".into(),
+            id: "drive-a".into(),
             enabled: true,
             store: "Ville-A".into(),
             min_order_cents: 3_000,
@@ -1202,7 +1227,7 @@ mod tests {
         };
         store.save_provider_settings(&set).unwrap();
         let all = store.provider_settings().unwrap();
-        assert_eq!(all.iter().find(|s| s.id == "carrefour"), Some(&set));
+        assert_eq!(all.iter().find(|s| s.id == "drive-a"), Some(&set));
         assert_eq!(all.iter().filter(|s| s.enabled).count(), 1);
         // Saving again replaces.
         let off = ProviderSettings {
@@ -1270,7 +1295,9 @@ mod tests {
         store.set_split_threshold(0.9).unwrap();
         let path = dir.join("pantry.db");
         drop(store);
-        let again = Store::open(&path).unwrap();
+        let again = Store::open(&path)
+            .unwrap()
+            .with_chains(crate::providers::sample());
         assert!((again.split_threshold().unwrap() - 0.9).abs() < f64::EPSILON);
         drop(again);
         let _ = std::fs::remove_dir_all(dir);

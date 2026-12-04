@@ -15,7 +15,6 @@ use crate::model::{
     Basket, BasketStatus, Deviation, Item, Offer, OfferStatus, Product, ProviderKind,
     ProviderSettings, Purchase, Reading,
 };
-use crate::providers::PROVIDERS;
 use crate::receipts::link_label;
 use crate::store::{NOT_IN_A_CART, PantryError, Store, confirm_offer_in, ms, now_ms, ts};
 
@@ -358,7 +357,8 @@ impl Store {
             .into_iter()
             .filter(|s| {
                 s.enabled
-                    && PROVIDERS
+                    && self
+                        .chains()
                         .iter()
                         .any(|p| p.id == s.id && p.kind == ProviderKind::Drive)
             })
@@ -713,8 +713,10 @@ mod tests {
     fn setup(name: &str) -> (Store, PathBuf) {
         let dir = std::env::temp_dir().join(format!("moli-baskets-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("pantry.db")).unwrap();
-        for (id, site) in [("carrefour", "Ville-A"), ("intermarche", "Ville-B")] {
+        let store = Store::open(&dir.join("pantry.db"))
+            .unwrap()
+            .with_chains(crate::providers::sample());
+        for (id, site) in [("drive-a", "Ville-A"), ("drive-b", "Ville-B")] {
             store
                 .save_provider_settings(&ProviderSettings {
                     id: id.into(),
@@ -793,7 +795,7 @@ mod tests {
     fn purchase(product: &str, basket: Option<i64>, status: &str, price: i64) -> Purchase {
         Purchase {
             product: product.into(),
-            provider: "carrefour".into(),
+            provider: "drive-a".into(),
             store: "Ville-A".into(),
             qty: 2.0,
             price_cents: price,
@@ -826,26 +828,10 @@ mod tests {
         for p in ["vieux", "limite", "frais"] {
             product(&store, p);
         }
-        priced(
-            &store,
-            "vieux",
-            "carrefour",
-            "V1",
-            "Ville-A",
-            100,
-            13 * HOUR,
-        );
+        priced(&store, "vieux", "drive-a", "V1", "Ville-A", 100, 13 * HOUR);
         // Exactly twelve hours old still counts.
-        priced(
-            &store,
-            "limite",
-            "carrefour",
-            "L1",
-            "Ville-A",
-            200,
-            12 * HOUR,
-        );
-        priced(&store, "frais", "carrefour", "F1", "Ville-A", 300, HOUR);
+        priced(&store, "limite", "drive-a", "L1", "Ville-A", 200, 12 * HOUR);
+        priced(&store, "frais", "drive-a", "F1", "Ville-A", 300, HOUR);
         let old = store
             .add_item("vieux", Some("vieux"), 1.0, "Sam", "ui")
             .unwrap();
@@ -865,9 +851,9 @@ mod tests {
             .options
             .singles
             .iter()
-            .find(|c| c.key == "carrefour")
+            .find(|c| c.key == "drive-a")
             .unwrap();
-        assert_eq!(single.groups["carrefour"], vec![edge.id, fresh.id]);
+        assert_eq!(single.groups["drive-a"], vec![edge.id, fresh.id]);
         assert_eq!(single.total_cents, 200 + 2 * 300);
         cleanup(store, dir);
     }
@@ -877,7 +863,7 @@ mod tests {
         let (store, dir) = setup("nowhere");
         product(&store, "lait");
         // Sold, but not available today: no price.
-        let id = priced(&store, "lait", "carrefour", "L1", "Ville-A", 100, HOUR);
+        let id = priced(&store, "lait", "drive-a", "L1", "Ville-A", 100, HOUR);
         store
             .record_readings(&[Reading {
                 offer: id,
@@ -904,7 +890,7 @@ mod tests {
         let (store, dir) = setup("store");
         product(&store, "lait");
         // The price seen in another town does not apply to the configured drive.
-        priced(&store, "lait", "carrefour", "L1", "Ville-B", 90, HOUR);
+        priced(&store, "lait", "drive-a", "L1", "Ville-B", 90, HOUR);
         let item = store
             .add_item("lait", Some("lait"), 1.0, "Sam", "ui")
             .unwrap();
@@ -914,7 +900,7 @@ mod tests {
         // With no configured store, the most recent reading of the sheet counts.
         store
             .save_provider_settings(&ProviderSettings {
-                id: "carrefour".into(),
+                id: "drive-a".into(),
                 enabled: true,
                 store: String::new(),
                 min_order_cents: 0,
@@ -930,16 +916,16 @@ mod tests {
     fn a_confirmed_sheet_beats_a_pending_one() {
         let (store, dir) = setup("confirmed-first");
         product(&store, "lait");
-        let sure = priced(&store, "lait", "carrefour", "L1", "Ville-A", 300, 2 * HOUR);
-        priced(&store, "lait", "carrefour", "L2", "Ville-A", 100, HOUR);
+        let sure = priced(&store, "lait", "drive-a", "L1", "Ville-A", 300, 2 * HOUR);
+        priced(&store, "lait", "drive-a", "L2", "Ville-A", 100, HOUR);
         store.confirm_offer(sure, "Élodie").unwrap();
         let item = store
             .add_item("lait", Some("lait"), 1.0, "Sam", "ui")
             .unwrap();
         let basket = store.propose("Sam", vec![], NOW).unwrap();
         let single = &basket.options.singles[0];
-        assert_eq!(single.key, "carrefour");
-        assert_eq!(single.groups["carrefour"], vec![item.id]);
+        assert_eq!(single.key, "drive-a");
+        assert_eq!(single.groups["drive-a"], vec![item.id]);
         assert_eq!(single.total_cents, 300);
         cleanup(store, dir);
     }
@@ -948,8 +934,8 @@ mod tests {
     fn among_pending_sheets_the_most_recently_read_wins() {
         let (store, dir) = setup("pending-recent");
         product(&store, "lait");
-        priced(&store, "lait", "carrefour", "L1", "Ville-A", 300, 2 * HOUR);
-        priced(&store, "lait", "carrefour", "L2", "Ville-A", 100, HOUR);
+        priced(&store, "lait", "drive-a", "L1", "Ville-A", 300, 2 * HOUR);
+        priced(&store, "lait", "drive-a", "L2", "Ville-A", 100, HOUR);
         store
             .add_item("lait", Some("lait"), 1.0, "Sam", "ui")
             .unwrap();
@@ -963,7 +949,7 @@ mod tests {
         let (store, dir) = setup("elsewhere");
         store
             .save_provider_settings(&ProviderSettings {
-                id: "amazon".into(),
+                id: "online-a".into(),
                 enabled: true,
                 store: String::new(),
                 min_order_cents: 0,
@@ -974,17 +960,17 @@ mod tests {
             .save_product(&Product {
                 id: "capsules".into(),
                 name: "Capsules".into(),
-                fixed_provider: Some("amazon".into()),
+                fixed_provider: Some("online-a".into()),
                 ..Product::default()
             })
             .unwrap();
-        priced(&store, "capsules", "amazon", "C1", "", 500, HOUR);
+        priced(&store, "capsules", "online-a", "C1", "", 500, HOUR);
         let item = store
             .add_item("capsules", Some("capsules"), 1.0, "Sam", "ui")
             .unwrap();
         let basket = store.propose("Sam", vec![], NOW).unwrap();
         assert_eq!(basket.options.elsewhere, vec![item.id]);
-        assert!(basket.options.singles.iter().all(|c| c.key != "amazon"));
+        assert!(basket.options.singles.iter().all(|c| c.key != "online-a"));
         assert_eq!(basket.options.singles.len(), 2);
         cleanup(store, dir);
     }
@@ -1008,12 +994,12 @@ mod tests {
         cleanup(store, dir);
     }
 
-    /// A list of one product sold in both drives, carrefour cheaper.
+    /// A list of one product sold in both drives, drive-a cheaper.
     fn two_drives(name: &str) -> (Store, PathBuf, i64, i64, i64) {
         let (store, dir) = setup(name);
         product(&store, "lait");
-        let a = priced(&store, "lait", "carrefour", "L1", "Ville-A", 100, HOUR);
-        let b = priced(&store, "lait", "intermarche", "L2", "Ville-B", 200, HOUR);
+        let a = priced(&store, "lait", "drive-a", "L1", "Ville-A", 100, HOUR);
+        let b = priced(&store, "lait", "drive-b", "L2", "Ville-B", 200, HOUR);
         let item = store
             .add_item("lait", Some("lait"), 1.0, "Sam", "ui")
             .unwrap();
@@ -1025,9 +1011,9 @@ mod tests {
         let (store, dir, a, b, item) = two_drives("choose");
         assert_eq!(status_of(&store, a), OfferStatus::Pending);
         let basket = store.propose("Sam", vec![], NOW).unwrap();
-        let chosen = store.choose(basket.id, "carrefour", &[], "Élodie").unwrap();
+        let chosen = store.choose(basket.id, "drive-a", &[], "Élodie").unwrap();
         assert_eq!(chosen.status, BasketStatus::Chosen);
-        assert_eq!(chosen.chosen.as_deref(), Some("carrefour"));
+        assert_eq!(chosen.chosen.as_deref(), Some("drive-a"));
         assert_eq!(chosen.chosen_by.as_deref(), Some("Élodie"));
         // Only the sheet the option buys is confirmed, by the chooser.
         assert_eq!(status_of(&store, a), OfferStatus::Confirmed);
@@ -1066,17 +1052,17 @@ mod tests {
             Err(PantryError::NotFound(_))
         ));
         assert!(matches!(
-            store.choose(basket.id, "carrefour", &[1], "Sam"),
+            store.choose(basket.id, "drive-a", &[1], "Sam"),
             Err(PantryError::Invalid(_))
         ));
         assert!(matches!(
-            store.choose(999, "carrefour", &[], "Sam"),
+            store.choose(999, "drive-a", &[], "Sam"),
             Err(PantryError::NotFound(_))
         ));
-        store.choose(basket.id, "carrefour", &[0], "Sam").unwrap();
+        store.choose(basket.id, "drive-a", &[0], "Sam").unwrap();
         // A basket already chosen cannot be chosen again.
         assert!(matches!(
-            store.choose(basket.id, "intermarche", &[], "Sam"),
+            store.choose(basket.id, "drive-b", &[], "Sam"),
             Err(PantryError::Invalid(_))
         ));
         cleanup(store, dir);
@@ -1087,7 +1073,7 @@ mod tests {
         let (store, dir, _, _, _) = two_drives("minimum");
         store
             .save_provider_settings(&ProviderSettings {
-                id: "carrefour".into(),
+                id: "drive-a".into(),
                 enabled: true,
                 store: "Ville-A".into(),
                 min_order_cents: 5_000,
@@ -1096,7 +1082,7 @@ mod tests {
             .unwrap();
         let basket = store.propose("Sam", vec![], NOW).unwrap();
         assert!(matches!(
-            store.choose(basket.id, "carrefour", &[], "Sam"),
+            store.choose(basket.id, "drive-a", &[], "Sam"),
             Err(PantryError::Invalid(_))
         ));
         cleanup(store, dir);
@@ -1110,7 +1096,7 @@ mod tests {
             let basket = store.propose("Sam", both(), NOW).unwrap();
             assert_eq!(basket.deviations.len(), 2, "round {round}");
             // The bigger size is accepted, the own brand is not.
-            store.choose(basket.id, "carrefour", &[1], "Sam").unwrap();
+            store.choose(basket.id, "drive-a", &[1], "Sam").unwrap();
         }
         let third = store.propose("Sam", both(), NOW).unwrap();
         assert_eq!(third.deviations, vec![deviation("x", "bigger_size")]);
@@ -1141,7 +1127,7 @@ mod tests {
                 "{target:?}"
             );
         }
-        store.choose(basket.id, "carrefour", &[], "Sam").unwrap();
+        store.choose(basket.id, "drive-a", &[], "Sam").unwrap();
         assert!(matches!(
             store.set_status(basket.id, BasketStatus::Ordered, "Sam"),
             Err(PantryError::Invalid(_))
@@ -1175,7 +1161,7 @@ mod tests {
     fn dropping_a_chosen_basket_frees_its_items() {
         let (store, dir, _, _, item) = two_drives("drop-chosen");
         let basket = store.propose("Sam", vec![], NOW).unwrap();
-        store.choose(basket.id, "carrefour", &[], "Sam").unwrap();
+        store.choose(basket.id, "drive-a", &[], "Sam").unwrap();
         let dropped = store
             .set_status(basket.id, BasketStatus::Dropped, "Sam")
             .unwrap();
@@ -1196,7 +1182,7 @@ mod tests {
     fn confirmed_purchases_close_the_basket() {
         let (store, dir, _, _, _) = two_drives("purchases");
         let basket = store.propose("Sam", vec![], NOW).unwrap();
-        store.choose(basket.id, "carrefour", &[], "Sam").unwrap();
+        store.choose(basket.id, "drive-a", &[], "Sam").unwrap();
         store
             .set_status(basket.id, BasketStatus::Filled, "Sam")
             .unwrap();
@@ -1240,7 +1226,7 @@ mod tests {
     fn recording_confirmed_lines_closes_the_basket_only_when_all_are() {
         let (store, dir, _, _, _) = two_drives("ticket");
         let basket = store.propose("Sam", vec![], NOW).unwrap();
-        store.choose(basket.id, "carrefour", &[], "Sam").unwrap();
+        store.choose(basket.id, "drive-a", &[], "Sam").unwrap();
         store
             .record_purchases(&[
                 purchase("lait", Some(basket.id), "provisional", 100),
@@ -1387,7 +1373,7 @@ mod tests {
     fn a_new_proposal_drops_the_chosen_basket_but_not_a_filled_one() {
         let (store, dir, _, _, item) = two_drives("replace-chosen");
         let first = store.propose("Sam", vec![], NOW).unwrap();
-        store.choose(first.id, "carrefour", &[], "Sam").unwrap();
+        store.choose(first.id, "drive-a", &[], "Sam").unwrap();
         let second = store.propose("Sam", vec![], NOW + 1).unwrap();
         let state = |id: i64| {
             store
@@ -1410,7 +1396,7 @@ mod tests {
         assert_eq!(state(second.id), "proposed");
 
         // A basket already filled (or ordered) has real carts: it stays.
-        store.choose(second.id, "carrefour", &[], "Sam").unwrap();
+        store.choose(second.id, "drive-a", &[], "Sam").unwrap();
         store
             .set_status(second.id, BasketStatus::Filled, "Sam")
             .unwrap();
@@ -1448,10 +1434,10 @@ mod tests {
             .unwrap()
     }
 
-    /// The basket chosen at carrefour, then moved up to `status`.
+    /// The basket chosen at drive-a, then moved up to `status`.
     fn carried(store: &Store, status: BasketStatus) -> i64 {
         let basket = store.propose("Sam", vec![], NOW).unwrap();
-        store.choose(basket.id, "carrefour", &[], "Sam").unwrap();
+        store.choose(basket.id, "drive-a", &[], "Sam").unwrap();
         for next in [BasketStatus::Filled, BasketStatus::Ordered] {
             store.set_status(basket.id, next, "Sam").unwrap();
             if next == status {
@@ -1540,7 +1526,7 @@ mod tests {
             .unwrap();
             id
         };
-        store.choose(proposed.id, "carrefour", &[], "Sam").unwrap();
+        store.choose(proposed.id, "drive-a", &[], "Sam").unwrap();
         assert_eq!(tied_to(&store, item), Some(ordered));
         cleanup(store, dir);
     }
@@ -1609,7 +1595,7 @@ mod tests {
         let (store, dir, _, _, _) = two_drives("refusal-once");
         let twice = vec![deviation("x", "own_brand"), deviation("x", "own_brand")];
         let basket = store.propose("Sam", twice, NOW).unwrap();
-        store.choose(basket.id, "carrefour", &[], "Sam").unwrap();
+        store.choose(basket.id, "drive-a", &[], "Sam").unwrap();
         let count: i64 = store
             .lock()
             .query_row(

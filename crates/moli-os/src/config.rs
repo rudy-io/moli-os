@@ -809,6 +809,39 @@ mod tests {
     }
 
     #[test]
+    fn the_house_lists_its_own_chains() {
+        let config: Config = toml::from_str(
+            "[pantry]
+             [[pantry.chains]]
+id = \"drive-centre\"
+name = \"Drive du centre\"
+kind = \"drive\"
+             site = \"https://www.exemple.fr\"
+             [[pantry.chains]]
+id = \"en-ligne\"
+name = \"En ligne\"
+kind = \"online\"
+",
+        )
+        .unwrap();
+        let chains = &config.pantry.unwrap().chains;
+        assert_eq!(chains.len(), 2);
+        assert_eq!(chains[0].id, "drive-centre");
+        assert_eq!(chains[1].kind, moli_pantry::ProviderKind::Online);
+        assert!(
+            toml::from_str::<Config>(
+                "[[pantry.chains]]
+id = \"x\"
+name = \"X\"
+kind = \"boat\"
+"
+            )
+            .is_err(),
+            "an unknown kind is refused"
+        );
+    }
+
+    #[test]
     fn every_section_inherits_the_house_zone() {
         let config = Config::parse(
             "[server]\ntimezone = \"Indian/Reunion\"\n\

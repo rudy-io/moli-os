@@ -110,7 +110,21 @@ async fn open_house_with(
         ..HubOptions::default()
     })
     .unwrap();
-    let pantry = pantry.then(|| Pantry::open(&hub, &dir).unwrap());
+    let pantry = pantry.then(|| {
+        let chains = ["drive-a", "drive-b"]
+            .map(|id| moli_pantry::ProviderInfo {
+                id: id.into(),
+                name: id.into(),
+                kind: moli_pantry::ProviderKind::Drive,
+                site: String::new(),
+            })
+            .to_vec();
+        let config = moli_pantry::Config {
+            chains,
+            ..moli_pantry::Config::default()
+        };
+        Pantry::open_with(&hub, &dir, &config).unwrap()
+    });
     let options = moli_api::Options {
         ui_pin: Some(moli_api::UiPin::new(PIN)),
         home_path: Some(dir.join("home.json")),
@@ -409,8 +423,8 @@ async fn shelf(addr: &str) -> Vec<i64> {
         "PUT",
         "/api/cellier/settings",
         &json!({ "providers": [
-            { "id": "carrefour", "enabled": true, "store": "Ville-A" },
-            { "id": "intermarche", "enabled": true, "store": "Ville-B" },
+            { "id": "drive-a", "enabled": true, "store": "Ville-A" },
+            { "id": "drive-b", "enabled": true, "store": "Ville-B" },
         ] }),
         "",
     )
@@ -424,8 +438,8 @@ async fn shelf(addr: &str) -> Vec<i64> {
         &json!({
             "product": { "id": "lait", "name": "Lait demi-écrémé" },
             "offers": [
-                { "provider": "carrefour", "reference": "C1", "label": "Lait C" },
-                { "provider": "intermarche", "reference": "I1", "label": "Lait I",
+                { "provider": "drive-a", "reference": "C1", "label": "Lait C" },
+                { "provider": "drive-b", "reference": "I1", "label": "Lait I",
                   "status": "confirmed" },
             ],
         }),
@@ -496,13 +510,13 @@ async fn mcp_pantry_round_trip() {
     assert!(!failed, "{basket}");
     assert_eq!(basket["status"], "proposed");
     assert_eq!(basket["created_by"], "agent-test");
-    assert_eq!(basket["options"]["recommended"], "intermarche", "{basket}");
+    assert_eq!(basket["options"]["recommended"], "drive-b", "{basket}");
 
     // 5. The choice confirms the sheet it relies on.
     let (failed, chosen) = tool(
         &addr,
         "pantry_choose_option",
-        &json!({ "actor": "agent-test", "basket": basket["id"], "option": "intermarche" }),
+        &json!({ "actor": "agent-test", "basket": basket["id"], "option": "drive-b" }),
     )
     .await;
     assert!(!failed, "{chosen}");
@@ -546,7 +560,7 @@ async fn mcp_pantry_edge_cases() {
     assert!(!failed, "{said}");
     // Confirming purchases needs the basket they belong to.
     let line = json!({
-        "product": "lait", "provider": "carrefour", "store": "Ville-A", "qty": 1,
+        "product": "lait", "provider": "drive-a", "store": "Ville-A", "qty": 1,
         "price_cents": 100, "at": 1, "source": "drive", "status": "provisional",
     });
     let (failed, said) = tool(
@@ -585,7 +599,7 @@ async fn mcp_resaving_a_changed_sheet_needs_a_new_check() {
     let resave = |label: &'static str| {
         json!({
             "product": { "id": "lait", "name": "Lait demi-écrémé" },
-            "offers": [{ "provider": "carrefour", "reference": "C1", "label": label }],
+            "offers": [{ "provider": "drive-a", "reference": "C1", "label": label }],
         })
     };
     let status_of = |said: &Json| {
@@ -628,7 +642,7 @@ async fn mcp_purchases_provisional_then_confirmed_once() {
     let (failed, said) = tool(
         &addr,
         "pantry_choose_option",
-        &json!({ "basket": id, "option": "carrefour" }),
+        &json!({ "basket": id, "option": "drive-a" }),
     )
     .await;
     assert!(!failed, "{said}");
@@ -645,7 +659,7 @@ async fn mcp_purchases_provisional_then_confirmed_once() {
     // The order confirmation: provisional lines.
     let line = |price: i64, status: &str| {
         json!({
-            "product": "lait", "provider": "carrefour", "store": "Ville-A", "qty": 2,
+            "product": "lait", "provider": "drive-a", "store": "Ville-A", "qty": 2,
             "price_cents": price, "at": 1, "source": "drive", "status": status,
         })
     };

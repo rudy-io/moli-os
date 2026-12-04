@@ -412,7 +412,15 @@ base_topic = "zigbee2mqtt"
 #                       # seulement) ; absent = le fournisseur de chat
 
 # Le Cellier : la liste de courses du foyer et la comparaison des drives (dormant sans cette section).
+# Moli ne connaît aucune enseigne d'avance : la maison liste les siennes. Sans enseigne, la liste de
+# courses marche, sans comparaison de prix. L'agent qui relève les prix a un adaptateur par enseigne
+# (skills/cellier/adapters/README.md).
 # [pantry]
+# [[pantry.chains]]
+# id = "drive-centre"   # le mot enregistré avec chaque fiche et chaque prix (a-z, 0-9, - et _)
+# name = "Drive du centre"
+# kind = "drive"        # drive : retrait en magasin, comparé ; online : livré, rattaché à un produit
+# site = "https://www.exemple.fr"
 
 # Native Matter: production attestation roots, pairing code only in encrypted vault.
 # See integrations/matter/README.md (IP / multi-admin; no Bluetooth commissioning).

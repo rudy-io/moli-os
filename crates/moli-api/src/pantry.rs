@@ -39,8 +39,8 @@ use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use base64::Engine as _;
 use moli_pantry::{
-    BasketStatus, MAX_PHOTOS, PROVIDERS, Pantry, PantryError, Product, ProviderSettings,
-    ReceiptDraft, ReceiptStatus,
+    BasketStatus, MAX_PHOTOS, Pantry, PantryError, Product, ProviderSettings, ReceiptDraft,
+    ReceiptStatus,
 };
 use moli_runtime::Hub;
 use serde::Deserialize;
@@ -375,9 +375,10 @@ pub(crate) async fn read_receipt(
             .collect::<Vec<_>>(),
         Err(e) => return failed(&e),
     };
-    let chains = PROVIDERS
+    let chains = pantry
+        .chains()
         .iter()
-        .map(|p| (p.id.to_owned(), p.name.to_owned()))
+        .map(|p| (p.id.clone(), p.name.clone()))
         .collect::<Vec<_>>();
     let (read, reader) = match moli.read_receipt(&photos, &products, &chains).await {
         Ok(done) => done,

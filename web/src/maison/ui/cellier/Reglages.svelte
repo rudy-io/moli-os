@@ -119,6 +119,8 @@
       </div>
       <button class="save" disabled={!drafts[p.info.id]}>{t('cellier.reglages.enregistrer')}</button>
     </form>
+  {:else}
+    <p class="muted">{t('cellier.reglages.aucune_enseigne')}</p>
   {/each}
 </div>
 
