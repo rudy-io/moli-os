@@ -55,6 +55,8 @@ pub use voice::{Heard, Speech, SpeechStream, Spoken};
 
 #[cfg(test)]
 mod before;
+#[cfg(test)]
+mod voice_lights_tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Display;
@@ -1270,6 +1272,7 @@ impl Assistant {
         let offered = self.offered_tools(turn.spoken);
         let mut run = Run {
             asker: turn.asker.clone().unwrap_or_default(),
+            voice: heard_by_satellite(turn),
             // The agent's words, brought back by the conversation inside a
             // reply of Moli's: still not an order.
             heard_agent: self.relays_agent(&turn.messages),
@@ -1412,6 +1415,21 @@ impl Assistant {
         }
         if said.is_empty() {
             said = says.join(" ");
+        }
+        // Heard by a satellite, orders all carried out (these and the
+        // turn's earlier ones): a short word, not a second model call nor a
+        // long generated confirmation. A held or failed order still goes
+        // back to the model, which must say so.
+        if run.voice
+            && carried_out
+            && !calls.is_empty()
+            && calls.iter().all(|c| c["function"]["name"] == "set")
+            && run.actions.iter().all(|a| a.status == "done")
+            // A long confirmation after a read is an answer: kept.
+            && (said.is_empty()
+                || (said.chars().count() > 80 && run.tools.iter().all(|tool| tool == "set")))
+        {
+            return Some(moli_i18n::tr!("assistant.reply.done"));
         }
         // Closing needs no words: the satellite's chime says it.
         (carried_out && (!said.is_empty() || run.end)).then_some(said)
@@ -1945,17 +1963,30 @@ impl Assistant {
                 .device(&d)
                 .and_then(|v| v.state.get(key).map(|s| s.value.to_json()))
         });
-        let result = self
-            .0
-            .hub
-            .command_from(
-                &point,
-                Value::from_json(value),
-                Origin::Assistant,
-                Some("Moli".into()),
-                run.caller(),
-            )
-            .await;
+        let result = if run.voice {
+            // Heard by a satellite: `[guard] voice_lights` may judge a light
+            // as the household's (`Hub::voice_command`).
+            self.0
+                .hub
+                .voice_command(
+                    &point,
+                    Value::from_json(value),
+                    Some("Moli (voix)".into()),
+                    run.caller(),
+                )
+                .await
+        } else {
+            self.0
+                .hub
+                .command_from(
+                    &point,
+                    Value::from_json(value),
+                    Origin::Assistant,
+                    Some("Moli".into()),
+                    run.caller(),
+                )
+                .await
+        };
         let mut action = Action {
             point: point.clone(),
             device,
@@ -2156,6 +2187,9 @@ struct Run {
     draft_cost: f64,
     /// Who asks (`Turn::asker`).
     asker: String,
+    /// Heard by a physical voice satellite ([`heard_by_satellite`]): its
+    /// orders go through `Hub::voice_command`, its done orders end on a short word.
+    voice: bool,
     /// Tasks handed over in this turn (`MAX_DELEGATIONS`).
     delegations: usize,
     /// The outside agent's words were read in this turn, or came back in
@@ -2169,6 +2203,18 @@ struct Run {
     /// Each call of the model and each tool with its milliseconds, in order,
     /// for the log: where a slow turn went.
     timeline: Vec<String>,
+}
+
+/// Whether a turn was heard by a physical voice satellite. `asker` is never
+/// read from a request (`#[serde(skip)]`): the satellite's own turn sets
+/// `satellite:<device>`, a request's is a person, a key or an address. So a
+/// client cannot claim it with `surface` or `spoken`.
+fn heard_by_satellite(turn: &Turn) -> bool {
+    turn.spoken
+        && turn
+            .asker
+            .as_deref()
+            .is_some_and(|asker| asker.starts_with("satellite:"))
 }
 
 impl Run {
