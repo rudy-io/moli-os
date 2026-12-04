@@ -16,5 +16,6 @@
   aucun code copié.
 - `fixtures/topics.txt` : relevé sur un vrai GX (Venus OS 3.8x, batterie CAN 48 V,
   SmartSolar 150/35, MultiPlus-II, borne EVCS), novembre 2026 ; portail remplacé.
-- Vérifié en lecture sur ce GX. Écritures : d'après les chemins documentés, pas encore
-  essayées sur une vraie installation.
+- Vérifié en lecture sur ce GX. Écritures de la borne (charge autorisée, mode, courant)
+  essayées sur ce GX depuis le 15 novembre 2026 ; mode de l'onduleur et charge minimale de
+  l'ESS : d'après les chemins documentés, pas encore écrits sur une vraie installation.
