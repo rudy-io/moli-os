@@ -172,6 +172,8 @@
   "pilotes.tapo.temperature_couleur": "Color temperature",
   "pilotes.tapo.teinte": "Hue",
   "pilotes.tapo.saturation": "Saturation",
+  "pilotes.tapo.couleur": "Colour",
+  "pilotes.tapo.couleur_invalide": "invalid colour: {value}",
   "pilotes.tapo.ne_se_regle_pas": "{point} cannot be set",
   "pilotes.tapo.hash_manquant": "auth hash missing: pipe it into `moli-os secrets set {instance} {key}` (base64)",
   "pilotes.tapo.injoignable_nouvel_essai": "bulb unreachable ({error}), retrying every minute",

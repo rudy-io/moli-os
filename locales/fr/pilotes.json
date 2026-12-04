@@ -172,6 +172,8 @@
   "pilotes.tapo.temperature_couleur": "Température de couleur",
   "pilotes.tapo.teinte": "Teinte",
   "pilotes.tapo.saturation": "Saturation",
+  "pilotes.tapo.couleur": "Couleur",
+  "pilotes.tapo.couleur_invalide": "couleur invalide : {value}",
   "pilotes.tapo.ne_se_regle_pas": "{point} ne peut pas être réglé",
   "pilotes.tapo.hash_manquant": "hash d'authentification manquant : le passer à `moli-os secrets set {instance} {key}` (base64)",
   "pilotes.tapo.injoignable_nouvel_essai": "ampoule injoignable ({error}), nouvel essai chaque minute",

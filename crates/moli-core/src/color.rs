@@ -33,6 +33,54 @@ pub fn xy_to_hex(x: f64, y: f64) -> Option<String> {
     Some(format!("#{red:02x}{green:02x}{blue:02x}"))
 }
 
+/// `#rrggbb` → (hue in degrees, saturation 0 to 1), brightness left
+/// aside (lamps that take hue and saturation set it on their own). `None`
+/// for anything else, black included.
+#[must_use]
+pub fn hex_to_hs(hex: &str) -> Option<(f64, f64)> {
+    let [r, g, b] = parse_hex(hex)?.map(|c| f64::from(c) / 255.0);
+    let max = r.max(g).max(b);
+    if max <= 0.0 {
+        return None;
+    }
+    let delta = max - r.min(g).min(b);
+    let hue = if delta <= 0.0 {
+        0.0
+    } else if (max - r).abs() < f64::EPSILON {
+        60.0 * ((g - b) / delta).rem_euclid(6.0)
+    } else if (max - g).abs() < f64::EPSILON {
+        60.0 * ((b - r) / delta + 2.0)
+    } else {
+        60.0 * ((r - g) / delta + 4.0)
+    };
+    let round = |v: f64, places: f64| (v * places).round() / places;
+    Some((round(hue, 10.0), round(delta / max, 1000.0)))
+}
+
+/// (hue in degrees, saturation 0 to 1) → `#rrggbb`, at full brightness.
+/// `None` if either is not a number.
+#[must_use]
+#[allow(clippy::many_single_char_names)]
+pub fn hs_to_hex(hue: f64, saturation: f64) -> Option<String> {
+    if !(hue.is_finite() && saturation.is_finite()) {
+        return None;
+    }
+    let h = hue.rem_euclid(360.0) / 60.0;
+    let c = saturation.clamp(0.0, 1.0);
+    let x = c * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match h {
+        h if h < 1.0 => (c, x, 0.0),
+        h if h < 2.0 => (x, c, 0.0),
+        h if h < 3.0 => (0.0, c, x),
+        h if h < 4.0 => (0.0, x, c),
+        h if h < 5.0 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = 1.0 - c;
+    let [r, g, b] = [r, g, b].map(|v| byte(v + m));
+    Some(format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
 fn parse_hex(hex: &str) -> Option<[u8; 3]> {
     let digits = hex.strip_prefix('#')?;
     if digits.len() != 6 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -71,6 +119,28 @@ fn round4(v: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hue_and_saturation_go_both_ways() {
+        assert_eq!(hex_to_hs("#ff0000"), Some((0.0, 1.0)));
+        assert_eq!(hex_to_hs("#00ff00"), Some((120.0, 1.0)));
+        assert_eq!(hex_to_hs("#ffffff"), Some((0.0, 0.0)));
+        assert_eq!(hex_to_hs("#000000"), None);
+        assert_eq!(hex_to_hs("rouge"), None);
+        assert_eq!(hs_to_hex(240.0, 1.0).as_deref(), Some("#0000ff"));
+        assert_eq!(hs_to_hex(0.0, 0.0).as_deref(), Some("#ffffff"));
+        assert_eq!(hs_to_hex(f64::NAN, 1.0), None);
+        for hex in ["#ff8000", "#ffc768", "#3366cc", "#ff00ff"] {
+            let (h, s) = hex_to_hs(hex).unwrap();
+            let back = hs_to_hex(h, s).unwrap();
+            // Brightness is set aside: compare at full brightness.
+            let (h2, s2) = hex_to_hs(&back).unwrap();
+            assert!(
+                (h - h2).abs() < 1.0 && (s - s2).abs() < 0.01,
+                "{hex} → {back}"
+            );
+        }
+    }
 
     #[test]
     fn primaries_and_white_go_both_ways() {

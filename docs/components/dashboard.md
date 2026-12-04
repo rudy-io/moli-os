@@ -141,6 +141,10 @@ telles que les appareils les nomment).
   une sortie de multiprise), en haut de l'Accueil, juste sous le ciel : un appui allume ou éteint
   le point (`point` = `<appareil>/<clé>`, valeur vrai/faux), la pastille est colorée quand il est
   allumé, grisée quand l'appareil ne répond pas. `icon` : un nom du jeu d'icônes (`power` par défaut).
+  Avec `value`, un appui écrit cette valeur au lieu d'allumer ou d'éteindre, et la pastille est
+  colorée tant que le point la garde : une scène en un geste
+  (`{ "point": "scenes:maison/scene", "value": "nuit", "name": "Nuit", "icon": "moon" }`), le luminaire
+  d'une pièce se met lui en simple interrupteur (`lumieres:<id>/on`).
   La garde s'applique comme partout (pièce protégée, heures calmes).
 - `live_outside` (facultatif, `true`) : le direct des caméras aussi **hors de la maison** (carte « Devant la porte » de l'accueil, visionneuse des caméras). Seulement si la maison a ouvert le port WebRTC de ses caméras vers Internet (Frigate : redirection du port 8555 TCP et UDP, et l'adresse publique dans `go2rtc.webrtc.candidates`) : sans lui, le direct échouerait après 15 s et retomberait sur les images. Le port ne sert que les flux négociés par Moli (même contrôle que les images : pas d'invité, pièce protégée derrière le code). Le passé reste à la maison.
 - `scenes` : les scènes de la maison (`[[scene]]` dans `moli.toml`, voir [pilotes.md](pilotes.md))
