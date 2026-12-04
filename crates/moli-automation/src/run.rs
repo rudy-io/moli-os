@@ -265,9 +265,11 @@ async fn step(
         }
         Step::Set { point, value } => {
             // Words written to a point (an announcement on one speaker)
-            // take the same `{{…}}` as a message (branche de la maison).
+            // take the same `{{…}}` as a message.
             let resolved = match value {
-                Json::String(s) if s.contains("{{") => Ok(Value::Text(render(autos, s, ctx).into())),
+                Json::String(s) if s.contains("{{") => {
+                    Ok(Value::Text(render(autos, s, ctx).into()))
+                }
                 other => resolve(hub, other),
             };
             match resolved {
