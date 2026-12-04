@@ -233,9 +233,24 @@ mod tests {
         let live = crate::tools();
         let frozen = tools().unwrap();
         for name in ["get_device", "energy", "history"] {
+            let mut offered = shape(&by_name(&live, name));
+            if name == "energy" {
+                // Optional reporting arguments belong to the general cloud
+                // conversation. The trained house model still uses its frozen
+                // energy action, spoken deterministically by house_call.
+                for key in ["period", "meter", "from", "to"] {
+                    assert!(
+                        !offered["required"]
+                            .as_array()
+                            .unwrap()
+                            .contains(&json!(key))
+                    );
+                    offered["properties"].as_object_mut().unwrap().remove(key);
+                }
+            }
             assert_eq!(
                 shape(&by_name(&frozen, name)),
-                shape(&by_name(&live, name)),
+                offered,
                 "tool {name} diverges from the one Moli offers: update tools/model/contract/tools.json and bump the version"
             );
         }
