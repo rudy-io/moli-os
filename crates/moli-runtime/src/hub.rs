@@ -536,6 +536,16 @@ struct Journal {
     next_id: u64,
 }
 
+/// What the journal keeps of an order's value. A sign-in (`sign_in`: the
+/// address a login page ends on, with its one-time code and the account's
+/// identity) is never written down: the order itself is.
+fn journaled(point: &PointId, value: Value) -> Value {
+    match point.split() {
+        Some((_, "sign_in")) => Value::Null,
+        _ => value,
+    }
+}
+
 impl Hub {
     /// Creates a hub, loading persisted labels and cached values if configured.
     /// A corrupt state cache is discarded (it is only a cache); corrupt
@@ -910,7 +920,7 @@ impl Hub {
             actor,
             Action::Command {
                 point: point.clone(),
-                value,
+                value: journaled(point, value),
             },
             outcome,
             started,
@@ -2012,7 +2022,7 @@ impl Hub {
             let (point, wanted) = (watch.point.clone(), watch.wanted.clone());
             let action = Action::Command {
                 point: point.clone(),
-                value: wanted.clone(),
+                value: journaled(&point, wanted.clone()),
             };
             for send in 2..=MAX_SENDS {
                 if hub.settled(&mut watch).await

@@ -151,6 +151,30 @@ async fn command_round_trip_updates_state_and_journal() {
     assert!(matches!(journal[0].action, Action::Command { .. }));
 }
 
+/// A sign-in carries a one-time code and the account's identity: the
+/// journal keeps the order, never its value.
+#[tokio::test]
+async fn a_sign_in_is_journaled_without_its_value() {
+    let (hub, _cancel) = start(false).await;
+    let _ = hub
+        .command(
+            &point("sign_in"),
+            Value::Text("https://login.example/done?code=secret".into()),
+            Origin::Ui,
+            None,
+        )
+        .await;
+    let journal = hub.journal(10);
+    assert_eq!(journal.len(), 1);
+    assert!(matches!(
+        &journal[0].action,
+        Action::Command {
+            value: Value::Null,
+            ..
+        }
+    ));
+}
+
 /// The same value read again within five minutes tells nothing (#230):
 /// neither a change nor a `Seen`. Its reading's time still moves, for the API.
 #[tokio::test]
