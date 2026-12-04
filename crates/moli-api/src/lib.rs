@@ -18,6 +18,7 @@ mod access;
 mod assets;
 mod assistant;
 mod automations;
+mod calendars;
 mod caller;
 mod directory;
 mod guard;
@@ -158,6 +159,8 @@ pub struct Options {
     /// Explicit enabled cloud observers; no credentials.
     pub overkiz_cloud:
         std::collections::BTreeMap<moli_core::InstanceId, moli_overkiz::cloud::Config>,
+    /// The house's `calendar` drivers, read by `/api/calendars`.
+    pub calendars: Vec<(moli_core::InstanceId, Arc<moli_calendar::Calendar>)>,
 }
 
 /// Builds the complete HTTP application. Live streams end when `shutdown`
@@ -201,7 +204,8 @@ fn device_routes() -> Router<Hub> {
         )
 }
 
-/// The house's plan, its phones, its machines, the sky over it.
+/// The house's plan, its phones, its machines, the sky over it, its
+/// calendars.
 fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hub> {
     // The host script writes it next to `home.json`.
     let infra = options
@@ -213,6 +217,10 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
         .merge(weather::routes(options.weather.clone()))
         .route("/api/infra", get(rest::infra))
         .layer(Extension(rest::InfraFile(infra)))
+        .route("/api/calendars", get(calendars::list))
+        .layer(Extension(calendars::Calendars(Arc::new(
+            options.calendars.clone(),
+        ))))
         .route("/api/plan", get(plan::get).put(plan::put))
         .route(
             "/api/plan/images",

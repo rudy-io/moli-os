@@ -15,6 +15,7 @@
 
 pub mod holidays;
 pub mod ics;
+pub mod upcoming;
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};

@@ -2022,10 +2022,17 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 - **Rythme** : points recalculés chaque minute (ils changent à minuit) ; chaque fichier relu
   quand sa date ou sa taille change. Absent ou illisible : avertissement du pilote ; un
   calendrier jamais lu est hors ligne, un calendrier déjà lu garde ses événements.
+- **Les mois à venir** (`src/upcoming.rs`) : pour `GET /api/calendars` et la carte « Calendrier »
+  de Système, chaque calendrier relu à la demande dans les mêmes fichiers que le pilote : ses
+  événements des **12 mois** à venir (un événement commencé avant aujourd'hui et pas fini y est ;
+  une répétition annuelle y revient), **200** au plus par calendrier (`more` au-delà), du premier
+  au dernier jour inclus ; et les jours fériés de la même période. Un fichier absent ou trop gros
+  est dit (`read: false`, `problem`), sans empêcher les autres.
 - **Tests** : `src/holidays.rs` (Pâques, jours de l'année, Alsace-Moselle), `src/ics.rs`
   (calendrier scolaire réel, heures et fuseaux, durées, répétition annuelle, règle non suivie,
   événement annulé, alarme imbriquée, ligne repliée, fichier quelconque), `src/lib.rs` (options,
-  chemins hors du dossier `data`, genre du jour, jour calme).
+  chemins hors du dossier `data`, genre du jour, jour calme), `src/upcoming.rs` (mois à venir,
+  événement commencé, répétition, borne de 200, fichier illisible, lecture dans `data`).
 
 ## `engie` : compte ENGIE Belgique (`crates/moli-engie`)
 

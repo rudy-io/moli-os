@@ -20,6 +20,7 @@ moli-assistant.workspace = true
 moli-automation.workspace = true
 moli-net.workspace = true
 moli-overkiz.workspace = true
+moli-calendar.workspace = true
 moli-weather.workspace = true
 anyhow.workspace = true
 axum.workspace = true

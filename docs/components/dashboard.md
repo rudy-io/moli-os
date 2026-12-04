@@ -326,6 +326,15 @@ appareils changent. En tête : Moli contre HA (mémoire, processeur, taille, ré
 tendance des livraisons) lu dans `data/perf.jsonl`. Un nouveau pilote ou une nouvelle brique y
 apparaît sans toucher à la page.
 
+## La carte « Calendrier » (`ui/CalendarCard.svelte`)
+
+Dans Système, pour une maison qui a un pilote `calendar` (`calendarPresent`, `lib/calendars.js`) :
+les événements des calendriers et les jours fériés des douze mois à venir (`/api/calendars`),
+groupés par mois, d'abord les trois premiers mois puis tous sur demande. Une pastille par
+calendrier (légende en tête), « jour calme » sur un événement d'un calendrier `quiet` et sur un
+férié, « en cours » sur ce qui a commencé et n'est pas fini. Un calendrier illisible est dit
+avec sa raison. Lecture seule : ajouter un événement passe encore par le fichier `.ics`.
+
 ## Programmations TaHoma en lecture seule
 
 La page TaHoma (`#/somfy`), accessible depuis Système, présente les jours, horaires et actions du catalogue
