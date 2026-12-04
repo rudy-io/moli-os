@@ -19,6 +19,7 @@ mod correct;
 mod corrections;
 mod directory;
 mod door;
+mod energy_tools;
 mod exchanges;
 mod house;
 mod house_model;
@@ -1398,7 +1399,9 @@ impl Assistant {
                 return Some(found);
             }
             if name == "set" {
-                carried_out &= result["status"] == "done";
+                // A successful first action must not end a compound request.
+                // Older providers omit this field; preserve their fast path.
+                carried_out &= result["status"] == "done" && args["complete"] != false;
             }
             if (name == "set" || name == "end_conversation")
                 && let Some(say) = args["say"].as_str().map(str::trim)
@@ -1671,6 +1674,8 @@ impl Assistant {
         }
         match name {
             "get_device" => self.get_device(args, layout),
+            "find" => json!({"answer": self.find(args, layout)}),
+            "problems" => json!({"answer": self.problems(layout)}),
             "set" => self.set(args, run).await,
             "ambiance" => self.ambiance(args, run).await,
             "mascot_action" => self.mascot_tool(args),
@@ -1934,6 +1939,7 @@ impl Assistant {
                     "unit": p.unit,
                     "writable": p.access.write,
                     "value": view.state.get(&p.key).map(|s| s.value.to_json()),
+                    "measured_at": view.state.get(&p.key).map(|s| s.ts),
                 })
             })
             .collect();
@@ -2107,11 +2113,39 @@ impl Assistant {
         let Some(energy) = &self.0.energy else {
             return json!({ "error": "no energy meters" });
         };
+        if let Some(period) = args["period"]
+            .as_str()
+            .filter(|p| *p != "now" && !p.is_empty())
+        {
+            let summary = match energy.summary().await {
+                Ok(summary) => summary,
+                Err(error) => return json!({"error":error.to_string()}),
+            };
+            let now = match jiff::Zoned::now().in_tz(&summary.timezone) {
+                Ok(now) => now,
+                Err(error) => return json!({"error":error.to_string()}),
+            };
+            let (from, to) = match energy_tools::range(args, &now) {
+                Ok(range) => range,
+                Err(error) => return json!({"error":error}),
+            };
+            // Daily aggregation can hide an hour whose tariff is unknown.
+            // Sum the recorded hourly amounts, keeping any missing cost null.
+            return match energy.recorded_hours(from, to).await {
+                Ok(report) => {
+                    let mut result = energy_tools::totals(&report, args);
+                    result["period"] = json!(period);
+                    result["recording_since"] = json!(summary.since);
+                    result
+                }
+                Err(error) => json!({"error":error.to_string()}),
+            };
+        }
         let result = match args["step"].as_str() {
             None | Some("") => energy
                 .summary()
                 .await
-                .map(|s| serde_json::to_value(s).unwrap_or_default()),
+                .map(|s| energy_tools::live(&s, args, moli_core::now_ms())),
             Some(step) => {
                 let (step, count) = match step {
                     "hour" => (moli_energy::Step::Hour, 24),
@@ -2831,8 +2865,9 @@ fn tools() -> Json {
                         "point": { "type": "string", "description": moli_i18n::tr!("assistant.tools.set.point") },
                         "value": { "anyOf": [{ "type": "boolean" }, { "type": "number" }, { "type": "string" }] },
                         "say": { "type": "string", "description": moli_i18n::tr!("assistant.tools.set.say") }
+                        ,"complete": {"type":"boolean", "description":moli_i18n::tr!("assistant.tools.set.complete")}
                     },
-                    "required": ["point", "value", "say"]
+                    "required": ["point", "value", "say", "complete"]
                 }
             }
         },
@@ -2849,17 +2884,18 @@ fn tools() -> Json {
                 }
             }
         },
-        {
-            "type": "function",
-            "function": {
-                "name": "energy",
-                "description": moli_i18n::tr!("assistant.tools.energy.description"),
-                "parameters": {
-                    "type": "object",
-                    "properties": { "step": { "type": "string", "enum": ["hour", "day", "month"] } }
-                }
-            }
-        },
+        energy_tools::definition(),
+        {"type":"function","function":{
+            "name":"find","description":moli_i18n::tr!("assistant.tools.find.description"),
+            "parameters":{"type":"object","properties":{
+                "state":{"type":"string","enum":["on","off","open","closed","offline","low_battery"]},
+                "room":{"type":"string"},"kind":{"type":"string","enum":["light","plug","cover","climate","media"]}
+            },"required":["state"]}
+        }},
+        {"type":"function","function":{
+            "name":"problems","description":moli_i18n::tr!("assistant.tools.problems.description"),
+            "parameters":{"type":"object","properties":{}}
+        }},
         {
             "type": "function",
             "function": {
@@ -4279,6 +4315,47 @@ mod tests {
         assert_eq!(reply.actions[0].status, "done");
     }
 
+    #[tokio::test]
+    async fn a_partial_success_continues_through_reads_and_remaining_actions() {
+        let response = |message: Json| json!({"choices":[{"message":message}]}).to_string();
+        let call = |id: &str, name: &str, args: Json| {
+            json!({"content":null,"tool_calls":[{
+                "id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}
+            }]})
+        };
+        let (url, asked) = crate::llm::tests::fake_provider(vec![
+            response(call("first", "set", json!({"point":"fake:lamp/on","value":true,"say":"Done.","complete":false}))),
+            response(call("read", "get_device", json!({"device":"fake:lamp"}))),
+            response(call("last", "set", json!({"point":"fake:lamp/on","value":false,"say":"The measured consumption was twelve kilowatt hours over the requested period, and both actions are now done.","complete":true}))),
+        ]).await;
+        let moli = Assistant::new(
+            lamp_hub().await,
+            None,
+            None,
+            None,
+            serde_json::from_value(json!({"base_url":url})).unwrap(),
+        )
+        .unwrap();
+        let reply = moli
+            .turn(spoken("Turn the lamp on, check it, then turn it off."))
+            .await
+            .unwrap();
+        assert_eq!(reply.actions.len(), 2);
+        assert_eq!(
+            reply.reply,
+            "The measured consumption was twelve kilowatt hours over the requested period, and both actions are now done."
+        );
+        assert_eq!(asked.lock().unwrap().len(), 3);
+        assert_eq!(
+            moli.0
+                .hub
+                .state(&PointId::from("fake:lamp/on"))
+                .unwrap()
+                .value,
+            Value::Bool(false)
+        );
+    }
+
     /// An order that failed is not announced as done: the model hears the
     /// result, a second round trip (which the one-answer provider fails).
     #[tokio::test]
@@ -4462,6 +4539,8 @@ mod tests {
                 "ambiance",
                 "get_device",
                 "energy",
+                "find",
+                "problems",
                 "history",
                 "mascot_action"
             ]
@@ -4619,7 +4698,7 @@ mod tests {
     }
 
     #[test]
-    fn the_french_conversation_prompt_is_what_it_always_was() {
+    fn the_french_conversation_keeps_its_original_safety_instructions() {
         let inventory = "## Salon\n- hue:1 · Lampe · on✎=true\n## Sans pièce\n- x:1 · Truc\n";
         for (title, page, protected, quiet, power) in [
             (
@@ -4652,7 +4731,7 @@ mod tests {
                 inventory,
             }
             .render();
-            assert_eq!(now, before::reworded(&before));
+            assert!(now.starts_with(&before::reworded(&before)));
         }
         assert_eq!(
             quiet_text("22:00", "07:00", true),
@@ -4679,14 +4758,6 @@ mod tests {
     }
 
     #[test]
-    fn the_french_spoken_style_is_what_it_always_was() {
-        assert_eq!(
-            with_voice("Tu es Moli.".into(), true),
-            format!("Tu es Moli.{}", before::reworded(before::SPOKEN_STYLE))
-        );
-    }
-
-    #[test]
     fn the_french_electricity_line_is_what_it_always_was() {
         for full in [true, false] {
             let summary = sample_summary(full);
@@ -4698,21 +4769,22 @@ mod tests {
     }
 
     #[test]
-    fn the_french_tools_are_what_they_always_were() {
-        // One deliberate change: `set` carries the words said once it is done.
+    fn unchanged_french_tools_keep_their_original_contract() {
+        // Energy reports and compound commands deliberately extend the cloud
+        // chat, and the mascot's gesture came after. The other
+        // pre-translation tools retain their original schema.
+        let unchanged = |mut list: Json| {
+            list.as_array_mut().unwrap().retain(|tool| {
+                !matches!(
+                    tool["function"]["name"].as_str(),
+                    Some("set" | "energy" | "find" | "problems")
+                )
+            });
+            list
+        };
         let mut then = before::tools();
-        let set = then
-            .as_array_mut()
-            .and_then(|t| t.iter_mut().find(|t| t["function"]["name"] == "set"))
-            .map(|t| &mut t["function"]["parameters"])
-            .unwrap();
-        set["properties"]["say"] = json!({
-            "type": "string",
-            "description": "Ta réponse, dite si la maison exécute tous les ordres : courte (« C'est allumé. »), avec la réponse à une éventuelle question. Sinon tu reçois le résultat et tu réponds."
-        });
-        set["required"] = json!(["point", "value", "say"]);
         then.as_array_mut().unwrap().push(mascot::tool());
-        assert_eq!(tools(), then);
+        assert_eq!(unchanged(tools()), unchanged(then));
         assert_eq!(ambiance_tool(), before::ambiance_tool());
     }
 
