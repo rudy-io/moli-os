@@ -292,6 +292,20 @@ read -rs V; printf %s "$V" | moli-os secrets set salon api_key; unset V
 La valeur est celle de `api: encryption: key:` du firmware (base64). Le pilote la convertit en
 clé Noise (`noise::psk_from_base64`).
 
+**Les lumières la nuit** : pendant les heures calmes (`[guard] quiet_hours`), un ordre du satellite
+attend qu'une personne le valide, comme tout ordre d'agent. Pour qu'il allume ou éteigne les
+lumières sans cela, l'écrire dans `moli.toml` (coupé par défaut) :
+
+```toml
+[guard]
+voice_lights = true
+```
+
+Seul le marche/arrêt d'une vraie lumière en profite ; pièces et appareils protégés, mode `pin` et
+code à chaque fois gardent leur garde ([SECURITY-MODEL.md](../SECURITY-MODEL.md)). Un ordre réussi
+reçoit une confirmation courte (« Voilà. »), sans second appel au modèle ; un refus ou un échec
+continue d'être expliqué.
+
 ## Ce que le satellite publie dans Moli
 
 ### Animation vocale des écrans
