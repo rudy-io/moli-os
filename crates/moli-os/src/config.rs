@@ -248,6 +248,10 @@ pub struct Server {
     /// nobody coming through Cloudflare is recognized).
     #[serde(default)]
     pub access: Option<moli_api::AccessConfig>,
+    /// The ways in from outside the house: VPN subnets, reverse proxies
+    /// (docs/SECURITY-MODEL.md). Nothing declared: as before.
+    #[serde(default)]
+    pub remote: moli_api::RemoteConfig,
     /// The house's time zone (IANA): when automations fire, where energy
     /// days are cut, the assistant's clock, the quiet hours. Absent: the
     /// system's, named at start (in a container, usually UTC).
@@ -294,6 +298,7 @@ impl Default for Server {
             history_days: default_history_days(),
             history_hourly: Vec::new(),
             access: None,
+            remote: moli_api::RemoteConfig::default(),
             timezone: None,
             language: default_language(),
             demo: false,
@@ -409,6 +414,43 @@ impl Config {
         Ok(config)
     }
 
+    /// What would open the house wider than it says (I6).
+    fn check_remote(&self) -> anyhow::Result<()> {
+        self.server.remote.check().map_err(|e| anyhow::anyhow!(e))?;
+        // The tunnel (cloudflared) and a declared proxy cannot both be on
+        // 127.0.0.1: Moli could not tell their requests apart.
+        if self.server.access.is_some()
+            && self
+                .server
+                .remote
+                .proxies
+                .iter()
+                .any(|p| p.to_canonical().is_loopback())
+        {
+            bail!(
+                "[server.access] (cloudflared) and a [server.remote] proxy are both on 127.0.0.1: put the proxy on another address of this machine or of the home network"
+            );
+        }
+        Ok(())
+    }
+
+    /// What is allowed but worth a second look: shown at start and by
+    /// `moli-os check-config`.
+    pub fn warnings(&self) -> Vec<String> {
+        // Moli never means to listen on the Internet itself (I9): a public
+        // address is signalled (an IPv6 global address is common behind the
+        // box's firewall); 0.0.0.0 is the machine's, behind its firewall.
+        let listen = self.server.listen.ip().to_canonical();
+        if listen.is_unspecified() || listen.is_loopback() || moli_api::Net::is_home_address(listen)
+        {
+            return Vec::new();
+        }
+        vec![format!(
+            "[server] listen = {}: a public address; Moli is meant to listen on this machine or the home network, behind the firewall (see [server.remote])",
+            self.server.listen
+        )]
+    }
+
     /// The configuration, its time zone resolved and given to every
     /// section that reads one (see `timezone`).
     fn parse(text: &str) -> anyhow::Result<Self> {
@@ -509,6 +551,7 @@ impl Config {
                 bail!("duplicate driver id {:?}", driver.id);
             }
         }
+        self.check_remote()?;
         if self.server.worker_threads == 0 {
             bail!("worker_threads must be ≥ 1");
         }
@@ -795,6 +838,50 @@ mod tests {
         let config: Config = toml::from_str(include_str!("../../../moli.example.toml")).unwrap();
         config.check().unwrap();
         assert_eq!(config.drivers[0].kind, "z2m");
+    }
+
+    #[test]
+    fn the_tunnel_and_a_proxy_cannot_share_127_0_0_1() {
+        let access = "[server.access]\nteam = \"maison\"\naud = \"abc\"\n";
+        let with = |proxy: &str| {
+            Config::parse(&format!(
+                "[server]\nremote = {{ proxies = [\"{proxy}\"] }}\n{access}"
+            ))
+            .and_then(|config| config.check())
+        };
+        assert!(with("127.0.0.1").is_err());
+        assert!(with("192.168.0.5").is_ok());
+    }
+
+    #[test]
+    fn a_public_listen_address_is_signalled_not_refused() {
+        let warnings = |listen: &str| {
+            Config::parse(&format!("[server]\nlisten = \"{listen}\""))
+                .unwrap()
+                .warnings()
+        };
+        assert_eq!(warnings("203.0.113.9:8790").len(), 1);
+        assert_eq!(warnings("[2001:db8::1]:8790").len(), 1);
+        for home in ["0.0.0.0:8790", "127.0.0.1:8790", "192.168.0.10:8790"] {
+            assert!(warnings(home).is_empty(), "{home}");
+        }
+    }
+
+    #[test]
+    fn a_remote_that_would_open_the_internet_is_refused() {
+        let with = |server: &str| -> anyhow::Result<()> {
+            let config: Config = toml::from_str(&format!("[server]\n{server}"))?;
+            config.check()
+        };
+        assert!(
+            with("[server.remote]\nvpn = [\"10.6.0.0/24\"]\nproxies = [\"127.0.0.1\"]").is_ok()
+        );
+        assert!(with("[server.remote]\nvpn = [\"0.0.0.0/0\"]").is_err());
+        assert!(with("[server.remote]\nproxies = [\"203.0.113.9\"]").is_err());
+        assert!(with("[server.remote]\nvpn = [\"172.31.0.0/11\"]").is_err());
+        assert!(with("[server.remote]\nvpn = [\"100.127.0.0/9\"]").is_err());
+        assert!(with("listen = \"203.0.113.9:8790\"").is_ok());
+        assert!(with("listen = \"192.168.0.10:8790\"").is_ok());
     }
 
     #[test]

@@ -57,18 +57,41 @@ Pour les autres intégrations, une à la fois dans `data/moli.toml` : un bloc `[
 
 ## 5. Y accéder hors de chez soi (facultatif)
 
-Ne jamais ouvrir le port 8790 sur Internet. Deux façons sûres :
+Ne jamais ouvrir le port 8790 sur Internet. Les règles sont dans
+[SECURITY-MODEL.md](../SECURITY-MODEL.md). Trois façons sûres :
 
-- **Tailscale** (ou un autre VPN) en **routeur de sous-réseau** : le téléphone joint Moli à son adresse
-  sur le réseau de la maison. Une adresse Tailscale directe (`100.x`) est traitée comme l'extérieur.
+- **Un VPN** (WireGuard, Tailscale…) : en **routeur de sous-réseau**, le téléphone joint Moli à son
+  adresse sur le réseau de la maison. Mieux : déclarer le sous-réseau du VPN dans `[server.remote] vpn`
+  ; ses appareils sont alors le foyer **venu de l'extérieur**, et ce qui reste à la maison (agents,
+  machines, installation, clés, code) leur est refusé. Une adresse Tailscale directe (`100.x`) non
+  déclarée est traitée comme l'extérieur.
 - **Cloudflare Tunnel + Access** : Moli vérifie lui-même l'identité signée par Access ; section
   `[server.access]` de `moli.toml` (`team`, `aud`, et `owners` pour les e-mails qui peuvent choisir le code
   sans connaître l'actuel). Voir [api.md](api.md).
 
-Jamais de proxy inverse devant Moli (Nginx, Caddy, Traefik, `tailscale serve`…), ni sur la même machine
-ni sur une autre du réseau : tout le monde y paraîtrait local ou de la maison. Moli traite d'ailleurs
-toute requête qui dit avoir été relayée (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) comme venue de
-l'extérieur : seules la page de connexion et la connexion par mot de passe y répondent.
+- **Un proxy inverse déclaré** (Nginx, Caddy, Traefik…, sur cette machine ou une autre du réseau) :
+  son adresse dans `[server.remote] proxies`, le nom public dans `allowed_hosts`. Ce qu'il relaie est un
+  inconnu jusqu'à la connexion par mot de passe, reconnu par l'adresse que le proxy ajoute en dernier à
+  `X-Forwarded-For` ; ce qui reste à la maison est refusé. **Tout ce qui arrive de l'adresse d'un proxy
+  déclaré vient de l'extérieur, quels que soient ses en-têtes** (`CF-Ray`, `Forwarded`, `X-Real-IP`
+  n'y changent rien) ; on n'ouvre donc pas le tableau de bord depuis la machine du proxy. **Le proxy doit
+  ajouter `X-Forwarded-For`**, sinon ses clients n'ont plus qu'une clé commune (`proxy:<adresse>`) et un
+  seul peut verrouiller les autres, et un client qui envoie lui-même cet en-tête choisit sa clé (préfixée `via-proxy:`, jamais celle d'un appareil du réseau) : Nginx
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` (**un bloc `location` qui définit son propre `proxy_set_header`, comme la recette SSE `proxy_set_header Connection '';` de `/api/events`, n'hérite plus de ceux du `server` : y répéter la ligne, sinon avec un proxy local Internet devient la ligne de commande sur ces routes**), Caddy `reverse_proxy` l'ajoute seul,
+  Traefik aussi (sans `forwardedHeaders.insecure`). **Proxy sur cette machine (`127.0.0.1`) : sans ce
+  réglage, une requête sans aucun en-tête de relais passe pour la ligne de commande** (le foyer).
+  `cloudflared` (`[server.access]`) et un proxy déclaré ne peuvent pas être tous deux sur `127.0.0.1` :
+  refusé au démarrage, mettre le proxy sur une autre adresse. Un sous-réseau `vpn` s'écrit avec son
+  adresse de réseau (`10.6.0.0/24`, pas `10.6.0.7/24`). Une adresse `listen` publique est signalée au
+  démarrage et par `moli-os check-config`, pas refusée. Bloquer les abus devant Moli (CrowdSec,
+  fail2ban).
+
+- **À venir : Pangolin** (accès par un VPS qu'on possède, sans passer par un tiers) ; voir la piste
+  dans [SECURITY-MODEL.md](../SECURITY-MODEL.md). Pas encore disponible.
+
+Un proxy non déclaré ne fait passer personne pour la maison : toute requête qui dit avoir été relayée
+(`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) d'une adresse non déclarée est traitée comme venue de
+l'extérieur ; seules la page de connexion et la connexion par mot de passe y répondent.
 
 ## Changer ou retrouver le code
 

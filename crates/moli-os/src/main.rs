@@ -410,7 +410,7 @@ fn speak_and_tell_the_time(config: &Config) {
         tracing::warn!(%language, "unknown language: Moli speaks {}", moli_i18n::FALLBACK);
     }
     tracing::info!(timezone = %config.zone.name, from = %config.zone.origin(), "the house's time zone");
-    for warning in config.zone.warnings() {
+    for warning in config.zone.warnings().into_iter().chain(config.warnings()) {
         tracing::warn!("{warning}");
     }
 }
@@ -502,6 +502,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         assistant,
         automations: Some(automations),
         access: config.server.access.clone(),
+        remote: config.server.remote.clone(),
         demo: config.server.demo,
         mcp_disabled_tools: config.mcp.disabled_tools()?,
         household: Some(household),
@@ -676,7 +677,7 @@ fn check_config(config: &Config) -> anyhow::Result<()> {
         assistant.check().context("[assistant]")?;
     }
     println!("time zone: {} ({})", config.zone.name, config.zone.origin());
-    for warning in config.zone.warnings() {
+    for warning in config.zone.warnings().into_iter().chain(config.warnings()) {
         println!("  ! {warning}");
     }
     println!("configuration OK ({} driver(s))", config.drivers.len());
