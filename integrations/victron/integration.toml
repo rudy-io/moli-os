@@ -21,3 +21,6 @@ options = ["host"]
 [origin]
 reused = "victron_mqtt (Apache-2.0, Tomer-w) : chemins des sujets, unités et codes d'état ; chemins D-Bus documentés de Venus OS ; aucun code copié"
 author = "agent"
+
+[[fixture]]
+file = "fixtures/topics.txt"
