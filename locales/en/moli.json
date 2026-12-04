@@ -1,4 +1,20 @@
 {
+  "moli.mascotte.titre": "Moli’s appearance",
+  "moli.mascotte.tenue": "Outfit",
+  "moli.mascotte.couleur": "Colour",
+  "moli.mascotte.classic": "Classic",
+  "moli.mascotte.christmas": "Christmas",
+  "moli.mascotte.amber": "Amber",
+  "moli.mascotte.blue": "Blue",
+  "moli.mascotte.mint": "Mint",
+  "moli.mascotte.rose": "Rose",
+  "moli.mascotte.gestes": "Gestures",
+  "moli.mascotte.flip": "Flip",
+  "moli.mascotte.wave": "Wave",
+  "moli.mascotte.dance": "Dance",
+  "moli.mascotte.patience": "Give Moli a moment before the next move.",
+  "moli.mascotte.erreur": "The request failed. Try again in a moment.",
+
   "moli.a_lecran": "On screen",
   "moli.nouvelle": "New conversation",
   "moli.lien_systeme": "System → Moli, the assistant",
@@ -85,6 +101,7 @@
   "moli.action.rate": "Failed",
 
   "moli.historique.indisponible": "History unavailable.",
+  "moli.historique.ecartes": "Left out (unknown point, badly written or beyond 8): {points}",
   "moli.historique.maintenant": "Now",
   "moli.historique.min": "Min",
   "moli.historique.max": "Max",

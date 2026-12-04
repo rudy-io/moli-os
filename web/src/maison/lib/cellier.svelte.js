@@ -13,6 +13,10 @@ export const cellier = $state({
   loaded: false,
   /** No `[pantry]` in moli.toml: the routes answer 404. */
   absent: false,
+  /** The house has a pantry and this person may see it: null until asked
+   *  (`probeCellier`), then true or false. The menu shows the page only
+   *  when true: a house without `[pantry]`, or a guest, never sees it. */
+  present: null,
   items: [],
   products: [],
   offers: [],
@@ -73,11 +77,27 @@ export function explain(err) {
   return known ? { text: t(known.key, known.params), detail: '' } : { text: t('cellier.erreurs.refus'), detail: err.detail };
 }
 
+/** Whether the pantry is there for this person, asked once at start with
+ *  the cheapest of its routes (who reads receipts). No answer at all (Moli
+ *  restarting): asked again a little later, the page hidden meanwhile. */
+export async function probeCellier() {
+  let res;
+  try {
+    res = await fetch('/api/cellier/reader', { headers });
+  } catch {
+    setTimeout(probeCellier, 30_000);
+    return;
+  }
+  cellier.present = res.ok;
+  if (res.ok) cellier.reader = await res.json().catch(() => null);
+}
+
 export async function loadCellier() {
   try {
     const all = await call('GET', '/api/cellier');
     Object.assign(cellier, {
       absent: false,
+      present: true,
       items: all.items,
       products: all.products,
       offers: all.offers,
@@ -88,6 +108,7 @@ export async function loadCellier() {
     });
   } catch (e) {
     cellier.absent = e.status === 404;
+    if (cellier.absent) cellier.present = false;
     cellier.error = cellier.absent ? '' : e.message;
   } finally {
     cellier.loaded = true;

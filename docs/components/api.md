@@ -210,6 +210,25 @@ dashboard commande sans code), `via` et `who` (l'e-mail reconnu par Access).
 
 Règles, dans l'ordre :
 
+0. **Code à chaque fois** (`[[guard.code_each_time]]` : `point`, `values` ; aucune valeur =
+   toutes) : cet ordre est retenu **même venant d'une personne avec sa session** (désarmer
+   l'alarme : `point = "alarme:maison/mode"`, `values = ["off"]`). Raison `le code de la
+   maison, à chaque fois` ; la demande porte `code: true`. La valider exige le code dans la
+   décision (`pin`), vérifié à ce moment, avec le même verrouillage que la connexion, et
+   seulement pour une personne en session (sans session : `403`, aucun code essayé) ; sans
+   lui, `401` et la demande reste en attente. La valeur se compare par son sens (`0`, `0.0`
+   et `"0"` sont un même nombre), telle que l'appareil la recevra. Seul un automatisme validé
+   y échappe, et c'est pourquoi **valider ou allumer un automatisme qui porte un tel ordre**
+   (`set` sur une de ces valeurs, `toggle` sur le point) **demande le code** (`pin` dans
+   `/approve` ou `/enabled`, `401` sans lui) ; le tableau de bord sans code ne le lance pas.
+   Les ordres du système (scènes, luminaires, charges pilotées) sont retenus comme les
+   autres ; une scène ou une charge qui viserait un tel ordre est refusée dès la lecture de
+   `moli.toml`.
+0 bis. **Ce que les agents peuvent** (`[[guard.agents_may]]` : `point`, `values`) : un ordre qu'une
+   personne a permis aux agents dans le fichier (armer l'alarme à la voix : `point =
+   "alarme:maison/mode"`, `values = ["home", "night", "away"]`) passe sans personne pour la commande
+   ou l'appareil protégé ; les pièces protégées et les heures calmes valent toujours. Jamais réglable
+   depuis un écran ni l'API.
 1. **Pièce protégée** (`protected_rooms`) : l'appareil, ou un membre s'il s'agit d'un
    groupe, est dans une pièce protégée. Toutes ses pièces comptent : l'étiquette de
    l'utilisateur **et** la pièce native (Hue…). Comparaison insensible à la casse, aux
@@ -269,7 +288,9 @@ Chemin d'une commande (`Hub::command`, `crates/moli-runtime/src/hub.rs`) :
    `state` suivant.
 
 Décision humaine : `POST /api/approvals/{id}` avec `x-moli-origin: ui`, le cookie de
-session, et le corps `{"approve": true|false, "point": "<point affiché sur la carte>"}`.
+session, et le corps `{"approve": true|false, "point": "<point affiché sur la carte>",
+"pin"?: "<code>"}` (`pin` exigé pour une demande `code: true` ; faux : `401`, trop
+d'essais : `429`).
 
 | Contrôle | Échec |
 |---|---|
@@ -337,7 +358,8 @@ Légende « Accès » : **libre** = aucune condition au-delà de la garde `Host`
 | GET | `/api/devices/{id}` | libre ; un invité : ses pièces seulement | `id` = device_id | `DeviceView` | `404` unknown device ; `403` invité, hors de ses pièces |
 | POST | `/api/devices/{id}/live` | comme `/snapshot` (invités refusés ; **humain** dans une pièce protégée) | `{sdp}` : l'offre WebRTC du navigateur (64 Kio au plus) | `{sdp}` : la réponse de l'appareil ; la vidéo va ensuite de l'appareil au navigateur, sans passer par Moli (au réseau de la maison seulement : l'adresse du navigateur vue par Moli est passée à l'appareil) | `400` pas une offre ; `403` ; `404` appareil inconnu / pas de vidéo en direct ; `502` pas de réponse en 10 s ou échec |
 | GET | `/api/devices/{id}/snapshot` | libre ; **humain** si la caméra est dans une pièce protégée | aucune | image brute, `content-type` de la caméra, `cache-control: no-store` | `403` pièce protégée ; `404` appareil inconnu / pas une caméra ; `502` pas d'image en 20 s ou échec |
-| GET | `/api/home` | libre | aucune | contenu de `data/home.json` (disposition du dashboard famille), `{}` si absent | `500` JSON invalide |
+| GET | `/api/home` | libre | aucune | contenu de `data/home.json` (disposition du dashboard famille), `{}` si absent ; chaque pièce avec `outside` (dehors ou non), et en fin de `rooms` les pièces extérieures que seuls les appareils ou le Plan nomment (`"added": true`) | `500` JSON invalide |
+| GET | `/api/calendars` | foyer (pas un invité) | aucune | les 12 mois à venir des pilotes `calendar` : `{today, until, calendars:[{instance, id, name, quiet, read, problem?, events:[{name, first, last}], more}], holidays:[{day, name}]}` (dates `AAAA-MM-JJ`, jours inclus ; 200 événements au plus par calendrier) ; listes vides sans pilote | aucune |
 | GET | `/api/system` | libre | aucune | `{version, timezone, stats, drivers, bricks, surfaces, perf, coverage}` (carte du système, § 2.3) | aucune |
 | GET | `/api/bench` | libre | aucune | `data/bench.json` tel quel (comparaison avec Home Assistant, écrite par un script côté hôte, hors de ce dépôt) | `404` no comparison available yet |
 
@@ -355,11 +377,13 @@ Légende « Accès » : **libre** = aucune condition au-delà de la garde `Host`
 | PUT | `/api/integrations/airzone/{instance}` | **humain**, origine `ui`, invités refusés | saisie de connexion + `expected_mac` issu de la vérification | même résultat que l’ajout ; met à jour ou réactive en lecture seule | mêmes refus, sauvegarde avant activation |
 | POST | `/api/integrations/airzone/{instance}/withdraw` | **humain**, origine `ui`, invités refusés | `{}` | `{instance,stored:bool,enabled:false,read_only}` ; relève arrêtée avant la réponse | `404` inconnue ; `429` occupé ; `503` indisponible ; `stored:false` si le retrait ne peut pas être enregistré |
 | POST | `/api/integrations/airzone/{instance}/mode` | **humain**, origine `ui`, invités refusés ; propriétaire + code frais pour activer | `{read_only:bool,expected_read_only:bool,pin?:string}`, champs inconnus refusés, 1 Kio maximum | `{instance,stored:bool,read_only,running}` ; ancien pilote arrêté avant réponse | `401` code incorrect ; `403` session, propriétaire ou code absent ; `409` mode modifié ailleurs, passerelle en pause ou identité modifiée ; `422` saisie ; `429` occupé ; `500` sauvegarde ; `502` vérification ; `503` indisponible ou identité inconnue |
-
+| POST | `/api/integrations/devices/probe` | **humain**, origine `ui`, invités refusés | `{host, key?}` : une IPv4 privée écrite telle quelle ; `key` (128 caractères au plus) seulement quand l'appareil l'a demandée ; 1 Kio maximum | `{status}` : `recognized` (avec `profile, name, manufacturer, model, identity, mac?, key` où `key` dit `none`, `empty`, `known` ou `given`, jamais la clé ; `existing_instance`/`existing_device` s'il est déjà dans la maison), `needs_key` (`manufacturer`), `unknown` ou `silent`. Une lecture par profil candidat, aucune écriture | `403` session ; `422` saisie ; `429` une recherche ou un ajout à la fois, six par 10 s ; `502` délai (45 s) |
+| POST | `/api/integrations/devices` | **humain**, origine `ui`, invités refusés | `{host, identity, name, room?, key?}` : l'identité vue à l'aperçu, le nom (60 caractères au plus), la pièce | `{instance, device, labelled}` : l'appareil est redemandé, doit être le même ; clé au coffre (`<instance>/<secret>`), entrée dans `data/devices-added.json`, pilote démarré sans redémarrer Moli, puis nom et pièce posés dès qu'il répond (20 s ; `labelled:false` sinon). Journal : `driver_added` | `409` `identity_changed` ou `duplicate_device` (`existing_instance`) ; `422` saisie, `needs_key`, `not_recognized` ; `429` `busy` (une recherche en cours) ; `502` `silent`, ou `probe_failed` si le pilote ne démarre pas (rien ne reste, clé retirée, `driver_added` en erreur au journal) ; `500` `persistence_failed` (rien d'ajouté, clé retirée) |
 | GET | `/api/ambiances` | libre | aucune | `[{id, name, icon, colors:["#rrggbb"], white (K), brightness (%), effect?}]` (`crates/moli-ambiance`) | aucune |
 | POST | `/api/ambiance` | libre ; chaque ordre passe par la garde comme `/api/command` | `{lights:[id…] (1 → 32, un groupe vaut ses membres), ambiance? \| color? ("#rrggbb") \| white? (1500 → 10000 K), actor?}` | `{done:[id], held:[{device, point, approval, reason}], failed:[{device, error}], skipped:[id]}` | `400` ; `404` ambiance inconnue |
 | POST | `/api/command` | libre ; origine via `x-moli-origin` (§ 1.3) | `{point, value, actor?}` | `200 {ok:true}` ; **`202 {ok:false, pending:<id>, reason}`** si retenu | `404` point inconnu ; `403` point en lecture seule ; `422` valeur invalide ; `503` pilote indisponible / file pleine ; `504` pas de réponse en 5 s ; `502` erreur du pilote |
-| PUT | `/api/labels/{id}` | libre ; changer la pièce d'un appareil gardé exige `ui` | `{name?, room?}` : absent = inchangé, `""` = effacé | `Label` `{name?, room?}` | `404` unknown device ; `403` changement de pièce gardé ; `500` écriture de `labels.toml` |
+| PUT | `/api/labels/{id}` | libre ; changer la pièce d'un appareil gardé exige `ui` | `{name?, room?}` : absent = inchangé, `""` = effacé | `Label` `{name?, room?, points?}` | `404` unknown device ; `403` changement de pièce gardé ; `500` écriture de `labels.toml` |
+| PUT | `/api/labels/{id}/points/{key}` | libre ; un agent nomme un point sans nom, jamais ne le renomme (un nom donné par `home.json` `outlets` compte ; jugé sous le verrou d'écriture) | `{name}` : le nom du point (la prise d'une multiprise), `""` = oublié ; nettoyé et borné comme un nom d'appareil | `Label`, ses noms de points dans `points` `{clé: nom}` | `404` unknown device / unknown point ; `403` renommage par un agent ; `500` écriture de `labels.toml` |
 | PUT | `/api/devices/{id}/visibility` | session humaine + origine `ui`, invités refusés | `{hidden:bool}`, champs inconnus refusés, 1 KiB maximum | `{hidden:bool}` | `403` non-humain ; `404` appareil inconnu ; `422` identifiant invalide ; `503` layout non configuré ; `500` sauvegarde impossible |
 | GET | `/api/journal` | libre | `?limit=` (défaut 100) | `[JournalEntry]`, plus récent d'abord (500 au plus en mémoire) | `400` requête invalide |
 | GET | `/api/approvals` | libre ; un invité : ses pièces seulement | aucune | `[ApprovalRequest]`, plus ancien d'abord | aucune |
@@ -490,12 +514,15 @@ ni second superviseur ni seconde entrée de journal.
 
 | Méthode | Chemin | Accès | Entrée | Réponse | Erreurs |
 |---|---|---|---|---|---|
-| GET | `/api/history` | libre ; un invité : les points de ses pièces | `?point=` (obligatoire), `hours` (défaut 24, borné 1 min → 366 j), `points` (défaut 300, borné 10 → 2 000) | `Series` (§ 2.3) | `404` history is disabled ; `400` requête ; `403` invité, hors de ses pièces ; `500` |
+| GET | `/api/history` | libre ; un invité : les points de ses pièces | `?point=` (obligatoire), `hours` (défaut 24, borné 1 min → 20 ans : les points gardés à vie se lisent heure par heure au-delà des semaines de changements), `points` (défaut 300, borné 10 → 2 000) | `Series` (§ 2.3) | `404` history is disabled ; `400` requête ; `403` invité, hors de ses pièces ; `500` |
 | GET | `/api/energy` | libre | aucune | `Summary` : puissance instantanée, aujourd'hui, hier, mois, projection, mois dernier, par compteur | `404` no [energy] meters configured ; `500` |
 | PUT | `/api/energy/price` | personne (code) ou propriétaire | `{price}` : le prix d'un kWh de la maison, dans la devise (`0.2319`) | `{price, before?, prices:[{since, price}]}` ; compte à partir de maintenant, journalisé (`setting`) | `403` sans code ; `404` sans `[energy]` ; `422` prix invalide (≤ 0, ou > 5 : un prix en centimes) |
+| PUT | `/api/energy/prices` | personne (code) ou propriétaire | `{prices:[{since, price}]}` : toute la liste des prix de la maison, chacun à partir de `since` (ms UTC) ; vide = plus de prix | `{prices, repriced}` (liste triée, nombre d'heures recalculées) ; les heures déjà comptées à partir du premier changement prennent les nouveaux prix (compteurs sans `price` ni `price_point`, maison sans `[energy.tariff]`), journalisé (`setting` `energy.prices`) | `403` sans code ; `404` sans `[energy]` ; `422` prix invalide, deux prix au même instant, plus de 200 prix |
 | GET | `/api/energy/series` | libre | `?step=hour\|day\|month` (obligatoire), `count` (défaut 24 / 30 / 12 ; borné 1 → 8 784 / 3 660 / 600) | `Report` `{step, from, to, currency, timezone, meters, buckets:[{start, meters:{<id>:{kwh, cost?}}}]}` | `400` pas invalide ; `404` ; `500` |
 | GET | `/api/weather/forecast` | libre | aucune | Prévisions Open-Meteo (gardées 15 min) : `{timezone, utc_offset_seconds, hourly:{time, temperature_2m, weather_code, precipitation_probability, precipitation, cloud_cover, wind_speed_10m, is_day}, daily:{time, weather_code, temperature_2m_max/min, precipitation_sum, precipitation_probability_max, wind_speed_10m_max, sunrise, sunset}}` : 25 heures, 7 jours | `404` maison sans position ; `502` |
 | GET | `/api/weather/map` | libre | aucune | Carte météo, 400 × 300 km autour de la maison (centre arrondi au dixième de degré) : `{area:{south, west, north, east}, house:[x, y] (0..1), km:[400, 300], weather:{grid:[12, 9], hours, utc_offset_seconds, u, v, cloud, rain}, land:{z, x0, y0, x1, y1}\|null}`. Vent (km/h, est/nord), nuages (%), pluie (mm) en tableaux plats `[heure × points + point]` sur 24 h (Open-Meteo, une requête, gardée 1 h) ; `land` = tuiles d'altitude à lire (null tant qu'elles ne sont pas là) | `404` maison sans position ; `502` |
+| GET | `/api/weather/planes` | le foyer | aucune | `{planes:[{id,call,reg,type,x,y,track,altitude,speed,climb}]}` : positions 0..1 dans la carte, mètres, km/h, m/s ; [adsb.lol](https://www.adsb.lol/docs/open-data/api), ODbL 1.0, cache commun de 3 min même en cas d'erreur (quota sans clé) | `404` maison sans position ; `502` |
+| GET | `/api/weather/planes/{call}/route` | le foyer | aucune | compagnie et aéroports `{airline,from,to}`, ou `null` ; [adsbdb](https://www.adsbdb.com/), cache mémoire borné, aucune base embarquée | `400` indicatif invalide ; `502` |
 | GET | `/api/weather/land/{z}/{x}/{y}.png` | libre | aucune | Une tuile d'altitude (Terrain Tiles, Terrarium : altitude = R·256 + G + B/256 − 32768), seulement celles de la maison, demandées une fois et gardées dans `data/weather-land/` | `404` |
 
 **Assistant (Moli)**
@@ -577,6 +604,14 @@ Un agent n'a pas ces routes : il lit les achats avec l'outil MCP `pantry_purchas
 ticket qu'il a lu lui-même avec `pantry_record_purchases` et son argument `receipt` (§ 4.2). Aucune
 photo n'est envoyée à Moli par MCP.
 
+**Mascotte de l'assistant**
+
+| Méthode | Chemin | Accès | Entrée | Réponse | Erreurs |
+|---|---|---|---|---|---|
+| GET | `/api/assistant/mascot` | le foyer | aucune | `{outfit, accent}` (défaut `classic`, `amber`) | `403` invité ; `503` assistant indisponible |
+| PUT | `/api/assistant/mascot` | le foyer | `{outfit?, accent?}` ; tenue `classic\|christmas`, accent `amber\|blue\|mint\|rose` | les préférences enregistrées | `403` invité ; `422` valeur ou champ inconnu ; `503` assistant indisponible |
+| POST | `/api/assistant/mascot/action` | le foyer | `{action}` ; geste `flip\|wave\|dance` | `204` après émission | `403` invité ; `422` valeur ou champ inconnu ; `429` demande trop rapprochée ; `503` assistant indisponible |
+
 **Flux et MCP**
 
 | Méthode | Chemin | Accès | Entrée | Réponse | Erreurs |
@@ -595,6 +630,13 @@ photo n'est envoyée à Moli par MCP.
 | PUT | `/api/plan` | **session humaine** | même forme ; 8 étages, 400 appareils, 400 murs/ouvertures/éléments, 100 pièces (3 à 64 points) par étage au plus ; tout dans l'étage (100 cm de marge), 100 m de côté au plus ; types connus (`skin` : plan, blueprint, nuit, aquarelle, reel ; `kind` de pièce, d'ouverture, d'élément : listes de `plan.rs`) ; couleurs `#rrggbb` seulement (`facade` et `trim` d'un étage, `color` et `accent` d'un mur, d'une ouverture ou d'un élément) ; `finish` d'une pièce : `floor` (tile, wood, wood_dark, concrete, stone, carpet, grass, deck, gravel), `tint`, `paint`, `raise` (cm), `accents` (16 au plus : `edge` = côté du contour, `color`, `from`/`to` en cm, `pattern` leaves ou stripes) ; ids `[a-z0-9-]`, noms ≤ 60 ; image connue ; écriture atomique (nom temporaire unique) de `data/plan.json` |
 | POST | `/api/mobile/register` | **une personne** : une session avec le code, ou quelqu'un que Moli connaît (Cloudflare Access, mot de passe), ou la machine elle-même ; jamais un invité. Sinon `403` (« entrer le code d'abord ») | appairage d'un téléphone (`{ name, platform: ios|android, model, push_token? }`) → `{ id, token, home }` ; le jeton n'est montré qu'ici, Moli n'en garde que le SHA-256 (`data/phones.json`) ; 20 téléphones au plus. La maison reçoit un avis à chaque appairage (le nom du téléphone, son id, et qui l'a appairé : la personne, l'e-mail Access ou l'adresse) |
 | POST | `/api/phones/{id}/report` | **jeton du téléphone** (`Authorization: Bearer`) ; seule route joignable sans réseau de la maison ni Access (`Via::Phone`, application Access « bypass » sur `/api/phones`) | `{ battery?, charging?, latitude?, longitude?, accuracy?, wifi?, app?, reason?, push_token? }` bornés → `{ home }` (la maison, apprise sur son Wi-Fi) ; 401 = jeton refusé, l'appli se réappaire ; 403 = sa personne n'est plus de la maison (retirée, séjour d'invité terminé), qui ne lui envoie plus de notification non plus. Retirer une personne oublie ses téléphones |
+| GET, POST | `/api/torque/{token}` | **jeton du véhicule** dans l'adresse (Torque ne sait pas envoyer d'en-tête) ; joignable sans réseau de la maison ni Access (`Via::Vehicle`, application Access « bypass » sur `/api/torque`) | envoi web de Torque Pro (requête ou corps de formulaire, 32 Kio au plus) → `OK!` (aussi quand l'envoi est illisible : il est jeté, journalisé) ; 404 = jeton inconnu |
+| GET | `/api/vehicles` | foyer | `{ vehicles: [{ id, name, odometer, calibration, maintenance: [{ id, name, every_km, every_months, km_left, days_left, due }], records, dtc }] }` |
+| GET | `/api/car/{token}/dashboard` | **jeton du véhicule** (même règle d'accès que `/api/torque`, application Access « bypass » sur `/api/car`) | l'écran de la voiture : `{ car: { <point>: valeur }, shared: { <id>: valeur }, actions: [{ id, name }], at }` ; de la maison, seulement les points listés dans `share` |
+| POST | `/api/car/{token}/action/{id}` | **jeton du véhicule** | lance une commande listée dans `action` (point et valeur fixés par la config), comme le tableau de bord sans code (`Origin::Household`) : 202 si la garde attend une personne (pièce protégée) |
+| GET | `/api/phones/{id}/app`, `/api/phones/{id}/app.apk` | **jeton du téléphone** (`Via::Phone`, comme `report`) | la mise à jour de l'appli Android que la maison garde (`data/app/android.json` et `data/app/moli.apk`, déposés par `mobile/publish-android.sh`) : `{ version_code, version_name, size, sha256 }` puis le fichier ; 404 sans version déposée. L'appli propose la mise à jour (téléphone) ou l'installe quand l'écran dort (tablette murale dont Moli est propriétaire) |
+| GET | `/api/mobile/handoff?challenge=…&back=moli://handoff` | **une personne que Cloudflare Access vient de connecter** (jamais un invité) | fin de la connexion Google faite dans un onglet du navigateur de l'appli (Google refuse les vues web) : le jeton Access est gardé 2 min sous un code à usage unique, l'onglet revient à l'appli (`back` : un schéma d'appli, jamais une adresse web) |
+| POST | `/api/phones/handoff` | **public** : le code et le secret dont le `challenge` est le SHA-256 (PKCE, RFC 7636) sont la preuve | `{ code, verifier }` → `{ token, expires }` (une fois, dans les 2 min) ; l'appli le pose comme cookie `CF_Authorization` de sa vue web |
 | DELETE | `/api/phones/{id}` | **session humaine** | oublie un téléphone (perdu, vendu) : son jeton cesse de marcher |
 | POST | `/api/plan/images` | **session humaine** | corps = l'image (PNG, JPEG, WebP, SVG ; 8 Mo au plus) ; réponse `{ image: "<16 hex>.<ext>" }` (nom tiré du contenu) |
 | GET | `/api/plan/images/{name}` | libre | l'image, `immutable`, avec une CSP `sandbox` (un SVG ouvert seul ne peut rien exécuter) |
@@ -625,13 +667,17 @@ Notifier un téléphone : `POST /api/command` sur `telephones:<id>/push` (texte 
 - `kind` : `{"type":"binary"}`, `{"type":"numeric","min"?,"max"?,"step"?}`,
   `{"type":"enum","values":[…]}`, `{"type":"text"}`.
 - `unit` : symbole (`W`, `kWh`, `Wh`, `VA`, `V`, `mV`, `A`, `°C`, `%`, `lx`, `hPa`, `dB`,
-  `ppm`, `s`, `min`, `h`, ou tout autre texte).
+  `ppm`, `s`, `min`, `h`, `km/h`, `mm`, `mm/h`, `°`, ou tout autre texte).
 - `semantic` : `on_off`, `brightness`, `color_temp`, `color`, `power`, `apparent_power`,
   `energy`, `voltage`, `current`, `temperature`, `humidity`, `pressure`, `illuminance`,
   `battery`, `battery_low`, `signal_strength`, `contact`, `position`, `occupancy`, `water_leak`,
   `soil_moisture` (humidité du sol, %), `soil_dry` (binaire, `true` = la plante a soif ; jamais
   une alerte de sécurité), `smoke`, `tamper`, `config`, `alert` (binaire, `true` = quelque chose
-  ne va pas), `other`.
+  ne va pas), `press` (en lecture seule : un appui de bouton, un événement et non un état ; la
+  valeur est le genre d'appui tel que la marque le donne, `single`, `double`, `short_release`… ;
+  jamais déduit d'un nom), la météo avec une seule unité chacun : `wind_speed` et `wind_gust` (km/h),
+  `wind_direction` (°, d'où vient le vent, 0 = nord), `rain_rate` (mm/h), `rain_today` (mm,
+  remis à zéro chaque jour par la source), `uv_index` (sans unité), et `other`.
 - `value` : scalaire JSON (`true`, `42`, `21.5`, `"auto"`, `null`). Binaire → booléen,
   numérique → nombre, énumération → texte exact.
 
@@ -656,8 +702,9 @@ changements tiennent dans `points`, sinon `buckets` pour un point numérique (ou
 changements les plus récents et `truncated:true` pour un point non numérique).
 
 **`Summary`** (`/api/energy`) : `{currency, timezone, since?, period?, price_now?, period_point?,
-meters:[{id, name, role:"grid"|"total"|"circuit", point, power?, power_w?, power_ts?}],
-live?:{point, max, warn, unit?, value?, ts?}, today, yesterday, month, last_month, month_projection?, monthly_fee?, budget_point?,
+meters:[{id, name, role:"grid"|"total"|"circuit"|…, point, power?, power_w?, power_ts?, history?, price?}],
+live?:{point, max, warn, unit?, value?, ts?}, today, yesterday, month, last_month, month_projection?, gas_projection?,
+last_days?:[{energy:"electricity"|"gas", day, amount, usual?, usual_days}], monthly_fee?, budget_point?,
 house_price?, house_prices?:[{since, price}]}` (`price_now` : le prix de la période tarifaire, sinon celui de la maison) ; chaque période =
 `{from, to, total:{kwh, cost?}, meters:{<id>:{kwh, cost?}}, unmeasured?}`.
 
@@ -790,6 +837,7 @@ rend sa place.
 | `device_upserted` | `device` : l'appareil (`id`, `instance`, `native_name`, `manufacturer?`, `model?`, `description?`, `native_room?`, `members?`, `points`) | appareil publié ou redéfini par son pilote |
 | `device_removed` | `device` : device_id | appareil retiré |
 | `state` | `point`, `value`, `ts`, `pulse?` | nouvelle valeur (seulement si elle change, sauf points « impulsion » type bouton, diffusés à chaque occurrence, alors avec `pulse: true`) ; aussi à la restauration du cache |
+| `seen` | `point`, `ts` | la même valeur, relue (#230) : seule l'heure du relevé avance. Au plus une fois toutes les 5 minutes par point ; rien n'est écrit dans l'historique et aucun automatisme ne part. Le tableau de bord met à jour l'âge affiché ; un client qui ne le connaît pas l'ignore |
 | `availability` | `device`, `online` (booléen) | joignable / injoignable |
 | `driver_status` | `instance`, `status` (`DriverStatus`, § 2.2) | état d'un pilote |
 | `driver_registered` | `instance`, `kind`, `integration` | pilote enregistré ; les surfaces connaissent son type avant les premiers relevés |
@@ -800,6 +848,11 @@ rend sa place.
 | `approval_resolved` | `id`, `decision` : `approved` \| `denied` \| `expired` | décision ou expiration |
 | `notice` | `notice` : `{title?, message, from?, ts}` (`from` = nom de l'automatisme) | message pour la maison (nœud `notify`, canal `maison`) |
 | `pantry_changed` | aucun | le Cellier a changé (liste, produit, prix, panier) : le relire ; jamais envoyé à un invité |
+| `mascot_appearance` | `outfit`, `accent` | apparence de la mascotte, émise après chaque `snapshot` du foyer et après chaque enregistrement |
+| `mascot_action` | `id` opaque, `action`, `ts` en millisecondes Unix | geste en direct, sans rejeu à la reconnexion. Ne jamais jouer deux fois un même id, ni un événement de plus de cinq secondes. |
+
+Les événements de mascotte sont réservés au foyer. Le geste tient dans les quatre champs
+ci-dessus (type inclus) et ne figure jamais dans le snapshot.
 
 Exemple :
 
@@ -829,8 +882,20 @@ Canal de 256 messages ; un abonné en retard **perd silencieusement** les messag
 
 ### 4.1 Point d'entrée
 
-`http://<hôte>:8790/mcp`, transport « streamable HTTP » (`rmcp` 3.5,
-`crates/moli-api/src/mcp.rs`) :
+`http://<hôte>:8790/mcp`, transport « streamable HTTP » (`rmcp` 3.9,
+`crates/moli-api/src/mcp.rs`). Deux routes, un même serveur :
+
+- **`/mcp`** : les 14 outils (moins ceux que la maison coupe, voir plus bas).
+- **`/mcp/readonly`** : les 11 lectures seulement. `send_command`, `set_label` et
+  `save_automation_draft` n'y sont **ni listés ni appelables** : le serveur répond
+  `tool not found` (erreur JSON-RPC), quoi que fasse le client. Pour un agent branché pour
+  regarder. Mêmes gardes que `/mcp` (foyer, pas de distant, limiteur `mcp`).
+- **Outils coupés par la maison** : `[mcp] disabled_tools = ["camera_snapshot"]` dans
+  `moli.toml`, réglable par des humains seulement (comme `[guard]`). Un outil coupé
+  disparaît des **deux** routes : absent de `tools/list`, `tool not found` à l'appel. Un
+  nom inconnu empêche Moli de démarrer (une faute de frappe ne coupe rien en silence).
+
+Le service :
 
 - `StreamableHttpService` avec `LocalSessionManager` (sessions en mémoire),
   `json_response(true)` : les réponses arrivent en `application/json` plutôt qu'en flux ;
@@ -853,7 +918,18 @@ est un résultat `isError: true` avec un message texte (pas une erreur JSON-RPC)
 exception : `camera_snapshot` renvoie un bloc image (base64 + type MIME).
 
 Brancher un client : `claude mcp add --transport http moli http://<hôte>:8790/mcp`
-(Claude Code), ou l'équivalent « serveur MCP HTTP » de tout autre agent.
+(Claude Code), ou l'équivalent « serveur MCP HTTP » de tout autre agent. **Par défaut, un agent
+qui n'a qu'à regarder se branche sur `…/mcp/readonly`** (`claude mcp add --transport http moli
+http://<hôte>:8790/mcp/readonly`) : les écritures n'y sont ni listées ni appelables, refusées par
+le serveur et pas seulement par la bonne volonté du client. `/mcp` seulement pour un agent qui
+doit agir.
+
+**Annotations** (MCP `ToolAnnotations`, dans `tools/list`) : `readOnlyHint: true` sur les
+11 lectures ; `readOnlyHint: false, destructiveHint: false` sur `set_label` et
+`save_automation_draft` (un nom se remet, un brouillon n'agit pas) ; `readOnlyHint: false,
+destructiveHint: true, openWorldHint: true` sur `send_command` (il agit sur le monde
+physique). Elles aident le client à décider quand demander confirmation ; **elles ne
+gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1.5).
 
 ### 4.2 Les 24 outils
 
@@ -866,7 +942,7 @@ Brancher un client : `claude mcp add --transport http moli http://<hôte>:8790/m
 | `send_command` | `point`, `value` (booléen, nombre ou texte d'énumération ; objet/tableau → texte JSON), `actor?` (nom de l'agent, journalisé) | `{ok:true, point}` ; retenu : `{ok:false, status:"awaiting_human_approval", request:<id>, reason, message:"Not executed. A human must approve this request from the Moli OS dashboard (it expires in 10 minutes). Do not retry; tell the user."}` | l'ordre retenu n'est **pas** une erreur : l'agent doit relayer, pas réessayer. Erreurs : `unknown point`, `point is read-only`, `invalid value: …`, `driver …` |
 | `set_label` | `device_id` (`device` accepté), `name?`, `room?` (`""` efface), `actor?` | `{ok:true, device, label}` | changer la pièce d'un appareil gardé est refusé (`seul un humain peut changer la pièce de cet appareil (…)`) |
 | `get_journal` | `limit?` (défaut 20) | `[JournalEntry]`, plus récent d'abord | |
-| `history` | `point`, `hours?` (défaut 24, borné 1 min → 366 j) | `{point, from, to, changes, value_before_window, stats:{min, max, avg}\|null, first, last, series (≤ 60 points, brut ou seaux), truncated}` | moyenne pondérée (seaux pesés par leur nombre d'échantillons, valeur d'avant la fenêtre incluse) ; `history is disabled on this instance` |
+| `history` | `point`, `hours?` (défaut 24, borné 1 min → 20 ans) | `{point, from, to, changes, value_before_window, stats:{min, max, avg}\|null, first, last, series (≤ 60 points, brut ou seaux), truncated}` | moyenne pondérée (seaux pesés par leur nombre d'échantillons, valeur d'avant la fenêtre incluse) ; `history is disabled on this instance` |
 | `energy` | `step?` (`hour`/`day`/`month`), `count?` (défaut 24 / 30 / 12) | sans `step` : `Summary` ; avec : `Report` | jours et mois en heure locale ; `no energy meters are configured on this instance` |
 | `history_sql` | `sql` : **une** requête SQLite en lecture seule | `{columns, rows, truncated}` | voir 4.3 |
 | `list_automations` | aucun | `{automations:[{id, name, summary, enabled, approved, live, author}]}` | `live` = allumé **et** validé par une personne |

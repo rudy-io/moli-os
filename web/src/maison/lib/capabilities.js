@@ -2,6 +2,11 @@
 export const pointOf = (device, key) => device?.points?.find((point) => point.key === key) ?? null;
 export const canWrite = (device, key) => device?.online !== false && pointOf(device, key)?.access?.write === true;
 
+/** Moli's heat source (`[[heating_source]]`, `chauffage:<id>`): the relay of a
+ *  boiler or a heat pump it starts while the rooms ask for heat. Recognised by
+ *  its points, its model being translated. Its `on` is read-only: never a plug. */
+export const isHeatSource = (device) => ['demand', 'demanding', 'runtime_today', 'starts_today'].every((key) => pointOf(device, key));
+
 /** Controls may opt into their legacy limits, but never replace invalid metadata. */
 export function numericRange(device, key, defaultStep = 0.5, fallback = null) {
   const kind = pointOf(device, key)?.kind;
@@ -72,6 +77,30 @@ export function impulsePoints(device) {
     && point.kind?.type === 'enum'
     && point.kind.values?.length === 1
     && point.kind.values[0] === 'cycle') ?? [];
+}
+
+/** A security panel's arm mode. Tuya's standard `system_arm_type` says it;
+ *  any other enum that names both `disarmed` and `armed` is taken as one too.
+ *  By default, only writable points are considered: a physical panel should be
+ *  commandable. Pass `writable = false` to include read-only status enums. */
+export function alarmPoint(device, writable = true) {
+  const points = device?.points?.filter((point) => !writable || point.access?.write) ?? [];
+  const panel = (point) =>
+    point?.kind?.type === 'enum' &&
+    Array.isArray(point.kind.values) &&
+    point.kind.values.includes('disarmed') &&
+    point.kind.values.includes('armed');
+  return points.find((point) => point.key === 'system_arm_type' && panel(point)) ?? points.find(panel) ?? null;
+}
+
+/** Settings that make the alarm weaker once turned off: a silenced siren, a
+ *  cut GSM link. Turning one off deserves the same confirmation as arming —
+ *  a silent panel watches without warning anyone. */
+const WEAKENING = new Set(['inside_siren_en', 'wireless_siren_en', 'inside_siren_sound', 'gsm_en']);
+const OFF = new Set([false, 'OFF', 'off']);
+
+export function weakensAlarm(key, value) {
+  return WEAKENING.has(key) && OFF.has(value);
 }
 
 /** Reading power and commanding it are separate capabilities. */

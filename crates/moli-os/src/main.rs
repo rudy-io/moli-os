@@ -5,6 +5,7 @@ mod backup;
 mod catalogue;
 mod config;
 mod managed_airzone;
+mod managed_devices;
 mod timezone;
 
 use std::path::PathBuf;
@@ -60,6 +61,9 @@ enum Command {
     /// Energy history.
     #[command(subcommand)]
     Energy(EnergyCommand),
+    /// History of the points kept for ever (`[server] history_hourly`).
+    #[command(subcommand)]
+    History(HistoryCommand),
     /// Tuya devices.
     #[command(subcommand)]
     Tuya(TuyaCommand),
@@ -143,6 +147,16 @@ enum ZigbeeCommand {
         #[arg(long)]
         force: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum HistoryCommand {
+    /// Import hourly statistics of a point kept for ever (JSON lines
+    /// `{"point", "hour" (ms), "avg", "min", "max"}` on standard input), e.g.
+    /// from Home Assistant statistics or a weather archive. Only hours
+    /// before Moli's own statistics of the point are taken; safe to run
+    /// twice, and while moli-os runs.
+    Import,
 }
 
 #[derive(Subcommand)]
@@ -275,6 +289,7 @@ fn main() -> anyhow::Result<()> {
         }) => tuya_import(&config, &instance, devices_file, cloud, summary),
         Command::Zigbee(command) => zigbee_command(&config, command),
         Command::Energy(EnergyCommand::Import) => energy_import(&config),
+        Command::History(HistoryCommand::Import) => history_import(&config),
         Command::Energy(EnergyCommand::Demo { days }) => energy_demo(&config, days),
         Command::CheckConfig => check_config(&config),
         Command::AirzoneInspect(args) => airzone::run(&config, &args),
@@ -439,7 +454,18 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
     let pantry = pantry(&config, &hub);
 
     let (mut tasks, gates) = spawn_drivers(&config, &hub, &cancel, &airzone_setup)?;
-    tasks.extend(spawn_house_drivers(&config, &hub, energy.as_ref(), &cancel));
+    let device_setup = managed_devices::Manager::start(hub.clone(), &config, cancel.clone());
+    // Where the house is, for `dehors:soleil`: the automations hold it (and
+    // follow a position chosen from the conversation); they start below.
+    let placed: Arc<std::sync::OnceLock<moli_automation::Automations>> = Arc::default();
+    tasks.extend(spawn_house_drivers(
+        &config,
+        &hub,
+        energy.as_ref(),
+        history.as_ref(),
+        &placed,
+        &cancel,
+    ));
     let (household, whereabouts) = spawn_household(&config, &hub, gates.phones.clone(), &cancel);
     tasks.push(whereabouts);
 
@@ -463,8 +489,10 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         .map(moli_api::UiPin::new);
     let (assistant, automations, automating) =
         start_brains(&config, &hub, energy.as_ref(), history.as_ref(), &cancel).await?;
+    let _ = placed.set(automations.clone());
     let surfaces = moli_api::Options {
         airzone_setup: Some(Arc::new(airzone_setup.clone())),
+        device_setup: Some(Arc::new(device_setup.clone())),
         allowed_hosts: config.server.allowed_hosts.clone(),
         ui_pin,
         history,
@@ -475,13 +503,16 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         automations: Some(automations),
         access: config.server.access.clone(),
         demo: config.server.demo,
+        mcp_disabled_tools: config.mcp.disabled_tools()?,
         household: Some(household),
         phones: gates.phones,
+        vehicles: gates.vehicles,
         machines: gates.machines,
         weather: weather(&config),
         pantry,
         timezone: Some(config.zone.name.clone()),
         overkiz_cloud: overkiz_cloud(&config.drivers)?,
+        calendars: calendars(&config.drivers, &config.server.data_dir)?,
     };
     // Client addresses matter: human sessions are bound to them.
     axum::serve(
@@ -496,6 +527,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
     })
     .await?;
     airzone_setup.shutdown().await;
+    device_setup.shutdown().await;
     for task in tasks {
         let _ = task.await;
     }
@@ -614,6 +646,16 @@ async fn start_brains(
     )
     .await
     .context("cannot load the automations")?;
+    // Approved before a `[[guard.code_each_time]]` rule covered one of their
+    // orders: they still run without the code (SECURITY-MODEL.md, known
+    // limit). Named, so a person approves them again, with the code.
+    let unchecked = automations.approved_before_the_code();
+    if !unchecked.is_empty() {
+        tracing::warn!(
+            automations = %unchecked.join(", "),
+            "approved without the code an order of theirs now wants each time ([[guard.code_each_time]]): they still run without it; approve them again, with the code"
+        );
+    }
     let assistant = start_assistant(config, hub, energy, history)?;
     if let Some(moli) = &assistant {
         moli.set_automations(automations.clone());
@@ -1042,6 +1084,48 @@ fn energy_import(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `moli-os history import`: hourly statistics from elsewhere.
+fn history_import(config: &Config) -> anyhow::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        point: String,
+        #[serde(flatten)]
+        hour: moli_history::Hour,
+    }
+    if config.server.history_days == 0 {
+        bail!("history is disabled ([server] history_days = 0)");
+    }
+    let kept = &config.server.history_hourly;
+    let mut by_point: std::collections::BTreeMap<String, Vec<moli_history::Hour>> =
+        std::collections::BTreeMap::new();
+    let mut invalid = 0usize;
+    for (n, line) in std::io::stdin().lines().enumerate() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let row: Row = serde_json::from_str(&line).with_context(|| format!("line {}", n + 1))?;
+        if kept.contains(&row.point) && row.hour.is_valid() {
+            by_point.entry(row.point).or_default().push(row.hour);
+        } else {
+            invalid += 1;
+        }
+    }
+    let store = moli_history::Store::open(&config.server.data_dir.join("history.db"))?;
+    for (point, hours) in &by_point {
+        let (inserted, skipped) = store.import_hourly(point, hours, moli_core::now_ms())?;
+        println!(
+            "{point}: {inserted} hours imported, {skipped} skipped (known, recorded live, or not over yet)"
+        );
+    }
+    if invalid > 0 {
+        println!(
+            "{invalid} invalid (a point not in [server] history_hourly, or an impossible hour)"
+        );
+    }
+    Ok(())
+}
+
 fn energy_demo(config: &Config, days: u32) -> anyhow::Result<()> {
     if !config.server.demo {
         bail!("a made-up past is for a demo house only ([server] demo = true)");
@@ -1274,7 +1358,15 @@ fn print_profile(compiled: &moli_profile::Compiled, file: Option<&moli_profile::
     }
     println!("  writes (each one is a command: guard and journal apply):");
     for w in &compiled.writes {
-        println!("  write   {:<20} GET {}", w.key, w.path);
+        match &w.call {
+            moli_profile::WriteCall::Get => {
+                println!("  write   {:<20} GET {}", w.key, w.path);
+            }
+            moli_profile::WriteCall::Meross { namespace, payload } => println!(
+                "  write   {:<20} POST (meross SET {namespace}) {}  payload {payload}",
+                w.key, w.path
+            ),
+        }
         if let Some(i) = w.refresh {
             println!("          then reads {}", compiled.requests[i].id);
         }
@@ -1326,6 +1418,27 @@ fn housekeeping(hub: &Hub, cancel: &CancellationToken) -> tokio::task::JoinHandl
     })
 }
 
+/// Subscribe to energy readings before any driver can publish them.
+fn start_energy(
+    config: &Config,
+    hub: &Hub,
+    cancel: &CancellationToken,
+) -> anyhow::Result<Option<(moli_energy::Energy, tokio::task::JoinHandle<()>)>> {
+    config
+        .energy
+        .as_ref()
+        .map(|energy| {
+            moli_energy::Energy::start(
+                hub,
+                &config.server.data_dir.join("energy.db"),
+                energy.clone(),
+                cancel.clone(),
+            )
+            .context("cannot open the energy database")
+        })
+        .transpose()
+}
+
 /// History: every change, kept `history_days` days (0 disables it).
 fn start_history(
     config: &Config,
@@ -1338,28 +1451,10 @@ fn start_history(
     let options = moli_history::Options {
         path: config.server.data_dir.join("history.db"),
         retention_days: config.server.history_days,
+        hourly: config.server.history_hourly.clone(),
     };
     let started = moli_history::History::start(hub, &options, cancel.clone())
         .context("cannot open the history database")?;
-    Ok(Some(started))
-}
-
-/// Energy: kWh and € per hour, only with an `[energy]` section.
-fn start_energy(
-    config: &Config,
-    hub: &Hub,
-    cancel: &CancellationToken,
-) -> anyhow::Result<Option<(moli_energy::Energy, tokio::task::JoinHandle<()>)>> {
-    let Some(energy) = &config.energy else {
-        return Ok(None);
-    };
-    let started = moli_energy::Energy::start(
-        hub,
-        &config.server.data_dir.join("energy.db"),
-        energy.clone(),
-        cancel.clone(),
-    )
-    .context("cannot open the energy database")?;
     Ok(Some(started))
 }
 
@@ -1370,22 +1465,38 @@ const KINDS: &[&str] = &[
     "z2m",
     "zigbee",
     "zwave",
+    "rfxcom2mqtt",
     "hue",
     "overkiz",
     "dirigera",
     "enedis",
+    "grdf",
+    "solcast",
     "linky-tic",
     "homeassistant",
     "igd",
+    "freebox",
     "melcloud",
+    "kasa",
+    "recycleapp",
+    "calendar",
+    "engie",
     "tapo",
     "lifx",
+    "govee",
+    "matter",
     "voltalis",
     "shelly",
     "airzone",
     "izypower",
     "solarman",
+    "jackery",
+    "vicare",
+    "synology",
+    "proxmox",
     "philips",
+    "androidtv",
+    "appletv",
     "frigate",
     "bambu",
     "esphome",
@@ -1395,9 +1506,12 @@ const KINDS: &[&str] = &[
     "reolink",
     "tuya",
     "helpers",
+    "alarm",
     "presence",
     "telegram",
+    "pushover",
     "phones",
+    "vehicles",
     "moonraker",
     "ipp",
     "host",
@@ -1413,6 +1527,8 @@ fn spawn_house_drivers(
     config: &Config,
     hub: &Hub,
     energy: Option<&moli_energy::Energy>,
+    history: Option<&moli_history::History>,
+    placed: &Arc<std::sync::OnceLock<moli_automation::Automations>>,
     cancel: &CancellationToken,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let mut tasks = Vec::new();
@@ -1423,6 +1539,36 @@ fn spawn_house_drivers(
             Arc::new(moli_lights::Fixtures::new(
                 hub.clone(),
                 config.fixtures.clone(),
+            )),
+            cancel.clone(),
+        ));
+    }
+    // « Dehors »: the weather with `[outdoor]`, the sun wherever the house
+    // is placed (the demo house sits nowhere: no sun).
+    if config.outdoor.is_some() || !config.server.demo {
+        let place: Option<moli_outdoor::sun::Place> = (!config.server.demo).then(|| {
+            let placed = placed.clone();
+            let place: moli_outdoor::sun::Place = Arc::new(move || {
+                placed
+                    .get()
+                    .and_then(moli_automation::Automations::position)
+            });
+            place
+        });
+        tasks.push(spawn_driver(
+            hub,
+            InstanceId::from(moli_outdoor::INSTANCE),
+            Arc::new(moli_outdoor::Outdoor::new(
+                hub.clone(),
+                config.outdoor.as_ref(),
+                history.cloned(),
+                &config.zone.name,
+                place,
+                config
+                    .sun
+                    .as_ref()
+                    .map(moli_outdoor::sun::Config::facades)
+                    .unwrap_or_default(),
             )),
             cancel.clone(),
         ));
@@ -1439,6 +1585,24 @@ fn spawn_house_drivers(
                 config.rhythm.clone(),
                 zone,
             )),
+            cancel.clone(),
+        ));
+    }
+    if !config.heating.is_empty() {
+        // The schedule follows the house's clock; an unknown zone falls back to UTC.
+        let zone = jiff::tz::TimeZone::get(&config.zone.name).unwrap_or(jiff::tz::TimeZone::UTC);
+        tasks.push(spawn_driver(
+            hub,
+            InstanceId::from(moli_heating::INSTANCE),
+            Arc::new(
+                moli_heating::Heating::new(
+                    hub.clone(),
+                    config.heating.clone(),
+                    config.heating_house.clone(),
+                    zone,
+                )
+                .with_sources(config.heating_sources.clone()),
+            ),
             cancel.clone(),
         ));
     }
@@ -1498,6 +1662,7 @@ fn spawn_household(
 #[derive(Default)]
 struct Gateways {
     phones: Option<moli_phones::Gateway>,
+    vehicles: Option<moli_vehicles::Gateway>,
     machines: Option<moli_host::agents::Agents>,
 }
 
@@ -1520,6 +1685,12 @@ fn spawn_drivers(
                 let (gateway, phones_driver) = moli_phones::open(options, &config.server.data_dir)?;
                 gates.phones = Some(gateway);
                 Arc::new(phones_driver)
+            }
+            "vehicles" => {
+                let options = driver.options.clone().try_into().with_context(context)?;
+                let (gateway, vehicles) = moli_vehicles::open(options, &config.server.data_dir)?;
+                gates.vehicles = Some(gateway);
+                Arc::new(vehicles)
             }
             "host" => {
                 let options = driver.options.clone().try_into().with_context(context)?;
@@ -1565,6 +1736,9 @@ fn build_driver(
         "zwave" => Arc::new(moli_zwave::Zwave::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "rfxcom2mqtt" => Arc::new(moli_rfxcom2mqtt::Rfxcom2Mqtt::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
         "hue" => Arc::new(moli_hue::Hue::new(
             config.options.clone().try_into().with_context(context)?,
         )),
@@ -1576,13 +1750,22 @@ fn build_driver(
         "enedis" => Arc::new(moli_enedis::Enedis::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "grdf" => Arc::new(moli_grdf::Grdf::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
         "linky-tic" => Arc::new(moli_linky_tic::LinkyTic::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         "igd" => Arc::new(moli_igd::Igd::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "freebox" => Arc::new(moli_freebox::Freebox::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
         "melcloud" => Arc::new(moli_melcloud::Melcloud::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        "matter" => Arc::new(moli_matter::Matter::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         "tapo" => Arc::new(moli_tapo::Tapo::new(
@@ -1591,6 +1774,7 @@ fn build_driver(
         "lifx" => Arc::new(moli_lifx::Lifx::new(
             config.options.clone().try_into().with_context(context)?,
         )?),
+        "govee" => configured_driver(config, moli_govee::Govee::new)?,
         "voltalis" => Arc::new(moli_voltalis::Voltalis::new(
             config.options.clone().try_into().with_context(context)?,
         )),
@@ -1601,15 +1785,28 @@ fn build_driver(
         "izypower" => Arc::new(moli_izypower::Izypower::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "synology" => configured_driver(config, moli_synology::Synology::new)?,
+        "solcast" => configured_driver(config, moli_solcast::Solcast::new)?,
+        "proxmox" => configured_driver(config, moli_proxmox::Proxmox::new)?,
+        "vicare" => Arc::new(moli_vicare::Vicare::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
         "solarman" => Arc::new(moli_solarman::Solarman::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        "jackery" => Arc::new(moli_jackery::Jackery::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         "philips" => Arc::new(moli_philips::Philips::new(
             config.options.clone().try_into().with_context(context)?,
         )),
-        "frigate" => Arc::new(moli_frigate::Frigate::new(
+        "androidtv" => Arc::new(moli_androidtv::AndroidTv::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "appletv" => Arc::new(moli_appletv::AppleTv::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        "frigate" => configured_driver(config, moli_frigate::Frigate::new)?,
         "bambu" => Arc::new(moli_bambu::Bambu::new(
             config.options.clone().try_into().with_context(context)?,
         )),
@@ -1648,8 +1845,24 @@ fn build_driver(
             )?
             .1,
         ),
+        "vehicles" => Arc::new(
+            moli_vehicles::open(
+                config.options.clone().try_into().with_context(context)?,
+                data_dir,
+            )?
+            .1,
+        ),
         "telegram" => configured_driver(config, moli_telegram::Telegram::new)?,
+        "pushover" => configured_driver(config, moli_pushover::Pushover::new)?,
+        "kasa" => configured_driver(config, moli_kasa::Kasa::new)?,
+        "recycleapp" => configured_driver(config, moli_recycleapp::RecycleApp::new)?,
+        "calendar" => Arc::new(moli_calendar::Calendar::new(
+            config.options.clone().try_into().with_context(context)?,
+            data_dir,
+        )?),
+        "engie" => configured_driver(config, moli_engie::Engie::new)?,
         "helpers" => configured_driver(config, moli_helpers::Helpers::new)?,
+        "alarm" => configured_driver(config, moli_alarm::AlarmDriver::new)?,
         "demo" => configured_driver(config, moli_demo::Demo::new)?,
         "profile" => Arc::new(moli_profile::ProfileDriver::new(
             config.options.clone().try_into().with_context(context)?,
@@ -1679,6 +1892,29 @@ fn overkiz_cloud(
         }
     }
     Ok(enabled)
+}
+
+/// The house's `calendar` drivers, for `/api/calendars`: each read from the
+/// same options and files as the driver itself.
+fn calendars(
+    drivers: &[DriverConfig],
+    data_dir: &std::path::Path,
+) -> anyhow::Result<Vec<(InstanceId, Arc<moli_calendar::Calendar>)>> {
+    drivers
+        .iter()
+        .filter(|d| d.enabled != Some(false) && d.kind == "calendar")
+        .map(|driver| {
+            let options = driver
+                .options
+                .clone()
+                .try_into()
+                .with_context(|| format!("driver {:?} options", driver.id))?;
+            Ok((
+                InstanceId::from(driver.id.as_str()),
+                Arc::new(moli_calendar::Calendar::new(options, data_dir)?),
+            ))
+        })
+        .collect()
 }
 
 /// Drivers with validated constructors share option decoding and error context.

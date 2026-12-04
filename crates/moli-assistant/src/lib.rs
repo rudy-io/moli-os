@@ -26,6 +26,7 @@ mod house_tools;
 mod import;
 mod layout_edit;
 mod llm;
+mod mascot;
 mod outside;
 mod places;
 mod pricing;
@@ -46,9 +47,11 @@ pub use directory::{Directory, Done as DirectoryDone};
 pub use exchanges::{Cost, Exchange, Kind as ExchangeKind, Order};
 pub use import::HaAutomation;
 pub use layout_edit::{saved_place, set_hidden};
+pub use mascot::MascotRequest;
 pub use places::{OpenMeteoPlaces, Place, Places};
 pub use providers::{ProviderConfig, Routes};
 pub use receipt::ReceiptReader;
+pub use settings::MascotPatch;
 pub use tier::Tier;
 pub use voice::{Heard, Speech, SpeechStream, Spoken};
 
@@ -320,9 +323,11 @@ struct Inner {
     /// the conversation's.
     voice_running: tokio::sync::Semaphore,
     voice_recent: Mutex<VecDeque<Instant>>,
-    /// The voice chosen in the dashboard, and where it is kept.
-    prefs: std::sync::RwLock<Option<settings::VoicePrefs>>,
+    /// Preferences chosen in the dashboard, and where they are kept.
+    prefs: std::sync::RwLock<settings::Prefs>,
     prefs_path: std::sync::RwLock<Option<PathBuf>>,
+    prefs_save: Mutex<()>,
+    mascot_last_action: Mutex<Option<Instant>>,
     /// For drafting automations from the conversation.
     automations: std::sync::RwLock<Option<moli_automation::Automations>>,
     /// The weather the dashboard shows (« actualise la météo » forgets what it kept).
@@ -349,7 +354,7 @@ struct Inner {
     /// twice, even after their draft was renamed.
     imported: Mutex<std::collections::HashSet<String>>,
     /// Voices prepared for a satellite: id → (until when, text).
-    prepared: Mutex<std::collections::HashMap<String, (Instant, String)>>,
+    prepared: Mutex<std::collections::HashMap<String, satellite::PreparedVoice>>,
     /// What was asked and answered, for the history and the recap.
     exchanges: exchanges::Exchanges,
     /// What the satellites heard, while someone tests the microphone.
@@ -581,8 +586,10 @@ impl Assistant {
             recent: Mutex::new(VecDeque::new()),
             voice_running: tokio::sync::Semaphore::new(3),
             voice_recent: Mutex::new(VecDeque::new()),
-            prefs: std::sync::RwLock::new(None),
+            prefs: std::sync::RwLock::default(),
             prefs_path: std::sync::RwLock::new(None),
+            prefs_save: Mutex::new(()),
+            mascot_last_action: Mutex::new(None),
             automations: std::sync::RwLock::new(None),
             weather: std::sync::RwLock::new(None),
             location: std::sync::RwLock::new(location),
@@ -1220,7 +1227,6 @@ impl Assistant {
         let key = self.key()?;
         let _admitted = self.admit_turn(turn.id.as_deref(), stop)?;
         let layout = Layout::load(self.0.layout_path.as_deref()).await;
-        let page = turn.surface.as_deref() == Some("page");
         let question = turn
             .messages
             .last()
@@ -1228,15 +1234,38 @@ impl Assistant {
             .unwrap_or_default();
 
         if self.speaks_contract() {
+            if let Some(reply) = self.direct_mascot_reply(
+                &question,
+                turn.surface.as_deref() == Some("satellite"),
+                &layout,
+                stop,
+            ) {
+                return Ok(reply);
+            }
             return self
                 .converse_house(&turn, &layout, key.as_deref(), stop)
                 .await;
         }
+        self.converse_open(&turn, &question, &layout, key.as_deref(), stop)
+            .await
+    }
 
+    async fn converse_open(
+        &self,
+        turn: &Turn,
+        question: &str,
+        layout: &Layout,
+        key: Option<&str>,
+        stop: &CancellationToken,
+    ) -> Result<Reply, AssistantError> {
+        let page = turn.surface.as_deref() == Some("page");
         let power = self.power_now().await;
-        let mut messages = vec![
-            json!({ "role": "system", "content": with_voice(self.system_prompt(&layout, page, &power) + &self.web_line(), turn.spoken) }),
-        ];
+        let mut messages = vec![json!({ "role": "system", "content": with_voice(
+                self.system_prompt(layout, page, &power)
+                    + &self.web_line()
+                    + &moli_i18n::tr!("assistant.mascot.instructions"),
+                turn.spoken,
+            ) })];
         messages.extend(recent(&turn.messages));
 
         let offered = self.offered_tools(turn.spoken);
@@ -1262,12 +1291,12 @@ impl Assistant {
                 if takes_temperature(&self.0.config.model) {
                     body["temperature"] = json!(0.3);
                 }
-                body["max_tokens"] = json!(output_room(&offered, &question));
+                body["max_tokens"] = json!(output_room(&offered, question));
             }
             if step + 1 == MAX_STEPS {
                 body["tool_choice"] = json!("none");
             }
-            let Some(answer) = self.ask_model(key.as_deref(), &body, stop).await? else {
+            let Some(answer) = self.ask_model(key, &body, stop).await? else {
                 return Ok(self.interrupted(run));
             };
             run.usage.steps = step + 1;
@@ -1285,10 +1314,10 @@ impl Assistant {
             let calls = message["tool_calls"].as_array().filter(|c| !c.is_empty());
             if let Some(calls) = calls {
                 if let Some(said) = self
-                    .act(message, calls, &layout, &mut run, &mut messages)
+                    .act(message, calls, layout, &mut run, &mut messages)
                     .await
                 {
-                    return Ok(self.finish(&said, run, &layout, &question));
+                    return Ok(self.finish(&said, run, layout, question));
                 }
                 continue;
             }
@@ -1297,9 +1326,9 @@ impl Assistant {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-            return Ok(self.finish(&text, run, &layout, &question));
+            return Ok(self.finish(&text, run, layout, question));
         }
-        Ok(self.finish("", run, &layout, &question))
+        Ok(self.finish("", run, layout, question))
     }
 
     /// Runs an answer's tool calls, their results added to `messages`. Cards,
@@ -1603,6 +1632,7 @@ impl Assistant {
             "get_device" => self.get_device(args, layout),
             "set" => self.set(args, run).await,
             "ambiance" => self.ambiance(args, run).await,
+            "mascot_action" => self.mascot_tool(args),
             "show" => show(&self.0.hub, args, layout, run),
             "end_conversation" => {
                 run.end = true;
@@ -2701,7 +2731,8 @@ fn tools() -> Json {
                     "required": ["point"]
                 }
             }
-        }
+        },
+        mascot::tool()
     ])
 }
 
@@ -4230,7 +4261,8 @@ mod tests {
                 "ambiance",
                 "get_device",
                 "energy",
-                "history"
+                "history",
+                "mascot_action"
             ]
         );
         // The ambiances offered are exactly Moli's.
@@ -4296,6 +4328,8 @@ mod tests {
             within: None,
             feeds: Vec::new(),
             estimated: false,
+            history: false,
+            price: None,
         };
         let period = |kwh, cost| Period {
             from: 0,
@@ -4305,6 +4339,9 @@ mod tests {
             unmeasured: None,
             production: None,
             export: None,
+            gas: None,
+            battery_charge: None,
+            battery_discharge: None,
             solar: None,
         };
         let mut summary = moli_energy::Summary {
@@ -4317,11 +4354,14 @@ mod tests {
             meters: vec![meter("g", "Linky", Role::Grid, "linky/index", None, None)],
             live: None,
             flows: None,
+            battery: None,
             today: period(0.0, None),
             yesterday: period(0.0, None),
             month: period(0.0, None),
             last_month: period(0.0, None),
             month_projection: None,
+            gas_projection: None,
+            last_days: Vec::new(),
             monthly_fee: None,
             budget_point: None,
             house_price: None,
@@ -4470,6 +4510,7 @@ mod tests {
             "description": "Ta réponse, dite si la maison exécute tous les ordres : courte (« C'est allumé. »), avec la réponse à une éventuelle question. Sinon tu reçois le résultat et tu réponds."
         });
         set["required"] = json!(["point", "value", "say"]);
+        then.as_array_mut().unwrap().push(mascot::tool());
         assert_eq!(tools(), then);
         assert_eq!(ambiance_tool(), before::ambiance_tool());
     }

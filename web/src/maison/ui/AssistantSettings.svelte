@@ -5,6 +5,7 @@
   import { t } from '../../lib/i18n.svelte.js';
   import { playSpeech, stop, unlock } from '../lib/voice/player.js';
   import { fetchSpeech } from '../lib/voice/speech.js';
+  import MascotSettings from './MascotSettings.svelte';
   import Icon from './Icon.svelte';
 
   /** Moli's settings: the OpenAI key (given by a person, code asked;
@@ -180,6 +181,7 @@
         <small class="muted">{t('moli.reglages.aide_voix')}</small>
       </div>
     {/if}
+    <MascotSettings />
   </section>
 {/if}
 
@@ -242,7 +244,7 @@
 
   .btn.primary {
     background: var(--warm);
-    color: #fff;
+    color: var(--on-warm);
   }
 
   .btn:disabled {

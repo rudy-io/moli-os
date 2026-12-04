@@ -1,25 +1,43 @@
 <script>
   import { device, value, reachable, act } from '../lib/home.svelte.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
-  import { scheduleSpec, parseDay, formatDay, sameDay, addStep, moveStep, setStepDeg, removeStep, writeDays, hhmm, minutesOf, suggestMinute, GRID } from '../lib/schedule.js';
+  import { scheduleSpec, parseDay, formatDay, sameDay, addStep, moveStep, setStepDeg, removeStep, writeDays, hhmm, minutesOf, suggestMinute, programmesOf, GRID } from '../lib/schedule.js';
 
   // A valve's weekly schedule, one day at a time. Writing it is an order like any
   // other: it goes through `act`, the hub's normal path and the guard.
-  let { id, name } = $props();
+  // `day`: the day shown, which a week view beside it may choose.
+  let { id, name, day = $bindable() } = $props();
 
   const d = $derived(device(id));
   const spec = $derived(scheduleSpec(d));
-  let day = $state(null);
   let edited = $state(null);
   let applyTo = $state([]);
+  // Copying the day as the valve holds it, unchanged, to other days.
+  let copying = $state(false);
   let saving = $state(false);
 
+  // A Moli heating room keeps a week per house programme: the one edited is chosen
+  // here, the one the house plays by default.
+  const HOUSE = 'chauffage:maison';
+  const programmes = $derived(id.startsWith('chauffage:') ? programmesOf(d, device(HOUSE)) : []);
+  const playing = $derived(value(HOUSE, 'programme'));
+  let programme = $state(null);
+  const picked = $derived(programmes.find((p) => p.name === programme) ?? programmes.find((p) => p.name === playing) ?? programmes[0]);
+  const first = $derived(programmes[0]);
+  const pickedKey = $derived(picked?.key);
+  const keyOf = (key) => (picked ? `weekly_schedule_${picked.key}_${key}` : `weekly_schedule_${key}`);
+
   const current = $derived(day && spec?.days.includes(day) ? day : spec?.days[0]);
-  const stored = $derived(current ? value(id, `weekly_schedule_${current}`) : null);
+  const own = $derived(current ? value(id, keyOf(current)) : null);
+  // A programme's day never set plays the first programme's.
+  const inherited = $derived(!!picked && pickedKey !== first.key && (own == null || own === ''));
+  const stored = $derived(inherited ? value(id, `weekly_schedule_${first.key}_${current}`) : own);
   const known = $derived(typeof stored === 'string' && stored.length > 0);
   const steps = $derived(spec ? (edited ?? parseDay(spec, stored)) : []);
   const dirty = $derived(!!spec && edited != null && (!known || !sameDay(spec, edited, parseDay(spec, stored))));
-  const targets = $derived(applyTo.length ? applyTo : current ? [current] : []);
+  // Editing writes the day shown and the days added; copying, only the days chosen.
+  const targets = $derived(copying ? applyTo.filter((k) => k !== current) : applyTo.length ? applyTo : current ? [current] : []);
+  const others = $derived(spec ? spec.days.filter((k) => k !== current) : []);
   const spot = $derived(spec ? suggestMinute(spec, steps) : null);
 
   // Which of a TRV-ZBT's groups the texts belong to.
@@ -31,26 +49,53 @@
 
   function pick(key) {
     day = key;
-    edited = null;
-    applyTo = [];
   }
 
-  const edit = (next) => (edited = next);
+  // Another day, chosen here or beside: what was being edited belonged to the other one.
+  $effect(() => {
+    void day;
+    void pickedKey;
+    edited = null;
+    applyTo = [];
+    copying = false;
+  });
+
+  const edit = (next) => {
+    edited = next;
+    copying = false;
+    applyTo = [];
+  };
+  const cancel = () => {
+    edited = null;
+    copying = false;
+    applyTo = [];
+  };
+  // Every other day, or back to none.
+  function all() {
+    const full = others.every((k) => targets.includes(k));
+    applyTo = full ? [] : copying ? [...others] : [current, ...others];
+  }
   const toggle = (key) => (applyTo = targets.includes(key) ? targets.filter((k) => k !== key) : [...targets, key]);
 
   async function save() {
-    if (!spec || !dirty || saving || !reachable(id)) return;
-    const text = formatDay(spec, edited);
+    if (!spec || saving || !reachable(id)) return;
+    if (!dirty && !(copying && targets.length)) return;
+    const text = formatDay(spec, dirty ? edited : steps);
     saving = true;
     const { stopped } = await writeDays(
       targets.filter((key) => spec.days.includes(key)),
-      (key) => act(`${id}/weekly_schedule_${key}`, text, t('commun.vanne.prog.label', { name })),
+      (key) => act(`${id}/${keyOf(key)}`, text, t('commun.vanne.prog.label', { name })),
     );
     saving = false;
-    if (!stopped) {
-      edited = null;
-      applyTo = [];
-    }
+    if (!stopped) cancel();
+  }
+
+  // Back to the first programme's day.
+  async function inherit() {
+    if (!current || inherited || saving || !reachable(id)) return;
+    saving = true;
+    await act(`${id}/${keyOf(current)}`, '', t('commun.vanne.prog.label', { name }));
+    saving = false;
   }
 
   // A field the table did not take back shows what the table holds again.
@@ -70,6 +115,16 @@
 
 {#if spec}
   <div class="schedule" class:unreachable={!reachable(id)}>
+    {#if programmes.length > 1}
+      <div class="days" role="group" aria-label={t('commun.vanne.prog.programme')}>
+        {#each programmes as p (p.key)}
+          <button class:active={p.key === pickedKey} onclick={() => (programme = p.name)} aria-pressed={p.key === pickedKey}>{p.name}</button>
+        {/each}
+      </div>
+      {#if picked && picked.name !== playing && playing != null}
+        <p class="note">{t('commun.vanne.prog.joue', { programme: playing })}</p>
+      {/if}
+    {/if}
     <div class="days" role="group" aria-label={t('commun.vanne.prog.jour')}>
       {#each spec.days as key (key)}
         <button class:active={key === current} onclick={() => pick(key)} aria-pressed={key === current}>{dayName(key)}</button>
@@ -80,6 +135,11 @@
     {/if}
     {#if !known}
       <p class="note">{t('commun.vanne.prog.inconnu')}</p>
+    {/if}
+    {#if inherited}
+      <p class="note">{t('commun.vanne.prog.repris', { programme: first.name })}</p>
+    {:else if picked && pickedKey !== first.key && !dirty}
+      <button class="add" disabled={saving || !reachable(id)} onclick={inherit}>{t('commun.vanne.prog.reprendre', { programme: first.name })}</button>
     {/if}
     <ul>
       {#each steps as step, i (step.min)}
@@ -112,17 +172,25 @@
     <button class="add" disabled={spot == null} onclick={() => edit(addStep(spec, steps, spot))}>
       {steps.length >= spec.maxSteps ? t('commun.vanne.prog.plein', { max: spec.maxSteps }) : t('commun.vanne.prog.ajouter')}
     </button>
-    {#if dirty}
-      <div class="days" role="group" aria-label={t('commun.vanne.prog.appliquer')}>
-        <span class="muted">{t('commun.vanne.prog.appliquer')}</span>
+    {#if dirty || copying}
+      {@const what = copying ? t('commun.vanne.prog.copier_vers', { day: dayName(current) }) : t('commun.vanne.prog.appliquer')}
+      <div class="days" role="group" aria-label={what}>
+        <span class="muted">{what}</span>
         {#each spec.days as key (key)}
           <button class:active={targets.includes(key)} disabled={key === current} onclick={() => toggle(key)} aria-pressed={targets.includes(key)}>{dayName(key)}</button>
         {/each}
+        {#if others.length > 1}
+          <button class="all" onclick={all}>{t('commun.vanne.prog.tous')}</button>
+        {/if}
       </div>
       <div class="actions">
-        <button onclick={() => (edited = null)}>{t('commun.annuler')}</button>
-        <button class="primary" disabled={saving || !reachable(id)} onclick={save}>{t('commun.vanne.prog.enregistrer')}</button>
+        <button onclick={cancel}>{t('commun.annuler')}</button>
+        <button class="primary" disabled={saving || !reachable(id) || (copying && !targets.length)} onclick={save}>
+          {copying ? t('commun.vanne.prog.copier_action') : t('commun.vanne.prog.enregistrer')}
+        </button>
       </div>
+    {:else if known && others.length}
+      <button class="add" disabled={!reachable(id)} onclick={() => (copying = true)}>{t('commun.vanne.prog.copier')}</button>
     {/if}
   </div>
 {/if}
@@ -209,6 +277,11 @@
 
   .add {
     justify-self: start;
+  }
+
+  .all {
+    background: none;
+    text-decoration: underline;
   }
 
   .actions {

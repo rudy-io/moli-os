@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { safeDate, retryDate, requestFinished, createCloudObserver } from './somfy-cloud.js';
+import { safeDate, retryDate, requestFinished, createCloudObserver, somfyPresent } from './somfy-cloud.js';
+
+test('the TaHoma entries show only with an Overkiz driver', () => {
+  assert.equal(somfyPresent([{ kind: 'overkiz', integration: 'overkiz' }, { kind: 'z2m', integration: 'z2m' }]), true);
+  assert.equal(somfyPresent([{ kind: 'z2m', integration: 'z2m' }]), false);
+  assert.equal(somfyPresent([]), false);
+  assert.equal(somfyPresent(undefined), false);
+});
 
 test('hostile timestamps and indefinite retry never invent dates or throw', () => {
   assert.equal(safeDate(1e30, 'en', 1000), null);

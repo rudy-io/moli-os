@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import Icon from '../ui/Icon.svelte';
+  import Summary from '../auto/Summary.svelte';
   import { note } from '../lib/home.svelte.js';
   import { api, asHuman, CANCELLED } from '../lib/auto.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
@@ -25,7 +26,7 @@
 
   async function approve() {
     try {
-      await asHuman(t('automatismes.activer_label', { nom: v.automation.name }), () => api.approve(id, v.fingerprint));
+      await asHuman(t('automatismes.activer_label', { nom: v.automation.name }), (pin) => api.approve(id, v.fingerprint, pin));
       note(t('automatismes.parti'));
       load();
     } catch (err) {
@@ -47,7 +48,7 @@
       <h2><Icon name="robot" size={18} />{v.automation.name}</h2>
       <span class="pill" class:live={v.live}>{v.live ? t('automatismes.etat.live') : t('automatismes.etat.brouillon')}</span>
     </div>
-    <p class="summary">{v.summary}</p>
+    <div class="summary"><Summary text={v.summary} folded={v.live} /></div>
     {#if v.protected?.length}<p class="lock"><Icon name="lock" size={14} />{t('automatismes.carte.agit_dans', { pieces: v.protected.join(', ') })}</p>{/if}
     {#if errors.length}<p class="err">{errors[0].message}</p>{/if}
     <div class="row">
@@ -80,6 +81,8 @@
   }
 
   .summary {
+    display: grid;
+    gap: 2px;
     font-size: 15px;
     line-height: 1.45;
   }

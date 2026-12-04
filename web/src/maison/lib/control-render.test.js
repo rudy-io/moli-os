@@ -9,6 +9,7 @@ let vite;
 let hub;
 let home;
 let energy;
+let icons;
 let render;
 const localStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 const components = {};
@@ -22,11 +23,16 @@ before(async () => {
   ({ hub } = await vite.ssrLoadModule('/src/lib/hub.svelte.js'));
   home = await vite.ssrLoadModule('/src/maison/lib/home.svelte.js');
   ({ energy } = await vite.ssrLoadModule('/src/maison/lib/energy-live.svelte.js'));
-  for (const name of ['ClimateCard', 'CoverTile', 'ImpulseTile', 'SpeakerCard', 'LightTile', 'RoomCard', 'VacuumCard', 'ValveCard', 'ScheduleEditor', 'ValveChart']) {
+  ({ icons } = await vite.ssrLoadModule('/src/maison/lib/icons.js'));
+  for (const name of ['ClimateCard', 'CoverTile', 'ImpulseTile', 'SpeakerCard', 'LightTile', 'RoomCard', 'VacuumCard', 'ValveCard', 'RadiatorTile', 'ScheduleEditor', 'ValveChart', 'WeekSchedule', 'AlarmCard']) {
     components[name] = (await vite.ssrLoadModule(`/src/maison/ui/${name}.svelte`)).default;
   }
+  components.NasCard = (await vite.ssrLoadModule('/src/maison/ui/infra/NasCard.svelte')).default;
   components.Pieces = (await vite.ssrLoadModule('/src/maison/pages/Pieces.svelte')).default;
+  components.Salon = (await vite.ssrLoadModule('/src/maison/pages/Salon.svelte')).default;
   components.SecurityPanel = (await vite.ssrLoadModule('/src/maison/ui/SecurityPanel.svelte')).default;
+  components.Dehors = (await vite.ssrLoadModule('/src/maison/pages/Dehors.svelte')).default;
+  components.Chauffage = (await vite.ssrLoadModule('/src/maison/pages/Chauffage.svelte')).default;
 });
 beforeEach(() => { hub.connected = true; home.home.config = null; energy.summary = null; });
 after(async () => {
@@ -304,6 +310,7 @@ test('the rooms icons preference reaches each cover without changing the dedicat
     point('opening', number(0, 100, 1), false, 'position')], { opening: 42 }, { label: { room: 'Workshop' } });
   const room = render(components.RoomCard, { props: { room: home.roomList()[0], icons: true } }).body;
   assert.match(room, /title="Fixture · Ouvert à 42 %"/);
+  assert.match(room, /data-cover-command="close"/);
   const focused = render(components.Pieces, { props: { route: 'pieces/volets' } }).body;
   assert.match(focused, />Fixture</);
   assert.match(focused, />Ouvrir</);
@@ -329,7 +336,8 @@ test('the shutter route bypasses a stored lights filter without replacing it or 
     const normal = render(components.Pieces, { props: { route: 'pieces' } }).body;
     assert.match(normal, /Fixture lamp/);
     assert.doesNotMatch(normal, /Twin shade/);
-    assert.match(normal, /href="#\/pieces\/volets"/);
+    // No link of its own any more: the « Volets » chip does it (#171).
+    assert.doesNotMatch(normal, /href="#\/pieces\/volets"/);
     assert.deepEqual(writes, []);
   } finally { delete globalThis.localStorage; }
 });
@@ -426,6 +434,16 @@ test('offline and unmeasured semantic covers cannot expose an active slider', ()
     assert.equal(inputs(unmeasured).length, 1);
     assert.match(inputs(unmeasured)[0], /disabled/);
   }
+  // Unmeasured but writable: the slider stays, greyed out at its lower bound, range intact.
+  const [grey] = inputs(show('CoverTile', points, {}));
+  assert.match(grey, /value="0"/);
+  assert.match(grey, /min="0"/);
+  assert.match(grey, /max="100"/);
+  assert.match(grey, /step="1"/);
+  // The mirror image: a measured reading keeps the slider live at that value.
+  const [live] = inputs(show('CoverTile', points, { opening: 42 }));
+  assert.match(live, /value="42"/);
+  assert.doesNotMatch(live, /disabled/);
 });
 
 test('case-preserving motor orders identify a cover without inventing a power switch or position', () => {
@@ -588,11 +606,82 @@ test('mixed power strip summary counts only writable outlets', () => {
     points: [point('switch_1', { type: 'binary' }, true, 'on_off'), point('switch_2', { type: 'binary' }, false, 'on_off')],
     values: { switch_1: true, switch_2: false },
   }]);
-  const group = buttons(html)[0];
-  assert.doesNotMatch(group, /disabled/);
-  assert.match(group, /aria-pressed="true"/);
-  assert.match(group, /1 sur 1/);
-  assert.doesNotMatch(group, /sur 2/);
+  const [, all, ...sockets] = buttons(html);
+  assert.doesNotMatch(all, /disabled/);
+  assert.match(all, /aria-pressed="true"/);
+  assert.equal(sockets.length, 1);
+  assert.match(html, /Tout allumé/);
+  assert.doesNotMatch(html, /sur 2/);
+});
+
+const meross = (values) => ({
+  id: 'fixture:strip', native_name: 'Multiprise', model: 'MSS425',
+  points: [point('on', { type: 'binary' }, true, 'on_off'),
+    ...[1, 2, 3, 4, 5].map((n) => ({ ...point(`on_${n}`, { type: 'binary' }, true, 'on_off'), label: n === 5 ? 'USB' : `Sortie ${n}` }))],
+  values,
+});
+
+test('a strip with numbered outlets gets a socket for each, none for its every-outlet channel', () => {
+  home.home.config = {};
+  const html = showRoom([meross({ on: true, on_1: true, on_2: false, on_3: true, on_4: false, on_5: false })]);
+  const [, all, ...sockets] = buttons(html);
+  assert.equal(sockets.length, 5);
+  assert.match(all, /aria-pressed="false"/);
+  assert.match(html, /2 sur 5 allumées/);
+  assert.match(sockets[0], /aria-pressed="true"/);
+  assert.match(sockets[1], /aria-pressed="false"/);
+  assert.match(sockets[0], /Multiprise · Sortie 1 : Allumée/);
+  // The USB outlet is drawn as ports, the others as sockets.
+  assert.equal((html.match(/class="port\b/g) ?? []).length, 2);
+  assert.equal((html.match(/class="well\b/g) ?? []).length, 4);
+  assert.doesNotMatch(html, /class="pad/);
+});
+
+test('home.json outlets name and pick a strip\'s sockets, or make it one switch', () => {
+  home.home.config = { outlets: { 'fixture:strip': { on_3: 'Écran', on_1: 'Lampe' } } };
+  let html = showRoom([meross({ on: true, on_1: true, on_2: true, on_3: true, on_4: true, on_5: true })]);
+  const sockets = buttons(html).slice(2);
+  assert.equal(sockets.length, 2);
+  assert.match(sockets[0], /Écran/);
+  assert.match(sockets[1], /Lampe/);
+  assert.match(html, /Tout allumé/);
+  home.home.config = { outlets: { 'fixture:strip': {} } };
+  html = showRoom([meross({ on: true, on_1: true })]);
+  assert.equal(buttons(html).length, 1);
+  assert.match(html, /class="pad/);
+  home.home.config = {};
+});
+
+test('a name given on the dashboard comes before the point\'s and home.json\'s', () => {
+  home.home.config = {};
+  let html = showRoom([{ ...meross({ on_1: true, on_2: true, on_3: true, on_4: true, on_5: false }), label: { room: 'Workshop', points: { on_2: 'Écran', on_4: 'USB' } } }]);
+  let sockets = buttons(html).slice(2);
+  assert.match(sockets[1], /Écran/);
+  assert.match(sockets[0], /Sortie 1/);
+  // Named USB: drawn as ports, as is the outlet the device calls USB.
+  assert.equal((html.match(/class="port\b/g) ?? []).length, 4);
+  home.home.config = { outlets: { 'fixture:strip': { on_2: 'Box', on_1: 'Lampe' } } };
+  html = showRoom([{ ...meross({ on_1: true, on_2: true }), label: { room: 'Workshop', points: { on_2: 'Écran' } } }]);
+  sockets = buttons(html).slice(2);
+  assert.match(sockets[0], /Écran/);
+  assert.match(sockets[1], /Lampe/);
+  home.home.config = {};
+});
+
+test('a double plug shows only the outlets it reports', () => {
+  home.home.config = {};
+  const html = showRoom([meross({ on: true, on_1: true, on_2: false })]);
+  assert.equal(buttons(html).length, 4);
+  assert.match(html, /1 sur 2 allumées/);
+});
+
+test('an unreachable strip shows its sockets but takes no order', () => {
+  home.home.config = {};
+  const html = showRoom([{ ...meross({ on_1: true, on_2: true, on_3: true, on_4: true, on_5: true }), online: false }]);
+  // Only its names can still be changed.
+  assert.ok(buttons(html).slice(1).every((b) => /disabled/.test(b)));
+  assert.doesNotMatch(buttons(html)[0], /disabled/);
+  assert.match(html, /Injoignable/);
 });
 
 test('climate watts have no leading separator without an outdoor temperature', () => {
@@ -665,6 +754,60 @@ test('a Zigbee valve is a climate shown with its measured temperature, setpoint 
   assert.doesNotMatch(html, /class="dial/);
 });
 
+test('a room thermostat says when a valve was turned by hand, and offers to resume the schedule', () => {
+  const points = [...valvePoints(), point('valve_override', enumeration('none', 'manual', 'airing')), point('valve_override_until', { type: 'text' }, false)];
+  const at = (state) => show('ValveCard', points, { ...valveValues, ...state });
+  assert.match(at({ valve_override: 'none' }), /Suit le programme/);
+  assert.doesNotMatch(at({ valve_override: 'none', system_mode: 'heat' }), /Suit le programme|Reprendre/);
+  const hand = at({ valve_override: 'manual', valve_override_until: '2026-11-21T13:30:00Z' });
+  assert.match(hand, /Réglée sur la vanne · programme repris à \d\d:\d\d/);
+  assert.match(hand, />Reprendre le programme</);
+  const airing = at({ valve_override: 'airing', valve_override_until: 'pas une date' });
+  assert.match(airing, /Aération/);
+  assert.match(airing, /Chauffage repris à —/);
+  assert.match(at({ valve_override: 'manual', system_mode: 'heat' }), />Reprendre la consigne</);
+  // A Zigbee valve, without the point: nothing about it.
+  assert.doesNotMatch(show('ValveCard', valvePoints(), valveValues), /Suit le programme/);
+});
+
+test('a radiator is drawn with what it does, the room against its setpoint, and what comes next', () => {
+  const points = [...schedulePoints(), point('valve_override', enumeration('none', 'manual', 'airing')), point('valve_override_until', { type: 'text' }, false)];
+  const at = (state, props = {}) => show('RadiatorTile', points, { ...valveValues, valve_override: 'none', ...state }, {}, props);
+  const heating = at({ local_temperature: 18.2, occupied_heating_setpoint: 19 });
+  assert.match(heating, /class="radiator heating/);
+  assert.match(heating, /Chauffe/);
+  assert.match(heating, /Chauffe(<!--[^>]*-->)? · <span[^>]*>18[.,]2° pour 19°/);
+  assert.match(at({ local_temperature: 19 }), /class="radiator holding[^"]*"[\s\S]*À température/);
+  assert.match(at({ local_temperature: 21 }), /Au repos/);
+  assert.match(at({ system_mode: 'off' }), /class="radiator off/);
+  // Turned down for airing: said, with the way back to the schedule.
+  const airing = at({ valve_override: 'airing', valve_override_until: '2026-11-21T09:54:00Z' });
+  assert.match(airing, /Aération/);
+  assert.match(airing, /class="radiator airing/);
+  assert.match(airing, />Reprendre le programme</);
+  const hand = at({ valve_override: 'manual', valve_override_until: '2026-11-21T13:30:00Z' });
+  assert.match(hand, /Réglée sur la vanne · programme repris à \d\d:\d\d/);
+  assert.match(hand, /class="hand\b/);
+  // The room open: said, and nothing to resume (closing it does).
+  const opened = show('RadiatorTile', [...points, point('opening', enumeration('none', 'contact', 'drop'), false)], { ...valveValues, valve_override: 'none', opening: 'contact' });
+  assert.match(opened, /class="radiator airing/);
+  assert.match(opened, /Fenêtre ou porte ouverte · chauffage repris à la fermeture/);
+  assert.doesNotMatch(opened, /Reprendre/);
+  // A boost still running while open: said after the opening, with its end.
+  const boosted = show('RadiatorTile', [...points, point('opening', enumeration('none', 'contact', 'drop'), false)], { ...valveValues, valve_override: 'none', opening: 'drop', boost: 2, boost_until: '2999-01-01T10:00:00Z' });
+  assert.match(boosted, /Chute rapide de la température[^<]* · Boost \+2° · jusqu’à \d\d:\d\d/);
+  assert.doesNotMatch(heating, /Reprendre/);
+  // Opening the valve's card: the whole face is the button.
+  assert.match(at({}, { onopen: () => {} }), /<button[^>]*class="face\b[^>]*aria-expanded="false"/);
+  assert.match(at({}, { icons: true }), /class="short\b/);
+});
+
+test('a room draws its valve as a radiator, an air conditioner keeps its button', () => {
+  const html = showRoom([{ id: 'fixture:valve', points: valvePoints(), values: { occupied_heating_setpoint: 19, local_temperature: 18, system_mode: 'heat' } }]);
+  assert.match(html, /class="radiator heating/);
+  assert.doesNotMatch(html, /class="clim/);
+});
+
 test('a valve setpoint stops at the bounds its own contract states', () => {
   const atMin = show('ValveCard', valvePoints(), { occupied_heating_setpoint: 4, local_temperature: 19, system_mode: 'heat' });
   assert.match(atMin, /aria-label="[^"]*"\s+disabled/);
@@ -684,6 +827,40 @@ test('a room lists its valve as a climate and opens the valve card, not the air-
   const html = showRoom([{ id: 'fixture:valve', points: valvePoints(), values: { occupied_heating_setpoint: 18.5, local_temperature: 19.2, system_mode: 'heat' } }]);
   assert.match(html, /19/);
   assert.doesNotMatch(html, /class="dial/);
+});
+
+test('a valve on its own is drawn open or closed, and off', () => {
+  const heating = show('ValveCard', valvePoints(), { occupied_heating_setpoint: 20, local_temperature: 19, system_mode: 'heat', running_state: 'heat' });
+  assert.match(heating, /class="radiator heating/);
+  assert.match(heating, /Vanne ouverte, chauffe/);
+  const closed = show('ValveCard', valvePoints(), { occupied_heating_setpoint: 18, local_temperature: 19, system_mode: 'heat', running_state: 'idle' });
+  assert.match(closed, /class="radiator closed/);
+  assert.match(closed, /Vanne fermée/);
+  assert.match(show('ValveCard', valvePoints(), { occupied_heating_setpoint: 18, local_temperature: 19, system_mode: 'off' }), /class="radiator off/);
+});
+
+const heatOnlyPoints = () => [
+  point('temperature', { type: 'numeric', step: 0.01 }, false, 'temperature'),
+  point('target_temperature', number(5, 30, 0.01), true, 'temperature'),
+  point('mode', enumeration('off', 'heat')),
+];
+
+test('a room thermostat says whether its valve is open, and the valve that only heats gets the radiator, not the dial', () => {
+  hub.devices = {
+    'room:bureau': { id: 'room:bureau', native_name: 'Bureau', model: null, label: {}, online: true, points: valvePoints(), members: ['matter:valve'],
+      state: { occupied_heating_setpoint: { value: 20 }, local_temperature: { value: 19.2 }, system_mode: { value: 'heat' } } },
+    'matter:valve': { id: 'matter:valve', native_name: 'Vanne', model: null, label: {}, online: true, points: heatOnlyPoints(), members: [],
+      state: { temperature: { value: 22.6 }, target_temperature: { value: 18 }, mode: { value: 'heat' } } },
+  };
+  const room = render(components.ValveCard, { props: { id: 'room:bureau', name: 'Bureau' } }).body;
+  assert.match(room, /class="radiator heating/);
+  assert.match(room, /class="phase[^"]*">Chauffe</);
+  assert.match(room, /Vanne fermée · radiateur 22,6°/);
+  const valve = show('ValveCard', heatOnlyPoints(), { temperature: 17, target_temperature: 18, mode: 'heat' });
+  assert.match(valve, /class="radiator heating/);
+  assert.match(valve, /Vanne ouverte, chauffe/);
+  assert.match(valve, /aria-pressed="true"[^>]*>(Marche|On)</);
+  assert.doesNotMatch(valve, /class="dial/);
 });
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
@@ -711,6 +888,11 @@ test('the editor shows the day the valve states: seven days, a time and a setpoi
   assert.doesNotMatch(html, /remplace celle de la vanne/);
   // Nothing to save until something changes.
   assert.doesNotMatch(html, /Enregistrer/);
+});
+
+test('a day the valve holds can be copied to other days, one it does not hold cannot', () => {
+  assert.match(show('ScheduleEditor', schedulePoints(), { ...valveValues, weekly_schedule_monday: '00:00/17 06:00/20' }), /Copier vers d’autres jours/);
+  assert.doesNotMatch(show('ScheduleEditor', schedulePoints(), valveValues), /Copier vers/);
 });
 
 test('a valve that never reports its schedule says saving replaces it', () => {
@@ -770,13 +952,84 @@ test('icons-only trigger relays keep a label on every icon button', () => {
   assert.doesNotMatch(html, />Impulsion · Relais 1</);
 });
 
-test('a room shows its trigger device and a lone control point stays a cover', () => {
+test('a room shows a one-relay trigger as a pad and a lone control point stays a cover', () => {
   const room = showRoom([
     { id: 'z2m:gate', points: [trigger('state_l1', 'State')], values: {} },
     { id: 'fixture:shutter', points: [point('control', enumeration('open', 'close', 'stop'))], values: {} },
   ]);
+  // One relay: a pad with its name and « Impulsion », no relay buttons.
+  assert.match(room, /data-pulse="idle"/);
+  assert.doesNotMatch(room, /Impulsion · Relais 1/);
+  // No measured position: the pad opens the cover tile instead of sending open.
+  assert.ok(room.includes(icons.shutter));
+  assert.doesNotMatch(room, /data-cover-command/);
+});
+
+test('a trigger device with several relays keeps one button per relay', () => {
+  const room = showRoom([
+    { id: 'z2m:gate', points: [trigger('state_l1', 'State'), trigger('state_l2', 'State')], values: {} },
+  ]);
   assert.match(room, /Impulsion · Relais 1/);
-  assert.match(room, /data-cover-command="open"/);
+  assert.match(room, /Impulsion · Relais 2/);
+  assert.doesNotMatch(room, /data-pulse=/);
+});
+
+test('a one-relay trigger pad is named, draws a garage door or a gate, and waits for the hub', () => {
+  const pad = (html) => buttons(html).find((button) => /data-pulse=/.test(button));
+  const garage = showRoom([{ id: 'shelly:door', points: [trigger('relay', 'Ouvrir / fermer')], values: {}, label: { room: 'Workshop', name: 'Porte atelier' } }]);
+  assert.match(garage, /<b[^>]*>Porte atelier<\/b><small[^>]*>Impulsion<\/small>/);
+  assert.ok(garage.includes(icons.garage));
+  assert.doesNotMatch(pad(garage), /disabled/);
+  const gate = showRoom([{ id: 'shelly:gate', points: [trigger('relay', 'Ouvrir / fermer')], values: {}, label: { room: 'Workshop', name: 'Portail' } }]);
+  assert.ok(gate.includes(icons.gate));
+  hub.connected = false;
+  assert.match(pad(showRoom([{ id: 'shelly:door', points: [trigger('relay', 'Ouvrir / fermer')], values: {} }])), /disabled/);
+  hub.connected = true;
+  assert.match(pad(showRoom([{ id: 'shelly:door', points: [{ ...trigger('relay', 'Ouvrir / fermer'), access: { read: false, write: false } }], values: {} }])), /disabled/);
+});
+
+test('a cover pad draws the open shutter when open and says closed at 0 %', () => {
+  const position = [point('opening', number(0, 100, 1), true, 'position')];
+  const opened = showRoom([{ id: 'fixture:shutter', points: position, values: { opening: 42 } }]);
+  assert.ok(opened.includes(icons['shutter-open']));
+  assert.ok(!opened.includes(icons['shutter-alert']));
+  assert.match(opened, /<small[^>]*>Ouvert à 42 %<\/small>/);
+  const closed = showRoom([{ id: 'fixture:shutter', points: position, values: { opening: 0 } }]);
+  assert.ok(closed.includes(icons.shutter));
+  assert.match(closed, /<small[^>]*>Fermé<\/small>/);
+  assert.doesNotMatch(closed, /Ouvert à 0/);
+  const full = showRoom([{ id: 'fixture:shutter', points: position, values: { opening: 100 } }]);
+  assert.match(full, /<small[^>]*>Ouvert<\/small>/);
+});
+
+test('an open cover tile draws the open shutter and says open, closed at 0 %', () => {
+  const position = [point('opening', number(0, 100, 1), true, 'position')];
+  const opened = show('CoverTile', position, { opening: 100 });
+  assert.match(opened, /class="device-icon[^"]*open/);
+  assert.ok(opened.includes(icons['shutter-open']));
+  assert.match(opened, /<small[^>]*>Ouvert<\/small>/);
+  const closed = show('CoverTile', position, { opening: 0 });
+  assert.ok(closed.includes(icons.shutter));
+  assert.match(closed, /<small[^>]*>Fermé<\/small>/);
+});
+
+test('a trigger tile named as a garage door draws a garage, a gate stays a gate', () => {
+  const points = [trigger('state_l1', 'State'), trigger('state_l2', 'State')];
+  assert.ok(show('ImpulseTile', points, {}, {}, { name: 'Porte voiture' }).includes(icons.garage));
+  assert.ok(show('ImpulseTile', points, {}, {}, { name: 'Portail' }).includes(icons.gate));
+});
+
+test('a cover pad is disabled when its tile could not act: offline, read-only or hub down', () => {
+  const cover = (extra = {}) => ({
+    id: 'fixture:shutter', points: [point('control', enumeration('open', 'close', 'stop'))], values: {}, ...extra,
+  });
+  const pad = (html) => buttons(html).find((button) => /class="pad/.test(button));
+  assert.doesNotMatch(pad(showRoom([cover()])), /disabled/);
+  assert.match(pad(showRoom([cover({ online: false })])), /disabled/);
+  assert.match(pad(showRoom([cover({ points: [point('control', enumeration('open', 'close', 'stop'), false)] })])), /disabled/);
+  hub.connected = false;
+  assert.match(pad(showRoom([cover()])), /disabled/);
+  hub.connected = true;
 });
 
 test('a presence radar shows someone there, whatever the key of its presence point', () => {
@@ -785,12 +1038,12 @@ test('a presence radar shows someone there, whatever the key of its presence poi
   const room = showRoom([
     { id: 'z2m:radar', points: [lux, presence('presence')], values: { illuminance: 2000, presence: true } },
   ]);
-  assert.match(room, /title="Présence"/);
+  assert.match(room, /title="[^"]+ : présence"/);
   const empty = showRoom([
     { id: 'z2m:radar', points: [lux, presence('presence')], values: { illuminance: 2000, presence: false } },
     { id: 'z2m:pir', points: [presence('occupancy')], values: { occupancy: false } },
   ]);
-  assert.doesNotMatch(empty, /title="Présence"/);
+  assert.doesNotMatch(empty, /: présence"/);
 });
 
 test('the security panel lists a presence radar beside the motion sensors', () => {
@@ -808,6 +1061,27 @@ test('the security panel lists a presence radar beside the motion sensors', () =
   assert.match(html, /Radar salon/);
   assert.match(html, /PIR cellier/);
   assert.doesNotMatch(html, /Le foyer/);
+});
+
+test('the security panel keeps the « Sécurité » room switches beside the panel card', () => {
+  const at = (values) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }]));
+  const roomDevice = (id, name, value) => ({
+    id, native_name: name, model: null, label: { room: 'Sécurité' }, online: true, members: [],
+    points: [point('value', { type: 'binary' }, true, 'on_off')], state: at({ value }),
+  });
+  hub.devices = {
+    'maison:alarme_active': roomDevice('maison:alarme_active', 'Alarme', false),
+    'maison:alarme_en_cours': roomDevice('maison:alarme_en_cours', 'Alarme en cours', true),
+    'fixture:panel': { id: 'fixture:panel', native_name: "Centrale d'alarme", model: null, label: { room: 'Entrée' }, online: true, members: [], points: [point('system_arm_type', enumeration('disarmed', 'armed', 'home'))], state: at({ system_arm_type: 'armed' }) },
+  };
+  const html = render(components.SecurityPanel, { props: {} }).body;
+  // The room's switches, as before, and the ringing line first.
+  assert.match(html, /Alarme : non/);
+  assert.match(html, /Alarme en cours : oui/);
+  assert.match(html, /Alarme en cours !/);
+  // The panel keeps its own card, with its mode.
+  assert.match(html, /Centrale d'alarme/);
+  assert.match(html, />Armée</);
 });
 
 test('a plant sensor shows its soil, and its pot stays out of the room readings (#163)', () => {
@@ -836,4 +1110,504 @@ test('a plant sensor shows its soil, and its pot stays out of the room readings 
     assert.match(thirsty, /class="chip warm[^"]*" title="z2m:plant : terre à \d+ %, à arroser"/);
     assert.doesNotMatch(thirsty, /fuite/i);
   }
+});
+
+test('the « Volets » chip alone shows the shutters view; with others, the rooms (#171)', () => {
+  let saved = '["volets"]';
+  globalThis.localStorage = { getItem: () => saved, setItem: () => {} };
+  try {
+    const entries = [
+      { id: 'fixture:shade', model: 'Home Assistant cover', label: { name: 'Shade', room: 'Studio' }, online: true,
+        points: [point('control', enumeration('open', 'close', 'stop'), false)], state: {} },
+      { id: 'fixture:lamp', model: 'Home Assistant light', label: { name: 'Lamp', room: 'Studio' }, online: true,
+        points: [point('on', { type: 'binary' }, false, 'on_off')], state: { on: { value: true } } },
+    ];
+    hub.devices = Object.fromEntries(entries.map((d) => [d.id, d]));
+    home.home.config = {};
+    const alone = render(components.Pieces, { props: { route: 'pieces' } }).body;
+    // The shutters' grid, under the page's own title and its filters.
+    assert.match(alone, /class="cover-grid/);
+    assert.match(alone, />Ouvrir</);
+    assert.doesNotMatch(alone, />Lamp</);
+    assert.match(alone, /<h1 class="page-title[^"]*">Pièces</);
+    assert.match(alone, /class="bar/);
+
+    saved = '{"v":2,"ids":["volets","lumieres"]}';
+    const mixed = render(components.Pieces, { props: { route: 'pieces' } }).body;
+    assert.doesNotMatch(mixed, /class="cover-grid/);
+    assert.match(mixed, />Lamp</);
+  } finally { delete globalThis.localStorage; }
+});
+
+test('« Climat » and « Volets » are two chips; openers go with the shutters (#171)', async () => {
+  const filters = await vite.ssrLoadModule('/src/maison/lib/filters.js');
+  const ids = filters.CATEGORIES.map((c) => c.id);
+  assert.ok(ids.includes('climat') && ids.includes('volets'));
+  const kinds = (id) => filters.CATEGORIES.find((c) => c.id === id).kinds;
+  assert.deepEqual(kinds('climat'), ['climate']);
+  assert.ok(kinds('volets').includes('cover') && kinds('volets').includes('impulse'));
+});
+
+test('a filter saved as « climat » before #171 keeps its shutters, a new one does not', async () => {
+  const filters = await vite.ssrLoadModule('/src/maison/lib/filters.js');
+  const store = {};
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+  try {
+    store.old = '["climat"]';
+    assert.deepEqual(filters.loadFilter('old'), ['climat', 'volets']);
+    filters.saveFilter('new', ['climat']);
+    assert.deepEqual(JSON.parse(store.new), { v: 2, ids: ['climat'] });
+    assert.deepEqual(filters.loadFilter('new'), ['climat']);
+    store.junk = '{"v":2}';
+    assert.deepEqual(filters.loadFilter('junk'), []);
+  } finally { delete globalThis.localStorage; }
+});
+
+test('dual setpoints classify without a brand and render independent numeric contracts', () => {
+  const points = [
+    { ...point('heat_setpoint', number(5, 25, 0.5)), unit: '°C' },
+    { ...point('cool_setpoint', number(60, 90, 1), false), unit: '°F' },
+  ];
+  const html = show('ClimateCard', points, { heat_setpoint: 25, cool_setpoint: null });
+  assert.equal(home.deviceKind(hub.devices['fixture:device']), 'climate');
+  const [heat, cool] = inputs(html);
+  assert.match(heat, /min="5".*max="25".*step="0.5"/);
+  assert.match(heat, /value="25"/);
+  assert.doesNotMatch(heat, /disabled/);
+  assert.match(cool, /disabled/);
+  assert.doesNotMatch(cool, /value="0"/);
+  assert.equal(buttons(html).filter(tag => /disabled/.test(tag)).length, 3);
+  const offline = show('ClimateCard', points, { heat_setpoint: 20 }, { online: false });
+  assert.ok(inputs(offline).every(tag => /disabled/.test(tag)));
+});
+
+test('a button shows its last press while fresh, and always among the sensors (#198)', () => {
+  const action = point('action', enumeration('single', 'double', 'hold'), false, 'press');
+  const button = (state) => [{ id: 'z2m:button', native_name: 'Bouton', model: 'ZG-101ZL', label: { room: 'Workshop' }, online: true,
+    points: [action, { ...point('battery', number(0, 100), false, 'battery'), unit: '%' }], members: [], state }];
+  const card = (state, every = false) => {
+    hub.devices = Object.fromEntries(button(state).map((d) => [d.id, d]));
+    return render(components.RoomCard, { props: { room: home.roomList()[0], every } }).body;
+  };
+  const now = Date.now();
+  home.home.now = now;
+  const pressed = (value, minutes) => ({ action: { value, ts: now - minutes * 60_000 }, battery: { value: 100, ts: now } });
+
+  // Fresh: shown, warm, in words.
+  const fresh = card(pressed('double', 3));
+  assert.match(fresh, /class="chip warm[^"]*" title="Bouton : dernier appui double, il y a 3 min"/);
+  assert.match(fresh, />double · il y a 3 min</);
+  assert.match(card(pressed('hold', 1)), />maintenu · il y a 1 min</);
+
+  // Old: gone from the room's line, still there among the sensors (not warm).
+  const old = pressed('single', 45);
+  assert.doesNotMatch(card(old), /dernier appui/);
+  assert.match(card(old, true), /class="chip [^w"][^"]*" title="Bouton : dernier appui simple, il y a 45 min"/);
+
+  // No press seen yet (a retained one is never shown): nothing to say.
+  assert.doesNotMatch(card({ battery: { value: 100, ts: now } }, true), /dernier appui/);
+  // A settable `action` is no press.
+  hub.devices = { 'z2m:x': { ...button(pressed('single', 1))[0], id: 'z2m:x', points: [{ ...action, access: { read: true, write: true } }] } };
+  assert.doesNotMatch(render(components.RoomCard, { props: { room: home.roomList()[0], every: true } }).body, /dernier appui/);
+  // Nor an `action` its driver did not call a press (#211): the key says nothing.
+  hub.devices = { 'z2m:x': { ...button(pressed('single', 1))[0], id: 'z2m:x', points: [{ ...action, semantic: 'other' }] } };
+  assert.doesNotMatch(render(components.RoomCard, { props: { room: home.roomList()[0], every: true } }).body, /dernier appui/);
+});
+
+test('a press shows whatever the brand, one chip for a remote, named by the gesture (#211)', () => {
+  const now = Date.now();
+  home.home.now = now;
+  const at = (value, seconds) => ({ value, ts: now - seconds * 1000 });
+  const card = (d) => {
+    hub.devices = { [d.id]: { native_name: 'Télécommande', model: null, label: { room: 'Workshop' }, online: true, members: [], ...d } };
+    return render(components.RoomCard, { props: { room: home.roomList()[0], every: true } }).body;
+  };
+  const hueButton = (n) => ({
+    ...point(`button${n}`, enumeration('initial_press', 'repeat', 'short_release', 'long_release', 'long_press', 'double_short_release'), false, 'press'),
+    label: `Bouton ${n}`,
+  });
+  const dimmer = { id: 'hue:dimmer', points: [1, 2, 3, 4].map(hueButton) };
+
+  // A Hue dimmer: one chip, the last button pressed, by its name.
+  const two = card({ ...dimmer, state: { button1: at('short_release', 600), button2: at('short_release', 120) } });
+  assert.equal(two.match(/dernier appui/g)?.length, 1);
+  assert.match(two, />Bouton 2 · simple · il y a 2 min</);
+  assert.match(two, /title="Télécommande · Bouton 2 : dernier appui simple, il y a 2 min"/);
+  // A hold ends on `long_release`: « maintenu », never « relâché ».
+  assert.match(card({ ...dimmer, state: { button3: at('long_release', 60) } }), />Bouton 3 · maintenu · il y a 1 min</);
+  assert.match(card({ ...dimmer, state: { button1: at('double_short_release', 60) } }), />Bouton 1 · double · il y a 1 min</);
+
+  // Dirigera (`button`, text) and Tuya (`switch_mode1`): their own keys, their own words.
+  const dirigera = { id: 'dirigera:remote', points: [point('button', { type: 'text' }, false, 'press')] };
+  assert.match(card({ ...dirigera, state: { button: at('long', 60) } }), />maintenu · il y a 1 min</);
+  const tuya = { id: 'tuya:switch', points: [point('switch_mode1', enumeration('click', 'double_click', 'press'), false, 'press')] };
+  assert.match(card({ ...tuya, state: { switch_mode1: at('double_click', 60) } }), />double · il y a 1 min</);
+  // An unknown word shows as told.
+  assert.match(card({ ...tuya, state: { switch_mode1: at('rotate_left', 60) } }), />rotate_left · il y a 1 min</);
+});
+
+test('a heat pump and its circuit are heating and stay off the room cards; a thermostat stays climate', () => {
+  const pump = { id: 'vicare:pac', native_name: 'PAC', model: null, label: { room: 'Workshop' }, online: true, members: [], points: [point('compressor_active', { type: 'binary' }, false)], state: {} };
+  const circuit = { ...pump, id: 'vicare:circuit0', native_name: 'Circuit', points: [point('mode', enumeration('heating', 'standby')), point('comfort_temperature', number(4, 37, 1)), point('reduced_temperature', number(4, 37, 1))] };
+  const thermostat = { ...pump, id: 'other:thermostat', native_name: 'Thermostat', points: [point('mode', enumeration('heat', 'off')), point('comfort_temperature', number(5, 30, 0.5)), point('target_temperature', number(5, 30, 0.5))] };
+  hub.devices = { [pump.id]: pump, [circuit.id]: circuit, [thermostat.id]: thermostat };
+  assert.equal(home.deviceKind(pump), 'heating');
+  assert.equal(home.deviceKind(circuit), 'heating');
+  assert.equal(home.deviceKind(thermostat), 'climate');
+  const [room] = home.roomList();
+  assert.deepEqual(room.climates.map((d) => d.id), [thermostat.id]);
+  hub.devices = { [pump.id]: pump, [circuit.id]: circuit };
+  assert.deepEqual(home.roomList(), []);
+});
+
+test('a room /api/home added (outside, unlisted) takes no place in the order', () => {
+  const lamp = (id, room) => ({
+    id, model: 'Home Assistant light', label: { name: id, room }, online: true,
+    points: [point('on', { type: 'binary' }, false, 'on_off')], state: {},
+  });
+  hub.devices = Object.fromEntries([lamp('l:salon', 'Salon'), lamp('l:ext', 'Extérieur'), lamp('l:bureau', 'Bureau')].map((d) => [d.id, d]));
+  home.home.config = { rooms: [{ name: 'Bureau' }, { name: 'Extérieur', outside: true, added: true }] };
+  assert.deepEqual(home.roomList().map((r) => r.name), ['Bureau', 'Salon', 'Extérieur']);
+  home.home.config = {};
+});
+
+function nasDevice(native, name, values) {
+  return { id: `nas:${native}`, instance: 'nas', native_name: name, model: null, manufacturer: 'Synology', label: {}, online: true, points: [], members: [], state: Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }])) };
+}
+
+test('the NAS card shows a NAS that answers, its volume, drive, UPS and backup, with no order button', () => {
+  const nas = nasDevice('nas', 'DiskStation', { up: true, cpu: 12, memory: 40, temperature: 41, uptime: 50 });
+  const group = { instance: 'nas', nas, volumes: [nasDevice('volume_1', 'Volume 1', { used: 63, free: 900, problem: false })], disks: [nasDevice('disk_sda', 'Drive 1', { temperature: 37, problem: false })], ups: nasDevice('ups', 'UPS', { battery: 100, problem: false }), backups: [nasDevice('backup_8', 'Night backup', { last_run: '2026/11/14 03:46:02', problem: false })] };
+  hub.devices = Object.fromEntries([nas, ...group.volumes, ...group.disks, group.ups, ...group.backups].map((d) => [d.id, d]));
+  const html = render(components.NasCard, { props: { group } }).body;
+  for (const word of ['DiskStation', 'Volume 1', 'Drive 1', 'Night backup', '14/11 03:46']) assert.ok(html.includes(word), word);
+  assert.equal(buttons(html).length, 0);
+});
+
+test('the NAS card of a NAS that sleeps says so and shows no gauge or volume', () => {
+  const nas = nasDevice('nas', 'DiskStation', { up: false });
+  const group = { instance: 'nas', nas, volumes: [nasDevice('volume_1', 'Volume 1', {})], disks: [], ups: null, backups: [] };
+  hub.devices = Object.fromEntries([nas, ...group.volumes].map((d) => [d.id, d]));
+  const html = render(components.NasCard, { props: { group } }).body;
+  assert.ok(html.includes('DiskStation'));
+  assert.ok(!html.includes('Volume 1'));
+  assert.ok(!html.includes('class="gauges"'));
+});
+
+test('the living room drives an Apple TV: its own apps, and no key it does not have', () => {
+  const id = 'appletv:ATV-TEST';
+  const keys = ['CursorUp', 'CursorDown', 'CursorLeft', 'CursorRight', 'Confirm', 'Back', 'Home', 'PlayPause', 'Next', 'Previous', 'VolumeUp', 'VolumeDown', 'Options'];
+  hub.devices = { [id]: {
+    id, native_name: 'Apple TV', model: 'Apple TV', label: { room: 'Salon' }, online: true, members: [],
+    points: [
+      point('power', { type: 'binary' }, true, 'on_off'),
+      { ...point('key', enumeration(...keys)), access: { read: false, write: true } },
+      { ...point('app', { type: 'text' }), access: { read: false, write: true } },
+      point('apps', { type: 'text' }, false),
+    ],
+    state: {
+      power: { value: true },
+      apps: { value: 'App\u00a0Store=com.apple.TVAppStore\nDisney+=com.disney.disneyplus\nNetflix=com.netflix.Netflix\nPhotos=com.apple.TVPhotos' },
+    },
+  } };
+  home.home.config = { salon: { tv: id } };
+  const html = render(components.Salon, { props: {} }).body;
+  // Its favourites it has, in the usual order; none it lacks, nor Android's.
+  assert.ok(html.indexOf('>Netflix<') > 0 && html.indexOf('>Netflix<') < html.indexOf('>Disney+<'), 'Netflix then Disney+');
+  assert.doesNotMatch(html, />YouTube</);
+  assert.doesNotMatch(html, />Photos</, 'not a favourite');
+  // No mute on an Apple TV; the keys it has stay.
+  assert.doesNotMatch(html, /Couper le son/);
+  assert.match(html, /aria-label="Options"/);
+  // A device that announces no keys keeps every one (an older driver).
+  hub.devices[id].points = hub.devices[id].points.filter((p) => p.key !== 'key');
+  assert.match(render(components.Salon, { props: {} }).body, /Couper le son/);
+  // An app listed twice (no favourite among them): shown once, the page stands.
+  hub.devices[id].state.apps = { value: 'Arte=tv.arte\nArte=tv.arte\nPhotos=com.apple.TVPhotos' };
+  const twice = render(components.Salon, { props: {} }).body;
+  assert.equal(twice.split('>Arte<').length, 2, 'Arte once');
+  assert.match(twice, />Photos</);
+});
+
+test('the living room drives an Android TV: apps come from the TV, Molotov included', () => {
+  const id = 'tv:192.168.1.x';
+  hub.devices = { [id]: {
+    id, native_name: 'Android TV', model: 'Android TV', label: { room: 'Salon' }, online: true, members: [],
+    points: [
+      point('power', { type: 'binary' }, false, 'on_off'),
+      { ...point('app', { type: 'text' }), access: { read: true, write: true } },
+      point('apps', { type: 'text' }, false),
+      { ...point('key', enumeration('CursorUp', 'Confirm', 'Home')), access: { read: false, write: true } },
+    ],
+    state: {
+      power: { value: true },
+      app: { value: 'tv.molotov.app' },
+      apps: { value: 'Arte=tv.arte\nMolotov=tv.molotov.app\nYouTube=com.google.android.youtube.tv' },
+    },
+  } };
+  home.home.config = { salon: { tv: id } };
+  const html = render(components.Salon, { props: {} }).body;
+  assert.match(html, />Molotov</, 'the installed app has a button');
+  assert.doesNotMatch(html, />Chaînes TV</, 'no hardcoded package the TV does not have');
+  assert.doesNotMatch(html, />Arte</, 'not a favourite yet');
+  assert.match(html, /Voir toutes les applis/, 'every listed app is one click away');
+  assert.match(html, /Molotov/, 'the app on screen is named from the list');
+});
+
+test('a plug that measures its draw says it on its pad, only while on', () => {
+  const plug = (on, power, unit = 'W') => ({
+    id: 'fixture:plug', model: 'Smart plug', label: { room: 'Workshop', name: 'Floor lamp' },
+    points: [point('on', { type: 'binary' }, true, 'on_off'), { ...point('power', { type: 'numeric' }, false, 'power'), unit }],
+    values: { on, power },
+  });
+  const lit = showRoom([plug(true, 42.4)]);
+  assert.match(lit, /42 W/);
+  assert.match(lit, /title="Floor lamp · [^"]*42 W"/);
+  assert.match(showRoom([plug(true, 1.5, 'kW')]), /1[,.]5 kW/);
+  const off = showRoom([plug(false, 0)]);
+  assert.doesNotMatch(off, /0 W/);
+  assert.match(off, /title="Floor lamp"/);
+  // No reading yet: the plain state, never an invented figure.
+  assert.doesNotMatch(showRoom([plug(true, null)]), / W</);
+});
+
+test('the week shows every day as bands, a boundary to drag between two steps', () => {
+  const html = show('WeekSchedule', schedulePoints(), { ...valveValues, weekly_schedule_monday: '00:00/17 06:00/20 22:00/16' });
+  // Seven days to choose, one row each.
+  assert.equal(buttons(html).filter((tag) => tag.includes('aria-pressed')).length, 7);
+  // Monday's two changes can be dragged; the other days hold one step and none.
+  const edges = buttons(html).filter((tag) => tag.includes('class="edge'));
+  assert.equal(edges.length, 2);
+  assert.match(edges[0], /06:00 vers 20°/);
+  assert.match(html, /00:00 → 06:00 : 17°/);
+  assert.match(html, /22:00 → 00:00 : 16°/);
+  // The colour of a step is its warmth on the shared scale.
+  assert.match(html, /var\(--warm\) 63%/);
+});
+
+test('beside the week, the card leaves the schedule out and the editor opens the chosen day', () => {
+  assert.doesNotMatch(show('ValveCard', schedulePoints(), valveValues, {}, { schedule: false }), /Table horaire/);
+  const html = show('ScheduleEditor', schedulePoints(), { ...valveValues, weekly_schedule_wednesday: '00:00/17 07:00/20' }, {}, { day: 'wednesday' });
+  assert.equal(inputs(html).filter((tag) => tag.includes('type="time"')).length, 2);
+});
+
+test('an alarm panel shows its arm mode, health and its settings', () => {
+  const html = show('AlarmCard', [
+    point('system_arm_type', enumeration('disarmed', 'armed', 'home')),
+    point('bat_status', number(0, 100, 1), false),
+    point('gsm_status', enumeration('Normal'), false),
+    point('dc_status', enumeration('normal'), false),
+    point('inside_siren_en', { type: 'binary' }),
+    point('arm_delay', number(0, 300, 1)),
+    point('inside_siren_sound', enumeration('ON', 'OFF')),
+  ], {
+    system_arm_type: 'disarmed',
+    bat_status: 92,
+    gsm_status: 'Normal',
+    dc_status: 'normal',
+    inside_siren_en: true,
+    arm_delay: 30,
+    inside_siren_sound: 'ON',
+  });
+  // The three arm modes, the current one pressed.
+  assert.match(html, /role="group"/);
+  assert.match(html, /aria-pressed="true"/);
+  assert.match(html, />Désarmée</);
+  assert.match(html, />Armée</);
+  assert.match(html, />Maison</);
+  // Health and the settings the panel takes, in the house's words.
+  assert.match(html, /92 %/);
+  assert.match(html, /GSM OK/);
+  // A delay is a setting, never a countdown: it lives in the settings only.
+  assert.doesNotMatch(html, /Armement dans|Alarme dans/);
+  assert.match(html, /Réglages/);
+  assert.match(html, /Délai d'armement/);
+  // Settings are grouped, numbers are sliders with a step-by-step value,
+  // and the siren's on/off is a two-word choice.
+  assert.match(html, />Délais</);
+  assert.match(html, />Sirène</);
+  assert.match(html, /type="range"/);
+  assert.match(html, /aria-label="Diminuer : Délai d'armement"/);
+  assert.match(html, /aria-label="Augmenter : Délai d'armement"/);
+  const segments = buttons(html).filter((tag) => /class="segment\b/.test(tag));
+  assert.equal(segments.length, 5, 'three arm modes, two siren sounds');
+  assert.equal(segments.filter((tag) => /aria-pressed="true"/.test(tag)).length, 2, 'the current mode and Fort');
+  assert.match(html, />Fort</);
+  assert.match(html, />Muet</);
+  assert.equal(buttons(html).filter((tag) => /role="switch"/.test(tag)).length, 1);
+});
+
+test('an alarm panel reaches the house and its room, not the sensors', () => {
+  const panel = {
+    id: 'fixture:panel', native_name: 'Panel', model: null, label: { room: 'Hall' }, online: true, members: [],
+    points: [point('system_arm_type', enumeration('disarmed', 'armed', 'home'))],
+    state: { system_arm_type: { value: 'disarmed' } },
+  };
+  hub.devices = { [panel.id]: panel };
+  assert.equal(home.deviceKind(panel), 'alarm');
+  assert.deepEqual(home.alarmDevices().map((d) => d.id), [panel.id]);
+  const room = home.roomList()[0];
+  assert.deepEqual(room.alarms.map((d) => d.id), [panel.id]);
+  assert.equal(room.sensors.length, 0);
+});
+
+test('the villa demo shows its alarm panel in the cameras safety panel', () => {
+  const fixture = JSON.parse(readFileSync(new URL('../../../../demo/villa/devices/tuya.json', import.meta.url), 'utf8')).devices;
+  const panel = fixture.find((d) => d.points.some((p) => p.key === 'system_arm_type'));
+  assert.ok(panel, 'the villa has an alarm panel');
+  hub.devices = {
+    [panel.id]: {
+      ...panel,
+      label: {},
+      online: true,
+      members: [],
+      state: Object.fromEntries(Object.entries(panel.state).map(([key, value]) => [key, { value }])),
+    },
+  };
+  assert.equal(home.deviceKind(hub.devices[panel.id]), 'alarm');
+  const html = render(components.SecurityPanel, { props: {} }).body;
+  // Its arm mode, health and the settings it takes, inside the safety panel.
+  assert.match(html, /Centrale d'alarme/);
+  assert.match(html, />Armée</);
+  assert.match(html, />Maison</);
+  assert.match(html, /96 %/);
+  assert.match(html, /Secteur OK/);
+});
+
+test('the outside page shows the sun: its height and way, its arc by day, the façades it is on (#258)', () => {
+  const at = (iso) => Date.parse(iso);
+  const dev = (id, points, values) => ({
+    id, native_name: id, model: null, label: {}, online: true, members: [], points,
+    state: Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value, ts: at('2026-11-20T10:00:00Z') }])),
+  });
+  const text = (key) => point(key, { type: 'text' }, false, 'config');
+  const deg = (key) => point(key, number(-90, 360, 0.5), false);
+  const weather = dev('meteo:x', [text('sunrise'), text('sunset')], { sunrise: '2026-11-20T07:15', sunset: '2026-11-20T16:15' });
+  const sun = (values, withFacades = true) =>
+    dev('dehors:soleil', [deg('elevation'), deg('azimuth'), ...(withFacades ? [text('facades'), deg('sud_incidence'), point('sud_sun', { type: 'binary' }, false), deg('est_incidence'), point('est_sun', { type: 'binary' }, false)] : [])], values);
+  const page = (devices, now) => {
+    home.home.config = { outdoor: { weather: 'meteo:x' } };
+    home.home.now = at(now);
+    hub.devices = Object.fromEntries(devices.map((d) => [d.id, d]));
+    return render(components.Dehors, { props: {} }).body.replace(/<!--.*?-->/g, '');
+  };
+
+  // By day: height and way, the sun on its arc, the façade it is on lit.
+  const day = page(
+    [weather, sun({ elevation: 18.5, azimuth: 172, facades: 'sud=Façade sud\nest=Façade est', sud_incidence: 35, sud_sun: true, est_incidence: 75.5, est_sun: false })],
+    '2026-11-20T11:45:00',
+  );
+  assert.match(day, /hauteur 19° · S</);
+  assert.match(day, /class="sunarc/);
+  assert.match(day, /<i style="left:/, 'the sun on its arc');
+  assert.match(day, /Soleil sur/);
+  assert.match(day, /class="chip [\w-]* ?warm"[^>]*title="Incidence : 35°"[^>]*>.*?Façade sud/s);
+  assert.match(day, /class="chip [\w-]*"[^>]*title="Incidence : 76°"[^>]*>.*?Façade est/s);
+
+  // At night: the arc stays, without the sun on it; no façade lit.
+  const night = page(
+    [weather, sun({ elevation: -20, azimuth: 300, facades: 'sud=Façade sud\nest=Façade est', sud_incidence: 120, sud_sun: false, est_incidence: 170, est_sun: false })],
+    '2026-11-20T21:00:00',
+  );
+  assert.match(night, /class="sunarc/);
+  assert.doesNotMatch(night, /<i style="left:/);
+  assert.doesNotMatch(night, /chip [\w-]* ?warm/);
+
+  // No façade declared: no « Soleil sur »; no `dehors:soleil` at all: no height either.
+  assert.doesNotMatch(page([weather, sun({ elevation: 18.5, azimuth: 172 }, false)], '2026-11-20T11:45:00'), /Soleil sur/);
+  const bare = page([weather], '2026-11-20T11:45:00');
+  assert.doesNotMatch(bare, /hauteur|Soleil sur/);
+  assert.match(bare, /class="sunarc/, 'the arc needs only sunrise and sunset');
+});
+
+test('each sensor chip says which device tells it: « <name> : <value> »', () => {
+  const lux = { ...point('illuminance', number(0, 100000), false, 'illuminance'), unit: 'lx' };
+  const hum = { ...point('humidity', number(0, 100), false, 'humidity'), unit: '%' };
+  const co2 = { ...point('co2', number(0, 5000), false, 'co2'), unit: 'ppm' };
+  const room = showRoom([
+    { id: 'z2m:sud', native_name: 'Capteur luminosité Sud', points: [lux], values: { illuminance: 118 } },
+    { id: 'z2m:est', native_name: 'Capteur luminosité Est', points: [lux], values: { illuminance: 51 } },
+    { id: 'z2m:th', native_name: 'Sonde salle', points: [hum, co2], values: { humidity: 62, co2: 1200 } },
+    { id: 'z2m:door', native_name: 'Porte atelier', points: [point('contact', { type: 'binary' }, false, 'contact')], values: { contact: true } },
+    { id: 'z2m:window', native_name: 'Fenêtre bureau', points: [point('contact', { type: 'binary' }, false, 'contact')], values: { contact: false } },
+  ]);
+  // Two light sensors in one room: each says its name.
+  assert.match(room, /title="Capteur luminosité Sud : 118 lx"/);
+  assert.match(room, /title="Capteur luminosité Est : 51 lx"/);
+  assert.match(room, /title="Sonde salle : 62 %"/);
+  // A graded measure keeps its grade after the value.
+  assert.match(room, /title="Sonde salle : 1[\s\u202f]?200 ppm · [^"]+"/);
+  assert.doesNotMatch(room, /Éclairement/);
+  // A door or a window too.
+  assert.match(room, /title="Porte atelier : fermée"/);
+  assert.match(room, /title="Fenêtre bureau : ouverte"/);
+});
+
+
+test('a helper is no plug: a switch is a pad saying Oui / Non, a value a chip with its name', () => {
+  const helper = { manufacturer: 'Moli', model: 'Aide' };
+  const html = showRoom([
+    { id: 'maison:lave_linge_en_cours', native_name: 'Lave-linge en cours', points: [point('on', { type: 'binary' }, true, 'on_off')], values: { on: true }, ...helper },
+    { id: 'maison:mode', native_name: 'Mode maison', points: [point('state', enumeration('Normal', 'Nuit'))], values: { state: 'Nuit' }, ...helper },
+    { id: 'z2m:plug', native_name: 'Prise', points: [point('state', { type: 'binary' }, true, 'on_off')], values: { state: false } },
+  ]);
+  assert.equal(home.deviceKind(hub.devices['maison:lave_linge_en_cours']), 'helper');
+  assert.equal(home.deviceKind(hub.devices['z2m:plug']), 'plug');
+  const room = home.roomList()[0];
+  assert.deepEqual(room.helpers.map((d) => d.id).sort(), ['maison:lave_linge_en_cours', 'maison:mode']);
+  assert.ok(!room.plugs.some((d) => d.id.startsWith('maison:')), 'no helper among the plugs');
+  const text = html.replace(/<!--[\s\S]*?-->/g, '');
+  assert.match(text, /<b[^>]*>Lave-linge en cours<\/b><small[^>]*>Oui<\/small>/);
+  assert.doesNotMatch(text, /Lave-linge en cours<\/b><small[^>]*>Allumée/);
+  assert.match(text, /title="Mode maison : Nuit · Aide"/);
+  // An icon per kind, never the plug's, and the dashed mark of a helper.
+  assert.equal(home.helperIcon(hub.devices['maison:lave_linge_en_cours']), 'toggle');
+  assert.equal(home.helperIcon(hub.devices['maison:mode']), 'helper-select');
+  assert.ok(text.includes(icons.toggle) && text.includes(icons['helper-select']));
+  assert.match(text, /class="pad[^"]*helper[^"]*"[^>]*title="Lave-linge en cours · Aide"/);
+  assert.match(text, /class="chip[^"]*helper[^"]*"/);
+  assert.doesNotMatch(text.split('Lave-linge en cours')[0].split('<button').pop(), new RegExp(icons.socket.slice(0, 20)));
+});
+
+function boilerHouse(relayOnline = true) {
+  const binary = { type: 'binary' };
+  const read = (key, kind) => point(key, kind, false);
+  const state = (values) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }]));
+  hub.devices = {
+    'chauffage:chaudiere': {
+      id: 'chauffage:chaudiere', native_name: 'Chaudière', model: 'Source de chaleur', manufacturer: 'Moli', label: {}, online: true,
+      members: ['zwave:7'],
+      points: [read('on', binary), read('demand', binary), read('demanding', { type: 'text' }), read('runtime_today', number(0, null, 1)), read('starts_today', number(0, null, 1))],
+      state: state({ on: true, demand: true, demanding: 'Bureau, Salon', runtime_today: 42, starts_today: 3 }),
+    },
+    'zwave:7': {
+      id: 'zwave:7', native_name: 'Récepteur', model: null, label: { room: 'Workshop' }, online: relayOnline,
+      members: [], points: [point('on', binary, true, 'on_off')], state: state({ on: true }),
+    },
+    'tuya:prise': {
+      id: 'tuya:prise', native_name: 'Prise bureau', model: null, label: { room: 'Workshop' }, online: true,
+      members: [], points: [point('on', binary, true, 'on_off')], state: state({ on: false }),
+    },
+  };
+}
+
+test('a heat source is no plug, and its relay leaves the rooms', () => {
+  boilerHouse();
+  assert.equal(home.deviceKind(hub.devices['chauffage:chaudiere']), 'source');
+  assert.equal(home.deviceKind(hub.devices['zwave:7']), 'plug');
+  const rooms = home.roomList();
+  const ids = rooms.flatMap((r) => [...r.plugs, ...r.sensors, ...r.lights].map((d) => d.id));
+  assert.deepEqual(ids, ['tuya:prise'], 'only the plain plug stays');
+});
+
+test('the Chauffage page shows each heat source read-only', () => {
+  boilerHouse();
+  const html = render(components.Chauffage, { props: {} }).body;
+  assert.match(html, /Chaudière/);
+  assert.match(html, /Bureau, Salon/);
+  assert.match(html, />42/);
+  assert.equal(buttons(html).length, 0, 'no switch');
+  assert.ok(!/Injoignable|Unreachable/.test(html));
+  boilerHouse(false);
+  assert.match(render(components.Chauffage, { props: {} }).body, /Injoignable|Unreachable/);
 });

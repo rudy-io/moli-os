@@ -294,6 +294,41 @@ clé Noise (`noise::psk_from_base64`).
 
 ## Ce que le satellite publie dans Moli
 
+### Animation vocale des écrans
+
+Le bus/SSE diffuse aussi `voice_visual`, un événement éphémère réservé au foyer :
+`device`, `clip`, `phase` (`audio`, `playing`, `stopped`), `ts` en millisecondes,
+`offset_ms`, `step_ms: 40`, `levels` (0 à 255) et `complete`. Le `clip` aléatoire
+est distinct de l'identifiant média : il ne permet de télécharger aucun son.
+Ni texte, ni URL, ni échantillon audio ne sont inclus. Aucun historique ni snapshot
+ne conserve ces événements ; les invités ne les reçoivent pas, même si l'appareil
+fait partie des pièces qui leur sont visibles.
+
+`audio` décrit l'énergie RMS du PCM **de sortie**, après amplification de la voix
+cloud, par fenêtres de 40 ms. Les paquets contiennent au plus 25 niveaux et la
+trace s'arrête à 60 secondes ; un fragment PCM ou un demi-échantillon à cheval
+sur deux morceaux ne décale pas la trace. La fin `complete` termine les données,
+pas la lecture. Aucun abonné ne peut ralentir le flux sonore.
+
+L'état `speaking` reste celui de la **préparation** et n'anime pas la bouche.
+`playing` vient d'une transition fraîche du lecteur ESPHome vers `PLAYING` ou
+`ANNOUNCING`. Ce signal est celui du pipeline du firmware, pas une position
+mesurée au convertisseur audio : le tampon matériel peut décaler le son réel.
+Si le lecteur était déjà actif et ne fournit aucune nouvelle transition, l'écran
+conserve une bouche fermée. `VoiceAssistantAnnounceFinished`, arrêt du lecteur,
+nouvelle demande, fin de conversation ou déconnexion ferme la trace. Un morceau
+arrivant après l'arrêt ne peut pas la relancer. La précision acoustique doit être
+mesurée sur chaque modèle ; elle n'est pas garantie à la milliseconde près.
+
+Les annonces Sonos utilisent le PCM16 mono du WAV Piper. Le départ et la fin
+proviennent de `ACTIVE` puis `DONE`, `DISMISSED`, `INTERRUPTED` ou `ERROR`, filtrés
+sur **l'identifiant exact du clip chargé**. Un clip d'une autre application ne
+déclenche rien. Sans identifiant ou état de lecture exploitable, l'écran n'invente
+aucune parole. Le suivi de lecture est borné à 65 secondes.
+
+Référence du protocole : [audioClipStatus Sonos](https://docs.sonos.com/reference/audioclipstatus)
+et [états audioClip](https://docs.sonos.com/reference/audioclip-parameters).
+
 | Point | Écriture | Valeurs |
 |---|---|---|
 | `state` | non | `idle`, `listening`, `thinking`, `speaking` |

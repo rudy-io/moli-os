@@ -40,6 +40,9 @@ pub(crate) enum Via {
     /// The Moli app on a phone, reporting with its own token: it reaches
     /// one route only (its reports), where the token is checked.
     Phone,
+    /// A vehicle's Torque app, uploading with its own token: it reaches one
+    /// route only (its uploads), where the token is checked.
+    Vehicle,
     /// Someone trying a demo house: anyone, anywhere.
     Visitor,
     /// From the Internet, a person signed in with their password.
@@ -97,6 +100,9 @@ fn public(method: &Method, path: &str) -> bool {
     (!api && (method == Method::GET || method == Method::HEAD))
         || path == "/api/session"
         || (path == "/api/invitation" && method == Method::POST)
+        // The app's Google sign-in handoff: its one-time code and secret are
+        // the proof (appli.rs).
+        || (path == "/api/phones/handoff" && method == Method::POST)
 }
 
 /// What a visitor may not change in a demo house: everything but playing
@@ -116,7 +122,12 @@ fn demo_locked(method: &Method, path: &str) -> bool {
     };
     let plays = matches!(
         path,
-        "/api/command" | "/api/ambiance" | "/api/session" | "/api/automations/check" | "/mcp"
+        "/api/command"
+            | "/api/ambiance"
+            | "/api/session"
+            | "/api/automations/check"
+            | "/mcp"
+            | "/mcp/readonly"
     ) || one("/api/approvals/", "")
         || one("/api/automations/", "/test")
         || one("/api/automations/", "/run");
@@ -173,6 +184,7 @@ impl Caller {
             Via::Access { .. } => "access",
             Via::Outside => "outside",
             Via::Phone => "phone",
+            Via::Vehicle => "vehicle",
             Via::Visitor => "visitor",
             Via::Person => "person",
         }
@@ -280,11 +292,38 @@ fn vouch(gate: &Gate, caller: &mut Caller) {
     }
 }
 
-/// `/api/phones/<id>/report` → the phone's id.
+/// `/api/phones/<id>/report` (and the app's update, `/app`, `/app.apk`) →
+/// the phone's id.
 fn phone_report(path: &str) -> Option<&str> {
-    let id = path.strip_prefix("/api/phones/")?.strip_suffix("/report")?;
+    let rest = path.strip_prefix("/api/phones/")?;
+    let id = ["/report", "/app", "/app.apk"]
+        .iter()
+        .find_map(|end| rest.strip_suffix(end))?;
     (!id.is_empty() && id.len() <= 16 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
         .then_some(id)
+}
+
+/// `/api/torque/<token>`: a vehicle's upload (the token is checked by the
+/// route).
+fn torque_upload(path: &str) -> bool {
+    let token_ok = |t: &str| {
+        !t.is_empty()
+            && t.len() <= 128
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    if let Some(token) = path.strip_prefix("/api/torque/") {
+        return token_ok(token);
+    }
+    // The car's own screen: `/api/car/<token>/dashboard`, `/api/car/<token>/action/<id>`.
+    path.strip_prefix("/api/car/")
+        .is_some_and(|rest| match rest.split_once('/') {
+            Some((token, "dashboard")) => token_ok(token),
+            Some((token, tail)) => {
+                token_ok(token) && tail.strip_prefix("action/").is_some_and(token_ok)
+            }
+            None => false,
+        })
 }
 
 /// Middleware: identifies the caller and leaves it in the request.
@@ -322,6 +361,13 @@ pub(crate) async fn identify(
             via: Via::Phone,
             person: None,
         };
+    }
+    // A vehicle's upload carries its own token in its address (Torque
+    // cannot send a header): the one other way in from outside.
+    if caller.via == Via::Outside && torque_upload(request.uri().path()) {
+        // Keep the peer's identity for invalid-token throttling. The route
+        // checks the token before spending a vehicle's own budget.
+        caller.via = Via::Vehicle;
     }
     // Who it is, when Access named nobody: the person signed in on this
     // browser (from anywhere: a phone moves).
@@ -435,6 +481,7 @@ mod tests {
             (Method::DELETE, "/api/assistant/rules/3"),
             (Method::PUT, "/api/session/pin"),
             (Method::PUT, "/api/energy/price"),
+            (Method::PUT, "/api/energy/prices"),
             (Method::POST, "/api/session/setup"),
             (Method::POST, "/api/machines/pc/remote"),
             (Method::POST, "/api/automations/soir/run/again"),
@@ -503,6 +550,16 @@ mod tests {
         );
         assert_eq!(phone_report("/api/phones/../devices/report"), None);
         assert_eq!(phone_report("/api/phones/p1/report/x"), None);
+        assert!(torque_upload("/api/torque/abc-DEF_123"));
+        assert!(!torque_upload("/api/torque/"));
+        assert!(!torque_upload("/api/torque/a/b"));
+        assert!(!torque_upload("/api/torque/../devices"));
+        assert!(!torque_upload("/api/torques/abc"));
+        assert!(torque_upload("/api/car/abc/dashboard"));
+        assert!(torque_upload("/api/car/abc/action/warm"));
+        assert!(!torque_upload("/api/car/abc/devices"));
+        assert!(!torque_upload("/api/car/abc/action/../x"));
+        assert!(!torque_upload("/api/car/abc"));
         assert_eq!(phone_report("/api/devices"), None);
     }
 

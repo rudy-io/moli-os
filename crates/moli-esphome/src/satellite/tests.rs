@@ -16,6 +16,109 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 use crate::{frame, noise};
 
+#[test]
+fn a_clip_waits_for_a_fresh_player_start_and_cannot_revive_after_stop() {
+    use moli_core::{Event, VoicePhase};
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    let mut events = hub.subscribe();
+    let (mut voice, _) = Voice::new(Duration::from_secs(8), None, "voice:test".into(), None);
+    // A player already busy (music or the previous answer) is no new start.
+    voice.on_player_visual(2);
+    let old = hub.voice_visual("voice:test".into()).unwrap();
+    voice.set_visual(Some(old.clone()));
+    voice.on_player_visual(2);
+    assert!(events.try_recv().is_err());
+    voice.on_player_visual(1);
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        Event::VoiceVisual {
+            phase: VoicePhase::Stopped,
+            ..
+        }
+    ));
+    let current = hub.voice_visual("voice:test".into()).unwrap();
+    voice.set_visual(Some(current.clone()));
+    assert!(events.try_recv().is_err(), "preparing is not playing");
+    voice.on_player_visual(4);
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        Event::VoiceVisual {
+            phase: VoicePhase::Playing,
+            ..
+        }
+    ));
+    voice.on_player_visual(2);
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        Event::VoiceVisual {
+            phase: VoicePhase::Stopped,
+            ..
+        }
+    ));
+    voice.forget();
+    old.playing();
+    current.playing();
+    voice.on_player_visual(2);
+    assert!(events.try_recv().is_err());
+}
+
+#[test]
+fn an_announcement_over_music_starts_and_stops_before_music_resumes() {
+    use moli_core::{Event, VoicePhase};
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    let mut events = hub.subscribe();
+    let (mut voice, _) = Voice::new(Duration::from_secs(8), None, "voice:test".into(), None);
+    voice.on_player_visual(2);
+    let visual = hub.voice_visual("voice:test".into()).unwrap();
+    voice.set_visual(Some(visual.clone()));
+    voice.on_player_visual(2);
+    assert!(events.try_recv().is_err(), "ongoing music is not our clip");
+    voice.on_player_visual(4);
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        Event::VoiceVisual {
+            phase: VoicePhase::Playing,
+            ..
+        }
+    ));
+    voice.on_player_visual(4);
+    assert!(
+        events.try_recv().is_err(),
+        "duplicate announcement feedback"
+    );
+    voice.on_player_visual(2);
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        Event::VoiceVisual {
+            phase: VoicePhase::Stopped,
+            ..
+        }
+    ));
+    visual.playing();
+    voice.on_player_visual(2);
+    assert!(
+        events.try_recv().is_err(),
+        "resumed music cannot revive a clip"
+    );
+}
+
+#[test]
+fn disconnecting_the_satellite_closes_its_visual_clip() {
+    use moli_core::{Event, VoicePhase};
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    let mut events = hub.subscribe();
+    let (mut voice, _) = Voice::new(Duration::from_secs(8), None, "voice:test".into(), None);
+    voice.set_visual(hub.voice_visual("voice:test".into()));
+    drop(voice);
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        Event::VoiceVisual {
+            phase: VoicePhase::Stopped,
+            ..
+        }
+    ));
+}
+
 #[derive(Debug)]
 struct Brain;
 

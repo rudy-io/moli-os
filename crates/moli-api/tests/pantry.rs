@@ -343,6 +343,50 @@ async fn products_baskets_and_errors() {
 }
 
 /// One MCP tool call: whether it failed, and what it said (parsed when JSON).
+/// The pantry's tools offered on an MCP route.
+async fn pantry_tools(addr: &str, path: &str) -> Vec<String> {
+    let rpc = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} });
+    let accept = "Accept: application/json, text/event-stream
+";
+    let (status, answer) = call(addr, "POST", path, &rpc, accept).await;
+    assert_eq!(status, 200, "{answer}");
+    answer["result"]["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no tools: {answer}"))
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .filter(|n| n.starts_with("pantry_"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Without `[pantry]`, no tool of the pantry is offered (nor callable); with
+/// it, all of them, and only its reads on the read-only route.
+#[tokio::test]
+async fn the_pantry_tools_come_with_the_pantry() {
+    let (addr, dir) = house("tools-absent", false, false).await;
+    assert_eq!(pantry_tools(&addr, "/mcp").await, Vec::<String>::new());
+    assert_eq!(
+        pantry_tools(&addr, "/mcp/readonly").await,
+        Vec::<String>::new()
+    );
+    let rpc = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "pantry_overview", "arguments": {}
+    }});
+    let accept = "Accept: application/json, text/event-stream
+";
+    let (_, answer) = call(&addr, "POST", "/mcp", &rpc, accept).await;
+    assert!(answer.to_string().contains("tool not found"), "{answer}");
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (addr, dir) = house("tools-present", true, false).await;
+    assert_eq!(pantry_tools(&addr, "/mcp").await.len(), 10);
+    let mut reads = pantry_tools(&addr, "/mcp/readonly").await;
+    reads.sort();
+    assert_eq!(reads, ["pantry_overview", "pantry_purchases"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 async fn tool(addr: &str, name: &str, arguments: &Json) -> (bool, Json) {
     let rpc = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
         "name": name, "arguments": arguments
@@ -521,20 +565,7 @@ async fn mcp_pantry_edge_cases() {
     assert_eq!(item["added_by"], "agent");
     let _ = std::fs::remove_dir_all(dir);
 
-    // No [pantry]: every tool says so.
-    let (addr, dir) = house("mcp-absent", false, false).await;
-    for (name, args) in [
-        ("pantry_overview", json!({})),
-        ("pantry_add_item", json!({ "text": "pain" })),
-    ] {
-        let (failed, said) = tool(&addr, name, &args).await;
-        assert!(failed, "{name}");
-        assert_eq!(
-            said,
-            json!("Le Cellier n'est pas activé sur cette instance")
-        );
-    }
-    let _ = std::fs::remove_dir_all(dir);
+    // No [pantry]: no tool at all (the_pantry_tools_come_with_the_pantry).
 
     // The demo house is read-only for agents too.
     let (addr, dir) = house("mcp-demo", true, true).await;

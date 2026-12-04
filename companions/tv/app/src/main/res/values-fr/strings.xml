@@ -1,0 +1,17 @@
+<resources>
+    <string name="demo">Démo fictive · sans réseau</string>
+    <string name="setup_help">Moli TV · Saisissez l’origine de votre serveur Moli local. Les options d’affichage utilisent JSON ; voir le README du compagnon. Aucun mot de passe ici.</string>
+    <string name="save_config">Enregistrer</string>
+    <string name="config_saved">Enregistré. Ouvrez l’aperçu, puis choisissez Moli dans les réglages de veille Android.</string>
+    <string name="invalid_config">Configuration absente ou invalide</string>
+    <string name="preview">Aperçu</string>
+    <string name="app_name">Moli Veille</string>
+    <string name="channel_name">Écran de veille photos</string>
+    <string name="notification_text">La maison pendant le diaporama photos</string>
+    <string name="house">La maison</string>
+    <string name="now">Maintenant</string>
+    <string name="today">Aujourd’hui</string>
+    <string name="variable_cost">hors abonnement</string>
+    <string name="unavailable">Actualisation…</string>
+    <string name="connection_lost">Moli indisponible</string>
+</resources>

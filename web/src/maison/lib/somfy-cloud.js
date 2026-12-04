@@ -1,5 +1,9 @@
 // Private observation state belongs to one mounted card. Never persist it in browser storage.
 const ROOT = '/api/integrations/overkiz-cloud';
+/** A TaHoma (Overkiz) driver is declared: the menu entry and the Système tile
+ *  only show then, as Airzone's do with `airzonePresent`. */
+export const somfyPresent = (drivers) => (drivers ?? []).some((d) => d.integration === 'overkiz');
+
 export const collections = ['scenarios', 'calendar_days', 'calendar_rules', 'triggers', 'schedule', 'delayed_schedule'];
 export function safeDate(value, locale, now = Date.now()) {
   if (!Number.isSafeInteger(value) || value < 0 || value > now || value > 8640000000000000) return null;

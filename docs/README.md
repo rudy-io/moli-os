@@ -45,6 +45,7 @@ téléphones passent sans Access, avec leur propre jeton.
 | comprendre comment c'est construit, et les décisions prises | [ARCHITECTURE.md](ARCHITECTURE.md), puis la carte vivante `#/systeme` du dashboard |
 | la sécurité : ce qu'on protège, contre qui, les règles et leurs preuves | [SECURITY-MODEL.md](SECURITY-MODEL.md) |
 | l'appli mobile (`mobile/`) | [components/api.md](components/api.md) |
+| les compagnons Android TV et autoradio | [Moli TV](../companions/tv/README.md), [Moli Auto](../companions/auto/README.md) |
 | connaître la règle de performance et les mesures | [PERFORMANCE.md](PERFORMANCE.md) |
 | compiler, déployer, opérer, gérer les secrets | [components/exploitation.md](components/exploitation.md) |
 
@@ -54,6 +55,7 @@ téléphones passent sans Access, avec leur propre jeton.
 |---|---|
 | [coeur.md](components/coeur.md) | vocabulaire, hub, bus, garde et approbations, sessions PIN, journal, étiquettes, coffre des secrets, superviseur |
 | [pilotes.md](components/pilotes.md) | trait `Driver`, chaque pilote natif, `moli-net` |
+| [alarme.md](components/alarme.md) | une centrale d'alarme Tuya (Daewoo SA501) : points, ajout, carte, limites |
 | [profils.md](components/profils.md) | moteur de profils déclaratifs, format TOML, ajouter un appareil sans code |
 | [historique-energie.md](components/historique-energie.md) | historique SQLite, SQL pour agents, énergie (kWh, €, Tempo), import HA |
 | [automatismes.md](components/automatismes.md) | modèle de graphe, validation humaine, moteur, éditeur, import HA |

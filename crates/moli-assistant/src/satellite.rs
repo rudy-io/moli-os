@@ -6,8 +6,9 @@ use std::fmt::Write as _;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
-use moli_core::{Origin, PointId, Value};
-use moli_runtime::voice::{Answer, AtDoor, Pcm, Said, Speaker, VoiceBrain};
+use moli_core::{DeviceId, Origin, PointId, Value};
+use moli_runtime::voice::{Announcement, Answer, AtDoor, Pcm, Said, Speaker, VoiceBrain};
+use moli_runtime::voice_visual::VoiceVisual;
 use moli_runtime::{BoxFuture, DeviceView};
 use ring::rand::{SecureRandom as _, SystemRandom};
 
@@ -16,6 +17,12 @@ use crate::{Assistant, AssistantError, Message, Reply, Role, Speech, Turn, voice
 
 /// A prepared voice stays fetchable this long (the satellite asks at once).
 const PREPARED_TTL: Duration = Duration::from_secs(60);
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedVoice {
+    until: Instant,
+    text: String,
+    visual: Option<VoiceVisual>,
+}
 const MAX_PREPARED: usize = 64;
 /// The provider's raw voice: 24 kHz, 16-bit, mono.
 const VOICE_RATE: u32 = 24_000;
@@ -182,22 +189,35 @@ impl Assistant {
                 false,
             ),
         };
-        let text = self
-            .prepared_text(id)
+        let prepared = self
+            .prepared_voice(id)
             .ok_or_else(|| AssistantError::Invalid("unknown or expired voice".into()))?;
+        let visual = prepared.visual;
         let speech = self
-            .voice_for(&text, None, Some(voice::Stream::Pcm))
-            .await?;
+            .voice_for(&prepared.text, None, Some(voice::Stream::Pcm))
+            .await
+            .inspect_err(|_| {
+                if let Some(visual) = &visual {
+                    visual.stop();
+                }
+            })?;
+        if let (Speech::Whole(spoken), Some(visual)) = (&speech, &visual)
+            && let Some((rate, pcm)) = voice::pcm_of(&spoken.audio)
+            && let Some(mut envelope) = visual.envelope(rate)
+        {
+            envelope.push(pcm);
+            envelope.finish();
+        }
         Ok(match (speech, flac) {
-            (Speech::Stream(stream), false) => Speech::Stream(louder_wav(stream)),
-            (Speech::Stream(stream), true) => Speech::Stream(louder_flac(stream)),
+            (Speech::Stream(stream), false) => Speech::Stream(louder_wav(stream, visual)),
+            (Speech::Stream(stream), true) => Speech::Stream(louder_flac(stream, visual)),
             (Speech::Whole(spoken), true) => Speech::Whole(as_flac(spoken)),
             (whole @ Speech::Whole(_), false) => whole,
         })
     }
 
     /// Files `text` under a new unguessable id.
-    fn prepare(&self, text: &str) -> Option<String> {
+    fn prepare(&self, text: &str, visual: Option<VoiceVisual>) -> Option<String> {
         let mut raw = [0u8; 16];
         SystemRandom::new().fill(&mut raw).ok()?;
         let id = raw.iter().fold(String::with_capacity(32), |mut s, b| {
@@ -210,15 +230,22 @@ impl Assistant {
             .prepared
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        prepared.retain(|_, (until, _)| *until > now);
+        prepared.retain(|_, voice| voice.until > now);
         if prepared.len() >= MAX_PREPARED {
             return None;
         }
-        prepared.insert(id.clone(), (now + PREPARED_TTL, text.to_owned()));
+        prepared.insert(
+            id.clone(),
+            PreparedVoice {
+                until: now + PREPARED_TTL,
+                text: text.to_owned(),
+                visual,
+            },
+        );
         Some(id)
     }
 
-    fn prepared_text(&self, id: &str) -> Option<String> {
+    fn prepared_voice(&self, id: &str) -> Option<PreparedVoice> {
         let prepared = self
             .0
             .prepared
@@ -226,8 +253,8 @@ impl Assistant {
             .unwrap_or_else(PoisonError::into_inner);
         prepared
             .get(id)
-            .filter(|(until, _)| *until > Instant::now())
-            .map(|(_, text)| text.clone())
+            .filter(|voice| voice.until > Instant::now())
+            .cloned()
     }
 }
 
@@ -289,16 +316,25 @@ impl VoiceBrain for Assistant {
     }
 
     fn voice_url(&self, base: &str, text: &str) -> Option<String> {
-        let id = self.prepare(text.trim())?;
+        let id = self.prepare(text.trim(), None)?;
         Some(format!("{}/api/voice/{id}.wav", base.trim_end_matches('/')))
     }
 
     fn announcement_url(&self, base: &str, text: &str) -> Option<String> {
-        let id = self.prepare(text.trim())?;
+        let id = self.prepare(text.trim(), None)?;
         Some(format!(
             "{}/api/voice/{id}.flac",
             base.trim_end_matches('/')
         ))
+    }
+
+    fn announcement_for(&self, base: &str, text: &str, device: &DeviceId) -> Option<Announcement> {
+        let visual = self.0.hub.voice_visual(device.clone());
+        let id = self.prepare(text.trim(), visual.clone())?;
+        Some(Announcement {
+            url: format!("{}/api/voice/{id}.flac", base.trim_end_matches('/')),
+            visual,
+        })
     }
 
     fn voice_pcm(&self, text: &str) -> BoxFuture<'_, Result<Pcm, String>> {
@@ -397,15 +433,19 @@ fn asks_to_stop(text: &str, phrases: &[String]) -> bool {
 
 /// The raw voice as a WAV stream, louder: the header first (its sizes left
 /// open, the stream ends with the sentence), then each chunk amplified.
-fn louder_wav(stream: voice::SpeechStream) -> voice::SpeechStream {
+fn louder_wav(stream: voice::SpeechStream, visual: Option<VoiceVisual>) -> voice::SpeechStream {
     let (tx, rx) = tokio::sync::mpsc::channel(32);
     let mut chunks = stream.chunks;
     tokio::spawn(async move {
+        let mut envelope = visual.as_ref().and_then(|v| v.envelope(VOICE_RATE));
         if tx
             .send(Ok(open_wav_header(VOICE_RATE).into()))
             .await
             .is_err()
         {
+            if let Some(visual) = &visual {
+                visual.stop();
+            }
             return;
         }
         // A sample may straddle two chunks.
@@ -418,11 +458,26 @@ fn louder_wav(stream: voice::SpeechStream) -> voice::SpeechStream {
                 if raw.len() % 2 == 1 {
                     carry = raw.pop();
                 }
-                louder(&raw, SATELLITE_GAIN).into()
+                let pcm = louder(&raw, SATELLITE_GAIN);
+                if let Some(envelope) = &mut envelope {
+                    envelope.push(&pcm);
+                }
+                pcm.into()
             });
+            if out.is_err()
+                && let Some(visual) = &visual
+            {
+                visual.stop();
+            }
             if tx.send(out).await.is_err() {
+                if let Some(visual) = &visual {
+                    visual.stop();
+                }
                 return;
             }
+        }
+        if let Some(envelope) = &mut envelope {
+            envelope.finish();
         }
     });
     voice::SpeechStream {
@@ -434,12 +489,16 @@ fn louder_wav(stream: voice::SpeechStream) -> voice::SpeechStream {
 
 /// The raw voice as a FLAC stream, louder: its header first, then the
 /// frames each chunk completes, the last one when the sentence ends.
-fn louder_flac(stream: voice::SpeechStream) -> voice::SpeechStream {
+fn louder_flac(stream: voice::SpeechStream, visual: Option<VoiceVisual>) -> voice::SpeechStream {
     let (tx, rx) = tokio::sync::mpsc::channel(32);
     let mut chunks = stream.chunks;
     tokio::spawn(async move {
+        let mut envelope = visual.as_ref().and_then(|v| v.envelope(VOICE_RATE));
         let mut flac = moli_audio::flac::Writer::new(VOICE_RATE);
         if tx.send(Ok(flac.header().into())).await.is_err() {
+            if let Some(visual) = &visual {
+                visual.stop();
+            }
             return;
         }
         let mut carry: Option<u8> = None;
@@ -451,11 +510,26 @@ fn louder_flac(stream: voice::SpeechStream) -> voice::SpeechStream {
                 if raw.len() % 2 == 1 {
                     carry = raw.pop();
                 }
-                flac.push(&samples_of(&louder(&raw, SATELLITE_GAIN))).into()
+                let pcm = louder(&raw, SATELLITE_GAIN);
+                if let Some(envelope) = &mut envelope {
+                    envelope.push(&pcm);
+                }
+                flac.push(&samples_of(&pcm)).into()
             });
+            if out.is_err()
+                && let Some(visual) = &visual
+            {
+                visual.stop();
+            }
             if tx.send(out).await.is_err() {
+                if let Some(visual) = &visual {
+                    visual.stop();
+                }
                 return;
             }
+        }
+        if let Some(envelope) = &mut envelope {
+            envelope.finish();
         }
         let _ = tx.send(Ok(flac.finish().into())).await;
     });
@@ -564,6 +638,7 @@ mod tests {
             camera: false,
             printer: false,
             live: false,
+            review: false,
         }
     }
 
@@ -894,11 +969,113 @@ mod tests {
         );
         let id = name.strip_suffix(".wav").unwrap();
         assert_eq!(
-            moli.prepared_text(id).as_deref(),
+            moli.prepared_voice(id).as_ref().map(|v| v.text.as_str()),
             Some("Il fait vingt degrés.")
         );
-        assert!(moli.prepared_text("0000").is_none());
-        moli.0.prepared.lock().unwrap().get_mut(id).unwrap().0 = Instant::now();
-        assert!(moli.prepared_text(id).is_none(), "expired");
+        assert!(moli.prepared_voice("0000").is_none());
+        moli.0.prepared.lock().unwrap().get_mut(id).unwrap().until = Instant::now();
+        assert!(moli.prepared_voice(id).is_none(), "expired");
+    }
+
+    #[tokio::test]
+    async fn visual_correlation_cannot_fetch_the_prepared_media() {
+        let hub = moli_runtime::Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let mut events = hub.subscribe();
+        let moli = Assistant::new(
+            hub,
+            None,
+            None,
+            None,
+            serde_json::from_value(serde_json::json!({})).unwrap(),
+        )
+        .unwrap();
+        let announcement = moli
+            .announcement_for(
+                "http://media.example.test",
+                "Some words",
+                &"voice:test".into(),
+            )
+            .unwrap();
+        let visual = announcement.visual.unwrap();
+        visual.playing();
+        let event = events.try_recv().unwrap();
+        let moli_core::Event::VoiceVisual { ref clip, .. } = event else {
+            panic!("visual")
+        };
+        assert!(!announcement.url.contains(clip));
+        assert!(moli.prepared_voice(clip).is_none());
+        let json = serde_json::to_value(event).unwrap();
+        assert_eq!(json["type"], "voice_visual");
+        let keys: std::collections::BTreeSet<_> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "type",
+                "device",
+                "clip",
+                "phase",
+                "ts",
+                "offset_ms",
+                "step_ms",
+                "levels",
+                "complete"
+            ]
+            .into_iter()
+            .collect()
+        );
+    }
+
+    #[tokio::test]
+    async fn output_pcm_is_traced_after_gain_and_stream_errors_stop_it() {
+        use moli_core::{Event, VoicePhase};
+        let hub = moli_runtime::Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        for fail in [false, true] {
+            let mut events = hub.subscribe();
+            let visual = hub.voice_visual("voice:test".into()).unwrap();
+            let (tx, rx) = tokio::sync::mpsc::channel(8);
+            let pcm: Vec<_> = vec![1024i16; 960]
+                .iter()
+                .flat_map(|s| s.to_le_bytes())
+                .collect();
+            // One sample straddles provider chunks.
+            tx.send(Ok(pcm[..3].to_vec().into())).await.unwrap();
+            tx.send(Ok(pcm[3..].to_vec().into())).await.unwrap();
+            if fail {
+                tx.send(Err(std::io::Error::other("interrupted")))
+                    .await
+                    .unwrap();
+            }
+            drop(tx);
+            let stream = voice::SpeechStream {
+                mime: voice::PCM_MIME,
+                engine: "cloud",
+                chunks: rx,
+            };
+            let mut stream = louder_flac(stream, Some(visual));
+            while stream.chunks.recv().await.is_some() {}
+            let mut levels = Vec::new();
+            let mut stopped = false;
+            while let Ok(event) = events.try_recv() {
+                match event {
+                    Event::VoiceVisual {
+                        phase: VoicePhase::Audio,
+                        levels: packet,
+                        ..
+                    } => levels.extend(packet),
+                    Event::VoiceVisual {
+                        phase: VoicePhase::Stopped,
+                        ..
+                    } => stopped = true,
+                    _ => panic!("audio production must never claim playback"),
+                }
+            }
+            assert_eq!(levels, [89], "output gain, not input provider amplitude");
+            assert_eq!(stopped, fail);
+        }
     }
 }

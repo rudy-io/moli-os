@@ -1,11 +1,11 @@
 //! Moli's settings from the dashboard: the API key (tested, then filed in
 //! the encrypted store, never sent back) and the voice (which one, which
-//! tone), kept in `data/assistant.json` and applied at once.
+//! tone) and mascot appearance, kept in `data/assistant.json` and applied at once.
 
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
-use moli_core::InstanceId;
+use moli_core::{InstanceId, MascotAccent, MascotAppearance, MascotOutfit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
@@ -46,6 +46,30 @@ pub(crate) struct VoicePrefs {
     /// A pace from `PACES`; none = `speech_speed` of `moli.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<String>,
+}
+
+/// Keep the legacy voice keys at the top level so older builds can read them.
+#[derive(Clone, Debug, Default, Serialize)]
+pub(crate) struct Prefs {
+    #[serde(flatten)]
+    voice: Option<VoicePrefs>,
+    mascot: MascotAppearance,
+}
+
+/// An omitted field leaves the current setting in place. A supplied field is an enum.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MascotPatch {
+    #[serde(default, deserialize_with = "present")]
+    outfit: Option<MascotOutfit>,
+    #[serde(default, deserialize_with = "present")]
+    accent: Option<MascotAccent>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 fn pace_speed(id: &str) -> Option<f64> {
@@ -95,8 +119,8 @@ pub(crate) fn plausible_key(key: &str) -> bool {
     (20..=300).contains(&key.len()) && key.chars().all(|c| c.is_ascii_graphic())
 }
 
-fn read_prefs(path: &Path) -> Option<VoicePrefs> {
-    let mut prefs: VoicePrefs = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+fn read_voice_prefs(body: &[u8]) -> Option<VoicePrefs> {
+    let mut prefs: VoicePrefs = serde_json::from_slice(body).ok()?;
     // A pace this build does not know: the configured one.
     prefs.pace = prefs.pace.filter(|p| pace_speed(p).is_some());
     (CLOUD_VOICES.contains(&prefs.voice.as_str()) && style_text(&prefs.style).is_some())
@@ -104,10 +128,24 @@ fn read_prefs(path: &Path) -> Option<VoicePrefs> {
 }
 
 impl Assistant {
-    /// Reads the voice chosen in the dashboard (`data/assistant.json`);
-    /// without it, `moli.toml` decides.
+    /// Reads the voice and the mascot appearance chosen in the dashboard.
     pub fn load_voice_prefs(&self, path: PathBuf) {
-        let prefs = read_prefs(&path);
+        #[derive(Deserialize)]
+        struct SavedMascot {
+            mascot: MascotAppearance,
+        }
+        let _save = self
+            .0
+            .prefs_save
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let body = std::fs::read(&path).unwrap_or_default();
+        let prefs = Prefs {
+            voice: read_voice_prefs(&body),
+            mascot: serde_json::from_slice::<SavedMascot>(&body)
+                .map(|saved| saved.mascot)
+                .unwrap_or_default(),
+        };
         *self.0.prefs.write().unwrap_or_else(PoisonError::into_inner) = prefs;
         *self
             .0
@@ -116,10 +154,87 @@ impl Assistant {
             .unwrap_or_else(PoisonError::into_inner) = Some(path);
     }
 
+    #[must_use]
+    pub fn mascot_appearance(&self) -> MascotAppearance {
+        self.0
+            .prefs
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mascot
+    }
+
+    pub async fn set_mascot_appearance(
+        &self,
+        patch: MascotPatch,
+    ) -> Result<MascotAppearance, AssistantError> {
+        self.update_prefs(
+            move |prefs| {
+                if let Some(outfit) = patch.outfit {
+                    prefs.mascot.outfit = outfit;
+                }
+                if let Some(accent) = patch.accent {
+                    prefs.mascot.accent = accent;
+                }
+            },
+            true,
+        )
+        .await
+        .map(|prefs| prefs.mascot)
+    }
+
+    /// Serialize writers. The blocking task finishes the write, memory update
+    /// and notification together even if the HTTP client disconnects.
+    async fn update_prefs(
+        &self,
+        change: impl FnOnce(&mut Prefs) + Send + 'static,
+        mascot_changed: bool,
+    ) -> Result<Prefs, AssistantError> {
+        let moli = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let state = &moli.0;
+            let _save = state
+                .prefs_save
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut prefs = state
+                .prefs
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            change(&mut prefs);
+            let path = state
+                .prefs_path
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(path) = path.as_deref() {
+                save_prefs(path, &prefs).map_err(|error| {
+                    tracing::warn!(%error, "could not save assistant preferences");
+                    AssistantError::Upstream(moli_i18n::tr!("assistant.settings.save_failed"))
+                })?;
+            }
+            *state.prefs.write().unwrap_or_else(PoisonError::into_inner) = prefs.clone();
+            if mascot_changed {
+                state.hub.mascot_appearance_changed(prefs.mascot);
+            }
+            Ok(prefs)
+        })
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "assistant preferences task failed");
+            AssistantError::Upstream(moli_i18n::tr!("assistant.settings.save_failed"))
+        })?
+    }
+
     /// The cloud voice and its instructions, as chosen now.
     pub(crate) fn voice_and_style(&self) -> (String, String) {
         let c = &self.0.config;
-        match &*self.0.prefs.read().unwrap_or_else(PoisonError::into_inner) {
+        match &self
+            .0
+            .prefs
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .voice
+        {
             Some(p) => (
                 p.voice.clone(),
                 style_text(&p.style).unwrap_or_else(|| configured_style(&c.speech_style)),
@@ -134,6 +249,7 @@ impl Assistant {
             .prefs
             .read()
             .unwrap_or_else(PoisonError::into_inner)
+            .voice
             .as_ref()
             .and_then(|p| p.pace.as_deref())
             .and_then(pace_speed)
@@ -148,6 +264,7 @@ impl Assistant {
             .prefs
             .read()
             .unwrap_or_else(PoisonError::into_inner)
+            .voice
             .clone();
         let (voice, style) = match prefs {
             Some(p) => (p.voice, p.style),
@@ -187,39 +304,27 @@ impl Assistant {
         if pace.is_some_and(|p| pace_speed(p).is_none()) {
             return Err(AssistantError::Invalid("unknown pace".into()));
         }
-        let (current_voice, _) = self.voice_and_style();
-        let (current_style, current_pace) = self
-            .0
-            .prefs
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .map_or_else(
-                || (STYLES[0].0.to_owned(), None),
-                |p| (p.style.clone(), p.pace.clone()),
-            );
-        let prefs = VoicePrefs {
-            voice: voice.map_or(current_voice, str::to_owned),
-            style: style.map_or(current_style, str::to_owned),
-            pace: pace.map(str::to_owned).or(current_pace),
-        };
-        let path = self
-            .0
-            .prefs_path
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(path) = path {
-            let tmp = path.with_extension("json.tmp");
-            let body = serde_json::to_vec_pretty(&prefs)
-                .map_err(|e| AssistantError::Upstream(e.to_string()))?;
-            tokio::fs::write(&tmp, body)
-                .await
-                .and(tokio::fs::rename(&tmp, &path).await)
-                .map_err(|e| AssistantError::Upstream(format!("cannot save the voice: {e}")))?;
-        }
-        tracing::info!(voice = %prefs.voice, style = %prefs.style, pace = ?prefs.pace, "voice chosen from the dashboard");
-        *self.0.prefs.write().unwrap_or_else(PoisonError::into_inner) = Some(prefs);
+        let configured_voice = self.0.config.speech_voice.clone();
+        let voice = voice.map(str::to_owned);
+        let style = style.map(str::to_owned);
+        let pace = pace.map(str::to_owned);
+        self.update_prefs(move |prefs| {
+            let current = prefs.voice.get_or_insert_with(|| VoicePrefs {
+                voice: configured_voice,
+                style: STYLES[0].0.to_owned(),
+                pace: None,
+            });
+            if let Some(voice) = voice {
+                current.voice = voice;
+            }
+            if let Some(style) = style {
+                current.style = style;
+            }
+            if pace.is_some() {
+                current.pace = pace;
+            }
+            tracing::info!(voice = %current.voice, style = %current.style, pace = ?current.pace, "voice chosen from the dashboard");
+        }, false).await?;
         Ok(self.settings())
     }
 
@@ -260,9 +365,24 @@ impl Assistant {
     }
 }
 
+fn save_prefs(path: &Path, prefs: &Prefs) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let tmp = path.with_extension("json.tmp");
+    let body = serde_json::to_vec_pretty(prefs)?;
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(&body)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read_prefs(path: &Path) -> Option<VoicePrefs> {
+        read_voice_prefs(&std::fs::read(path).ok()?)
+    }
 
     #[test]
     fn keys_at_first_sight() {

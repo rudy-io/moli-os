@@ -11,6 +11,7 @@ use moli_pantry::{
     AgentReceipt, BasketStatus, Deviation, Offer, Pantry, PantryError, Product, Purchase, Reading,
 };
 use moli_runtime::{CommandError, DeviceView, Hub, LabelPatch};
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Extensions};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -21,15 +22,81 @@ use serde_json::{Value as Json, json};
 
 use crate::caller::Caller;
 
+/// The tools that change something; the others only read.
+const WRITES: [&str; 11] = [
+    "send_command",
+    "set_label",
+    "save_automation_draft",
+    "pantry_add_item",
+    "pantry_remove_item",
+    "pantry_save_product",
+    "pantry_record_prices",
+    "pantry_propose_basket",
+    "pantry_choose_option",
+    "pantry_set_basket_status",
+    "pantry_record_purchases",
+];
+
+/// The pantry's tools (« Le Cellier »): absent from a house without
+/// `[pantry]`.
+const PANTRY: [&str; 10] = [
+    "pantry_overview",
+    "pantry_add_item",
+    "pantry_remove_item",
+    "pantry_save_product",
+    "pantry_record_prices",
+    "pantry_propose_basket",
+    "pantry_choose_option",
+    "pantry_set_basket_status",
+    "pantry_purchases",
+    "pantry_record_purchases",
+];
+
+/// Which MCP route: every tool, or the reads only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    Full,
+    ReadOnly,
+}
+
+/// Every tool's name, for checking `[mcp] disabled_tools` at startup: a
+/// misspelt name would switch nothing off.
+#[must_use]
+pub fn tool_names() -> Vec<String> {
+    MoliMcp::tool_router()
+        .list_all()
+        .into_iter()
+        .map(|t| t.name.into_owned())
+        .collect()
+}
+
 pub(crate) fn service(
-    hub: Hub,
-    history: Option<History>,
-    bench: Option<std::path::PathBuf>,
-    energy: Option<moli_energy::Energy>,
-    automations: Option<moli_automation::Automations>,
-    pantry: Option<moli_pantry::Pantry>,
-    demo: bool,
+    hub: &Hub,
+    options: &crate::Options,
+    route: Route,
 ) -> StreamableHttpService<MoliMcp, LocalSessionManager> {
+    // Switched off = hidden from tools/list and refused by tools/call.
+    let mut tools = MoliMcp::tool_router();
+    for name in &options.mcp_disabled_tools {
+        tools.disable_route(name.clone());
+    }
+    if route == Route::ReadOnly {
+        for name in WRITES {
+            tools.disable_route(name);
+        }
+    }
+    if options.pantry.is_none() {
+        for name in PANTRY {
+            tools.disable_route(name);
+        }
+    }
+    let hub = hub.clone();
+    let history = options.history.clone();
+    let bench = options.bench_path.clone();
+    let energy = options.energy.clone();
+    let automations = options.automations.clone();
+    let pantry = options.pantry.clone();
+    let demo = options.demo;
     // Host validation is done once, for every surface, by `guard`.
     let config = StreamableHttpServerConfig::default()
         .disable_allowed_hosts()
@@ -45,6 +112,7 @@ pub(crate) fn service(
                 automations: automations.clone(),
                 pantry: pantry.clone(),
                 demo,
+                tools: tools.clone(),
             })
         },
         Arc::new(LocalSessionManager::default()),
@@ -63,6 +131,8 @@ pub(crate) struct MoliMcp {
     /// A demo house: what would stay for the next visitors (names, drafts)
     /// is not for anyone to write.
     demo: bool,
+    /// The tools this route offers (some switched off, see `service`).
+    tools: ToolRouter<MoliMcp>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -340,6 +410,7 @@ struct PeriodArgs {
 #[tool_router]
 impl MoliMcp {
     #[tool(
+        annotations(read_only_hint = true),
         description = "Health of the system: uptime, memory, devices, points and driver statuses."
     )]
     async fn system_status(&self) -> Result<CallToolResult, McpError> {
@@ -362,6 +433,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "List devices with their label, room, availability and every point's current value, unit and writability."
     )]
     async fn list_devices(
@@ -398,6 +470,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "Full detail of one device: its points with kind, allowed values or range, unit, access, and current value."
     )]
     async fn get_device(
@@ -411,6 +484,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "A fresh image from a camera (devices listed with `camera: true`). Cameras in protected rooms are refused: only a human in the dashboard may look into those rooms."
     )]
     async fn camera_snapshot(
@@ -438,6 +512,11 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
         description = "Write a value to a writable point. The order is validated against the point's spec, sent to the device and journaled. The device confirms by reporting its new state."
     )]
     async fn send_command(
@@ -480,6 +559,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Set the human name and/or room of a device. Labels never change identities."
     )]
     async fn set_label(
@@ -505,6 +585,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "Recent writes (commands and label changes): who, through which surface, what, and the outcome."
     )]
     async fn get_journal(
@@ -515,6 +596,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "History of one point: number of changes, min/max/average, first and last values, and a compact series (≤ 60 points) over the last N hours."
     )]
     async fn history(
@@ -533,6 +615,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "Electricity consumption and cost. Without arguments: live power, today, yesterday, this month (with projection) and last month, in kWh and money, per meter (Linky tariffs, circuits) and what no circuit explains. With `step` (hour/day/month): a series of kWh and cost per meter. Days and months are local time."
     )]
     async fn energy(
@@ -570,6 +653,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "Automations of the house (graphs of triggers, conditions, actions): id, name, what it does in French, whether it is live (switched on AND approved by a person)."
     )]
     async fn list_automations(&self) -> Result<CallToolResult, McpError> {
@@ -595,6 +679,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "One automation: its graph, the checker's problems, protected rooms it reaches, and its last runs (step by step)."
     )]
     async fn get_automation(
@@ -615,6 +700,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Save an automation as a DRAFT. Nothing runs until a person approves it in the Moli OS dashboard (any change you make to an approved one needs their approval again). Returns the checker's verdict and the French summary: fix the errors it lists."
     )]
     async fn save_automation_draft(
@@ -652,6 +738,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "Dry run of an automation: conditions are read for real, nothing acts, nothing waits. Shows the path it would take, step by step."
     )]
     async fn test_automation(
@@ -672,7 +759,8 @@ impl MoliMcp {
     }
 
     #[tool(
-        description = "Run ONE read-only SQL query (SQLite) over the recorded history. View: history(point, ts ms, kind b/i/f/t/z, num, txt). Writes, ATTACH and PRAGMA are refused; 2 s and 200 rows max. Use it for questions the other tools cannot answer (counts, durations, comparisons)."
+        annotations(read_only_hint = true),
+        description = "Run ONE read-only SQL query (SQLite) over the recorded history. Views: history(point, ts ms, kind b/i/f/t/z, num, txt), every change of the last weeks; hourly(point, hour ms, avg, min, max), hourly statistics kept for ever for a few points (the outside temperature). Writes, ATTACH and PRAGMA are refused; 2 s and 200 rows max. Use it for questions the other tools cannot answer (counts, durations, comparisons)."
     )]
     async fn history_sql(
         &self,
@@ -688,6 +776,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "The whole Cellier (household pantry) at once: the open shopping list, the products, every chain's sheets (with their status, pending or confirmed), each chain with its settings (enabled, the store set for it, minimum order, fee), the split threshold and the open basket with its options."
     )]
     async fn pantry_overview(&self) -> Result<CallToolResult, McpError> {
@@ -699,6 +788,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Add a need to the household shopping list. Asking again for a need that is already open raises its quantity instead of adding a second line."
     )]
     async fn pantry_add_item(
@@ -722,7 +812,10 @@ impl MoliMcp {
         )
     }
 
-    #[tool(description = "Remove a line from the open shopping list.")]
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = true),
+        description = "Remove a line from the open shopping list."
+    )]
     async fn pantry_remove_item(
         &self,
         Parameters(args): Parameters<RemoveItemArgs>,
@@ -740,6 +833,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Create or change a product and, with it, the sheets (one per chain: reference, label, pack size) where it is sold. A sheet you create stays `pending` until a human confirms it in the dashboard: you can never confirm one, and re-saving a confirmed sheet with a different label, EAN, pack size or unit sends it back to `pending` (the same data keeps its status). No author is recorded, so there is no `actor`. Returns the product's sheets with their ids."
     )]
     async fn pantry_save_product(
@@ -774,6 +868,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Record prices read on the chains' sites, one reading per sheet and store (read_at is now). Read each price in the store set for the chain (see `providers` in pantry_overview), never in another store. Set `available` to false when the store has no stock. A reading older than 12 hours no longer counts for a basket, so read right before pantry_propose_basket."
     )]
     async fn pantry_record_prices(
@@ -812,6 +907,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Compare the open shopping list across the enabled drives and propose a basket: one option per store and a split one, with totals and the recommended one (`options.recommended`). Only prices read less than 12 hours ago count; a product without a fresh price is listed apart (`nowhere`). Nothing is bought: the household chooses, and a basket is never paid by an agent."
     )]
     async fn pantry_propose_basket(
@@ -830,6 +926,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Choose an option of a proposed basket (a store id, or `split`), with the indexes of the accepted deviations. It confirms the sheets that option relies on, so only call it once the household has told you which option it wants."
     )]
     async fn pantry_choose_option(
@@ -848,6 +945,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Move a chosen basket on: `filled` once the drive carts are filled, `ordered` once the human has ordered, `dropped` to give up. An agent stops at the filled carts: a basket is never paid by an agent, the human pays."
     )]
     async fn pantry_set_basket_status(
@@ -876,6 +974,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "What was bought over a period (`from`/`to` in ms, default the last 30 days), oldest first, as `{purchases, receipts}`: the receipts the purchases come from and the drafts still waiting for a human to check them. Amounts are in cents; `line_cents` is what a line really cost, discount deducted."
     )]
     async fn pantry_purchases(
@@ -897,6 +996,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Record what was bought, from an order confirmation (source `drive`, status `provisional`) or a receipt (source `ticket`, status `confirmed`). Amounts are in cents: `price_cents` is the unit price and `line_cents` what the line really cost, discount deducted (default `qty` x price - `discount_cents`). With `confirm: true` (and the `basket`), at the pick-up, the basket's drive lines (provisional, or already confirmed) are replaced by `lines`, the corrected ones, always kept as source `drive` and status `confirmed` whatever they say: sending the same confirmation twice records it once. With `receipt` ({provider, store, at, total_cents}), a till receipt you read yourself: it is recorded as a validated receipt and the `lines` (all source `ticket`) are attached to it; never send photos to Moli, you read them yourself; a receipt with the same chain, minute and total as a recorded one is refused (so a retry is not counted twice). You record what a human paid; a basket is never paid by an agent. `actor` and `on_behalf_of` are kept on a receipt only."
     )]
     async fn pantry_record_purchases(
@@ -1009,8 +1109,9 @@ fn summarize(series: &moli_history::Series) -> Json {
 }
 
 // Macro arguments must be literals; the version comes from this crate.
-#[allow(unknown_lints, clippy::unused_async_trait_impl)]
+#[allow(unknown_lints, clippy::unused_async_trait_impl)] // generated by the macro
 #[tool_handler(
+    router = self.tools,
     name = "moli-os",
     instructions = "Moli OS controls a real home. Point ids look like `<device_id>/<key>`. Call list_devices first; only points marked writable accept send_command. Every write is journaled with your actor name. Prefer harmless points when testing and restore the previous value."
 )]
