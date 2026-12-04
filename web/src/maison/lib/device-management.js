@@ -14,7 +14,13 @@ async function put(url, payload, accepts, fetcher) {
     return { ok: false, error: 'network' };
   }
   const { status } = response;
-  if (!response.ok) return { ok: false, error: status === 403 ? 'auth' : 'server', status };
+  if (status === 403) {
+    // The server's own words, when it gives some (a demo house: « reserved
+    // to the demo »), so a refusal after the code is not a mere « failed ».
+    const message = await response.json().then((d) => (typeof d?.error === 'string' && d.error) || '', () => '');
+    return message ? { ok: false, error: 'auth', status, message } : { ok: false, error: 'auth', status };
+  }
+  if (!response.ok) return { ok: false, error: 'server', status };
   try {
     const data = await response.json();
     if (status === 200 && accepts(data)) return { ok: true, data };

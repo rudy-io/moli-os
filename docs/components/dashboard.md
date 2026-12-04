@@ -72,7 +72,7 @@ lui-même. Accueil ne s'éteint pas. Un onglet que la maison n'a rien pour rempl
 
 **Les briques de la maison** (carte de Système, `ui/BricksCard.svelte`, `lib/bricks.js`) : le
 même choix, mais pour **tous les écrans**. Une brique possède des pages (Moli, Parler,
-Télécommande, Plan, Carte, Chauffage et clim, Volets Somfy, Sécurité, Énergie, Dehors, Impression
+Télécommande, Plan, Carte, Chauffage, Volets Somfy, Sécurité, Énergie, Dehors, Impression
 3D, Automatismes, Serveurs) ; éteinte, ses pages quittent le menu de chaque écran, les blocs de
 l'accueil qui y mènent disparaissent, et un lien vers une de ses pages ramène à l'accueil.
 Éteindre l'assistant retire aussi la bulle « Demander à Moli ». Rien d'autre ne s'arrête : les
