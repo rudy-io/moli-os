@@ -21,6 +21,8 @@ export const home = $state({
   /** theme preference: 'auto' follows daylight */
   theme: readPref('maison-theme', 'auto'),
   now: Date.now(),
+  /** the menu's pages that have something to show (set by the menu) */
+  present: [],
 });
 
 export function readPref(key, fallback) {

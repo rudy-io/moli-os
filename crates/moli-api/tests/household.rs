@@ -76,6 +76,7 @@ async fn bedroom_with(dir: &std::path::Path, dashboard: Dashboard) -> Hub {
             dashboard,
             code_each_time: vec![],
             agents_may: vec![],
+            voice_lights: false,
         },
     )
     .await

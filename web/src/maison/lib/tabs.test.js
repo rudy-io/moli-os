@@ -52,3 +52,18 @@ test('turned-off tabs: read, toggled, and never Accueil', async () => {
   const tabs = [{ path: '' }, { path: 'plan' }, { path: 'salon' }, { path: 'dehors' }];
   assert.deepEqual(menuTabs(tabs, ['plan', 'dehors', '']).map((x) => x.path), ['', 'salon']);
 });
+
+test('a page for what the house has: speakers, the remote, outside', async () => {
+  const { speakersPresent, salonUseful, outdoorUseful } = await import('./tabs.js');
+  const say = { key: 'say', kind: { type: 'text' }, access: { read: false, write: true } };
+  assert.equal(speakersPresent({ 'alexa:echo': { id: 'alexa:echo', points: [say] } }), true);
+  assert.equal(speakersPresent({ 'x:y': { id: 'x:y', points: [{ ...say, access: { read: true, write: false } }] } }), false);
+  assert.equal(speakersPresent({}), false);
+  assert.equal(salonUseful({ salon: { tv: 'adb:tv' } }), true);
+  assert.equal(salonUseful({ salon: {} }), false);
+  assert.equal(salonUseful(null), false);
+  assert.equal(outdoorUseful({}, { outdoor: { weather: 'meteo:ici' } }), true);
+  assert.equal(outdoorUseful({}, { outdoor: { garden_lights: [] } }), false);
+  assert.equal(outdoorUseful({ 'meteo:ici': { id: 'meteo:ici', points: [{ key: 'weather_code' }] } }, {}), true);
+  assert.equal(outdoorUseful({}, {}), false);
+});

@@ -254,6 +254,10 @@ Règles, dans l'ordre :
 4. **Heures calmes** (`quiet_hours` : `from`, `to` en `HH:MM` dans le fuseau de la maison
    (`[server] timezone`), `rooms` facultatif ; liste vide = toute la maison) : la fenêtre peut passer minuit, `from == to`
    = toute la journée, l'heure d'été est suivie. Raison `heures calmes (21:00 → 07:30)`.
+   Exception, coupée par défaut : `voice_lights = true` laisse un satellite vocal physique
+   allumer ou éteindre une lumière pendant les heures calmes ; les règles 0 à 3 valent
+   toujours ([SECURITY-MODEL.md](../SECURITY-MODEL.md), « les lumières à la voix »).
+   `guard.voice_lights` n'apparaît dans l'état de la garde que s'il est allumé.
 
 Règles annexes :
 
@@ -391,6 +395,7 @@ Légende « Accès » : **libre** = aucune condition au-delà de la garde `Host`
 | PUT | `/api/labels/{id}` | libre ; changer la pièce d'un appareil gardé exige `ui` | `{name?, room?}` : absent = inchangé, `""` = effacé | `Label` `{name?, room?, points?}` | `404` unknown device ; `403` changement de pièce gardé ; `500` écriture de `labels.toml` |
 | PUT | `/api/labels/{id}/points/{key}` | libre ; un agent nomme un point sans nom, jamais ne le renomme (un nom donné par `home.json` `outlets` compte ; jugé sous le verrou d'écriture) | `{name}` : le nom du point (la prise d'une multiprise), `""` = oublié ; nettoyé et borné comme un nom d'appareil | `Label`, ses noms de points dans `points` `{clé: nom}` | `404` unknown device / unknown point ; `403` renommage par un agent ; `500` écriture de `labels.toml` |
 | PUT | `/api/devices/{id}/visibility` | session humaine + origine `ui`, invités refusés | `{hidden:bool}`, champs inconnus refusés, 1 KiB maximum | `{hidden:bool}` | `403` non-humain ; `404` appareil inconnu ; `422` identifiant invalide ; `503` layout non configuré ; `500` sauvegarde impossible |
+| PUT | `/api/bricks/{id}` | session humaine + origine `ui`, invités refusés | `{on:bool}`, champs inconnus refusés, 256 octets maximum ; `id` : 1 à 32 caractères `a-z0-9_-` | `{on:bool}` | `403` non-humain ; `422` identifiant invalide ; `503` layout non configuré ; `500` sauvegarde impossible. Écrit `bricks.off` de `home.json` et annonce `layout_changed` ; rien d'autre ne change (pilotes, assistant, MCP) |
 | GET | `/api/journal` | libre | `?limit=` (défaut 100) | `[JournalEntry]`, plus récent d'abord (500 au plus en mémoire) | `400` requête invalide |
 | GET | `/api/approvals` | libre ; un invité : ses pièces seulement | aucune | `[ApprovalRequest]`, plus ancien d'abord | aucune |
 | POST | `/api/approvals/{id}` | **humain** + `x-moli-origin: ui` | `{approve: bool, point}` | `{ok:true}` | `403` ; `409` mauvais point ; `410` inconnue / expirée ; erreurs de commande si l'ordre approuvé échoue ; `400` id non numérique |

@@ -44,6 +44,12 @@ pub struct GuardPolicy {
     /// (a control, a protected device): arming the alarm by voice. Protected
     /// rooms and quiet hours still apply; written by a person, in the file.
     pub agents_may: Vec<PointValues>,
+    /// A light switched on or off by voice, from a physical satellite, is
+    /// judged as the household's at its dashboard, not as an agent's: quiet
+    /// hours no longer hold it. Protected rooms and devices, devices without
+    /// a room (`protect_unassigned`), `dashboard = "pin"` and the code each
+    /// time keep holding it. Off by default; written by a person, in the file.
+    pub voice_lights: bool,
 }
 
 /// Orders on a point: the point, and the values concerned (none listed:
@@ -162,6 +168,9 @@ pub struct GuardStatus {
     pub dashboard: Dashboard,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quiet_hours: Option<QuietStatus>,
+    /// `voice_lights`: shown only when a person turned it on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub voice_lights: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -310,6 +319,7 @@ impl GuardPolicy {
                 rooms: q.rooms.clone(),
                 active: q.contains(now),
             }),
+            voice_lights: self.voice_lights,
         }
     }
 }
@@ -360,6 +370,7 @@ mod tests {
             dashboard: Dashboard::Trusted,
             code_each_time: vec![],
             agents_may: vec![],
+            voice_lights: false,
         }
     }
 
@@ -419,6 +430,7 @@ mod tests {
             dashboard: Dashboard::Pin,
             code_each_time: vec![],
             agents_may: vec![],
+            voice_lights: false,
         };
         // No protected room, no quiet hours: a script, an agent, the command
         // line and the dashboard without a code still wait for the code.
@@ -519,6 +531,7 @@ mod tests {
             dashboard: Dashboard::Trusted,
             code_each_time: vec![],
             agents_may: vec![],
+            voice_lights: false,
         };
         let night = at("2026-10-02T21:30:00Z");
         assert!(matches!(
@@ -582,6 +595,7 @@ mod tests {
             dashboard: Dashboard::Trusted,
             code_each_time: vec![],
             agents_may: vec![],
+            voice_lights: false,
         };
         assert!(quiet_salon.room_change_needs_human(&["salon"]).is_some());
         assert!(quiet_salon.room_change_needs_human(&["Grenier"]).is_none());
@@ -598,6 +612,7 @@ mod tests {
             dashboard: Dashboard::Trusted,
             code_each_time: vec![],
             agents_may: vec![],
+            voice_lights: false,
         };
         assert!(matches!(
             p.check(&[], Origin::Mcp, at("2026-10-03T12:00:00Z")),

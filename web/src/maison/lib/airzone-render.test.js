@@ -465,10 +465,11 @@ test('system always exposes the gateway management route after every Airzone dri
   assert.match(render(System).body,/href="#\/airzone\/installation"/);
 });
 
-test('without an Airzone driver, system keeps one line to the gateways instead of the full block',async()=>{
+test('without an Airzone driver, system keeps one small link to the gateways instead of the full block',async()=>{
   const System=(await vite.ssrLoadModule('/src/maison/pages/Systeme.svelte')).default;
   const html=render(System).body;
-  assert.match(text(html),/Ajouter une passerelle ou retrouver une passerelle en pause/);
+  assert.match(text(html),/Une climatisation Airzone \? Ajouter sa passerelle/);
+  assert.match(html,/href="#\/airzone\/installation"/);
   assert.doesNotMatch(text(html),/API locale/);
   assert.doesNotMatch(html,/href="#\/somfy"/);
 });

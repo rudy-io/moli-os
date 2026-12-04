@@ -661,6 +661,7 @@ fn guarded_hub() -> HubOptions {
             dashboard: moli_runtime::guard::Dashboard::Trusted,
             code_each_time: vec![],
             agents_may: vec![],
+            voice_lights: false,
         },
         ..HubOptions::default()
     }
@@ -1048,6 +1049,7 @@ async fn groups_are_guarded_by_their_members_rooms_and_lost_rooms_are_reported()
             dashboard: moli_runtime::guard::Dashboard::Trusted,
             code_each_time: vec![],
             agents_may: vec![],
+            voice_lights: false,
         },
         ..HubOptions::default()
     })
@@ -1607,6 +1609,7 @@ fn quiet_all_day() -> HubOptions {
             dashboard: moli_runtime::guard::Dashboard::Trusted,
             code_each_time: vec![],
             agents_may: vec![],
+            voice_lights: false,
         },
         ..HubOptions::default()
     }

@@ -151,6 +151,40 @@ connexion, code juste sans session) et `an_automation_that_disarms_is_approved_w
 dans `crates/moli-api/tests/household.rs` ;
 `a_scene_never_carries_an_order_that_wants_the_code_each_time` dans `crates/moli-os/src/config.rs`.
 
+### Garde : les lumières à la voix (`voice_lights`), coupé par défaut
+
+`[guard] voice_lights = true`, écrit par une personne dans le fichier (jamais par un écran, l'API
+ou un agent) : une lumière qu'un **satellite vocal physique** allume ou éteint est jugée comme un
+ordre de la famille à son tableau de bord sans code (`household`), et non comme celui d'un agent.
+Concrètement, **seules les heures calmes ne la retiennent plus** : dire « éteins la lumière » la
+nuit marche sans que personne valide la demande avec le code.
+
+Ce que le réglage ne change pas :
+
+- **Pièces protégées** (`protected_rooms`), **appareils protégés** (`protected_devices`, membres
+  d'un groupe compris) et **appareils sans pièce** (`protect_unassigned`) : l'ordre attend une
+  personne, comme pour la famille au tableau de bord.
+- **`dashboard = "pin"`** : tout ordre attend le code, celui-ci aussi.
+- **`[[guard.code_each_time]]`** : un ordre qui veut le code à chaque fois le veut toujours.
+- **Ce qu'est une lumière** : un appareil qui sait faire un niveau, une couleur ou un blanc
+  (`brightness`, `color`, `color_temp`), jamais d'après son nom ; seulement son point
+  marche/arrêt (`on_off`), avec `true` ou `false`. Un groupe ne compte que si aucun membre,
+  à n'importe quelle profondeur, n'est une serrure ou une machine au travail (`lock`,
+  `control`). Une prise, un réglage, un niveau ou une couleur restent des ordres d'agent.
+- **Qui est un satellite** : établi par le serveur (le tour que le pilote du satellite ouvre
+  lui-même, `satellite:<appareil>`), jamais d'après la demande : `surface` et `spoken` d'un appel
+  HTTP ou MCP ne donnent aucun droit. L'assistant écrit, le micro du tableau de bord, MCP et les
+  automatismes gardent la garde des agents.
+- **Le journal** : ces ordres restent de l'origine `assistant`, avec l'acteur `Moli (voix)`.
+
+Limite : quiconque parle assez fort près d'un satellite peut allumer ou éteindre une lumière
+pendant les heures calmes ; c'est ce que le réglage accepte, et pourquoi il est coupé par défaut.
+
+Preuves : `a_satellite_switches_a_light_in_quiet_hours_and_says_a_short_word`,
+`without_the_setting_quiet_hours_hold_a_satellite_s_light`,
+`the_satellite_cannot_be_claimed_by_a_request` et `the_setting_keeps_every_other_protection`
+dans `crates/moli-assistant/src/voice_lights_tests.rs`.
+
 Limite connue : un automatisme validé **avant** qu'une règle `code_each_time` soit écrite
 continue de tourner ; après avoir ajouté la règle, le revalider (avec le code). Moli les nomme
 au démarrage (avertissement au journal) : la validation retient si le code a été tapé

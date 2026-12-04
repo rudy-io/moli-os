@@ -126,6 +126,7 @@ impl Assistant {
         let mut run = Run {
             asker: turn.asker.clone().unwrap_or_default(),
             satellite: turn.surface.as_deref() == Some("satellite"),
+            voice: crate::heard_by_satellite(turn),
             ..Run::default()
         };
         run.usage.steps = 1;

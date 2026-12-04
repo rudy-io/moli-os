@@ -598,6 +598,22 @@ impl Energy {
     }
 
     pub async fn report(&self, from: u64, to: u64, step: Step) -> Result<Report, EnergyError> {
+        self.report_with_precision(from, to, step, false).await
+    }
+
+    /// Recorded hourly amounts for analysis: retain precision until the final
+    /// sum, and retain an absent tariff per hour instead of folding it into a day.
+    pub async fn recorded_hours(&self, from: u64, to: u64) -> Result<Report, EnergyError> {
+        self.report_with_precision(from, to, Step::Hour, true).await
+    }
+
+    async fn report_with_precision(
+        &self,
+        from: u64,
+        to: u64,
+        step: Step,
+        exact: bool,
+    ) -> Result<Report, EnergyError> {
         if to <= from {
             return Err(EnergyError::Invalid("`to` must be after `from`".into()));
         }
@@ -611,7 +627,11 @@ impl Energy {
             currency: config.currency.clone(),
             timezone: config.timezone.clone(),
             meters: self.meters(),
-            buckets: report::buckets(&rows, from, to, step, &self.inner.tz)?,
+            buckets: if exact {
+                report::exact_buckets(&rows, from, to, step, &self.inner.tz)?
+            } else {
+                report::buckets(&rows, from, to, step, &self.inner.tz)?
+            },
         })
     }
 }
