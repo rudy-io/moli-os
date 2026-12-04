@@ -615,5 +615,16 @@
   "systeme.tablette.tenue_epinglee": "Moli est épinglée à l'écran.",
   "systeme.tablette.tenue_libre": "On peut quitter Moli pour une autre appli.",
   "systeme.tablette.epingler": "Épingler Moli",
-  "systeme.tablette.sortir": "Sortir de Moli pour l'entretien"
+  "systeme.tablette.sortir": "Sortir de Moli pour l'entretien",
+  "systeme.calendrier.titre": "Calendrier",
+  "systeme.calendrier.aide": "Les prochains événements de vos calendriers et les jours fériés, sur douze mois. Un événement d'un calendrier « jour calme » et un férié rendent la journée calme.",
+  "systeme.calendrier.jour_calme": "jour calme",
+  "systeme.calendrier.ferie": "Férié",
+  "systeme.calendrier.en_cours": "en cours",
+  "systeme.calendrier.rien": "Rien de prévu dans les douze mois à venir.",
+  "systeme.calendrier.illisible": "{nom} : illisible pour l'instant.",
+  "systeme.calendrier.plus": "{nom} : seuls les {n} premiers événements sont affichés.",
+  "systeme.calendrier.tout_voir": "Voir les douze mois",
+  "systeme.calendrier.moins": "Voir moins",
+  "systeme.calendrier.erreur": "Le calendrier n'a pas pu être lu : {erreur}"
 }

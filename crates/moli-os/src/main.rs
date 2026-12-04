@@ -508,6 +508,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         weather: weather(&config),
         timezone: Some(config.zone.name.clone()),
         overkiz_cloud: overkiz_cloud(&config.drivers)?,
+        calendars: calendars(&config.drivers, &config.server.data_dir)?,
     };
     // Client addresses matter: human sessions are bound to them.
     axum::serve(
@@ -1849,6 +1850,29 @@ fn overkiz_cloud(
         }
     }
     Ok(enabled)
+}
+
+/// The house's `calendar` drivers, for `/api/calendars`: each read from the
+/// same options and files as the driver itself.
+fn calendars(
+    drivers: &[DriverConfig],
+    data_dir: &std::path::Path,
+) -> anyhow::Result<Vec<(InstanceId, Arc<moli_calendar::Calendar>)>> {
+    drivers
+        .iter()
+        .filter(|d| d.enabled != Some(false) && d.kind == "calendar")
+        .map(|driver| {
+            let options = driver
+                .options
+                .clone()
+                .try_into()
+                .with_context(|| format!("driver {:?} options", driver.id))?;
+            Ok((
+                InstanceId::from(driver.id.as_str()),
+                Arc::new(moli_calendar::Calendar::new(options, data_dir)?),
+            ))
+        })
+        .collect()
 }
 
 /// Drivers with validated constructors share option decoding and error context.

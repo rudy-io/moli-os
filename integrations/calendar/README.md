@@ -33,4 +33,8 @@ n'est pas suivie (l'événement compte une fois, le journal le dit).
 Un fichier absent ou illisible est signalé par le pilote ; les événements déjà lus restent
 valables tant que le fichier n'est pas relu avec succès.
 
+**Dans le tableau de bord** : la carte « Calendrier » de Système montre les événements des
+calendriers et les jours fériés des douze mois à venir, groupés par mois (lecture seule ; route
+`GET /api/calendars`, réservée au foyer : un invité ne la lit pas).
+
 Fixture : un extrait du calendrier scolaire de la zone A tel que publié (données publiques ; les `UID` en `@example.com`).

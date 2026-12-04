@@ -3636,3 +3636,54 @@ async fn only_a_person_adds_a_device_never_an_agent_nor_the_tablet_without_its_c
     }
     assert_eq!(setup.0.load(std::sync::atomic::Ordering::Relaxed), 2);
 }
+
+#[tokio::test]
+async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
+    let data =
+        std::env::temp_dir().join(format!("moli-http-calendar-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(data.join("calendars")).unwrap();
+    std::fs::write(
+        data.join("calendars/conges.ics"),
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Congés\r\n\
+         DTSTART;VALUE=DATE:20990302\r\nDTEND;VALUE=DATE:20990307\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    )
+    .unwrap();
+    let declared = |id: &str, quiet: bool| moli_calendar::CalendarConfig {
+        id: id.into(),
+        name: id.into(),
+        file: format!("calendars/{id}.ics"),
+        quiet,
+    };
+    let config = moli_calendar::Config {
+        timezone: "Europe/Paris".into(),
+        alsace_moselle: false,
+        calendars: vec![declared("conges", false), declared("absent", true)],
+    };
+    let calendar = Arc::new(moli_calendar::Calendar::new(config, &data).unwrap());
+    let house = guest_house("calendars", |options| {
+        options.calendars = vec![(InstanceId::from("calendrier"), calendar)];
+    })
+    .await;
+
+    let (status, body) = request(&house.addr, "GET", "/api/calendars", None).await;
+    assert_eq!(status, 200, "{body}");
+    let ahead: Json = serde_json::from_str(&body).unwrap();
+    assert!(ahead["today"].is_string() && ahead["until"].is_string());
+    let calendars = ahead["calendars"].as_array().unwrap();
+    assert_eq!(calendars.len(), 2);
+    assert_eq!(calendars[0]["instance"], "calendrier");
+    assert_eq!(calendars[0]["id"], "conges");
+    assert_eq!(calendars[0]["read"], true);
+    // 2099: beyond the twelve months, so not listed.
+    assert_eq!(calendars[0]["events"], json!([]));
+    assert_eq!(calendars[1]["read"], false);
+    assert_eq!(calendars[1]["quiet"], true);
+    assert!(calendars[1]["problem"].is_string());
+    // Some public holiday always falls within twelve months.
+    assert!(!ahead["holidays"].as_array().unwrap().is_empty());
+
+    let (status, _) = request_with(&house.addr, "GET", "/api/calendars", None, &house.guest).await;
+    assert_eq!(status, 403, "a guest does not read the house's calendars");
+    let _ = std::fs::remove_dir_all(&data);
+}

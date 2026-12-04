@@ -98,6 +98,21 @@ impl Event {
             .any(|(from, until)| from <= day && day < until)
     }
 
+    /// The times the event happens between `from` (included) and `to`
+    /// (excluded), even begun before `from`: first day and the day after
+    /// the last one, in date order. Fit for a span of a year or so.
+    #[must_use]
+    pub fn during(&self, from: Date, to: Date) -> Vec<(Date, Date)> {
+        let mut times: Vec<(Date, Date)> = self
+            .around(from)
+            .chain(self.around(to))
+            .filter(|(start, end)| *start < to && *end > from)
+            .collect();
+        times.sort_unstable();
+        times.dedup();
+        times
+    }
+
     /// The first day the event starts after `day`.
     #[must_use]
     pub fn next_after(&self, day: Date) -> Option<Date> {

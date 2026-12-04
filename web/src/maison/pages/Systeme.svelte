@@ -11,6 +11,7 @@
   import DashboardCode from '../ui/DashboardCode.svelte';
   import WallCard from '../ui/WallCard.svelte';
   import PeopleCard from '../ui/PeopleCard.svelte';
+  import CalendarCard from '../ui/CalendarCard.svelte';
   import { hub, home, hidden, watches } from '../lib/home.svelte.js';
   import { airzonePresent } from '../lib/airzone.js';
   import { somfyPresent } from '../lib/somfy-cloud.js';
@@ -178,6 +179,9 @@
 
   <!-- In the Moli app on an Android tablet only. -->
   <WallCard />
+
+  <!-- Only in a house with a calendar driver. -->
+  <CalendarCard />
 
   <a class="somfy-entry" href="#/ajouter"><Icon name="plus" size={24} /><span><strong>{t('ajout.titre')}</strong><br />{t('ajout.entree')}</span><Icon name="chevron-right" size={20} /></a>
 

@@ -615,5 +615,16 @@
   "systeme.tablette.tenue_epinglee": "Moli is pinned to the screen.",
   "systeme.tablette.tenue_libre": "Moli can be left for another app.",
   "systeme.tablette.epingler": "Pin Moli",
-  "systeme.tablette.sortir": "Leave Moli for upkeep"
+  "systeme.tablette.sortir": "Leave Moli for upkeep",
+  "systeme.calendrier.titre": "Calendar",
+  "systeme.calendrier.aide": "Your calendars' coming events and the public holidays, over twelve months. An event of a « quiet day » calendar and a holiday make the day quiet.",
+  "systeme.calendrier.jour_calme": "quiet day",
+  "systeme.calendrier.ferie": "Holiday",
+  "systeme.calendrier.en_cours": "under way",
+  "systeme.calendrier.rien": "Nothing planned in the next twelve months.",
+  "systeme.calendrier.illisible": "{nom}: cannot be read for now.",
+  "systeme.calendrier.plus": "{nom}: only the first {n} events are shown.",
+  "systeme.calendrier.tout_voir": "See the twelve months",
+  "systeme.calendrier.moins": "See less",
+  "systeme.calendrier.erreur": "The calendar could not be read: {erreur}"
 }
