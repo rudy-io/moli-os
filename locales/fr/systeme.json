@@ -269,6 +269,8 @@
   "systeme.pilotes.vehicles.desc": "Les voitures de la maison et leur carnet.",
   "systeme.pilotes.recycleapp.nom": "Collecte des déchets",
   "systeme.pilotes.recycleapp.desc": "Les jours de ramassage des poubelles.",
+  "systeme.pilotes.outdoor.nom": "Dehors",
+  "systeme.pilotes.outdoor.desc": "La météo, l’air et le soleil autour de la maison, réunis en un seul appareil.",
   "systeme.pilotes.defaut": "Un pilote : il traduit un système d’appareils en valeurs que Moli comprend.",
   "systeme.briques.guard.desc": "Veille sur les pièces protégées et les heures calmes : un agent doit demander, un humain valide.",
   "systeme.briques.history.desc": "Garde l’historique de chaque valeur (30 jours), pour les courbes et les questions sur le passé.",

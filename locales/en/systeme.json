@@ -269,6 +269,8 @@
   "systeme.pilotes.vehicles.desc": "The house’s cars and their logbook.",
   "systeme.pilotes.recycleapp.nom": "Waste collection",
   "systeme.pilotes.recycleapp.desc": "The bin collection days.",
+  "systeme.pilotes.outdoor.nom": "Outside",
+  "systeme.pilotes.outdoor.desc": "The weather, air and sun around the house, gathered in one device.",
   "systeme.pilotes.defaut": "A driver: it translates a system of devices into values Moli understands.",
   "systeme.briques.guard.desc": "Watches over protected rooms and quiet hours: an agent has to ask, a person approves.",
   "systeme.briques.history.desc": "Keeps the history of every value (30 days), for the charts and questions about the past.",

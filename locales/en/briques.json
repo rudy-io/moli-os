@@ -1,7 +1,7 @@
 {
   "briques.titre": "The house's bricks",
   "briques.aide": "A brick switched off leaves the menu on every screen. Its devices keep working and Moli still knows them.",
-  "briques.en_attente": "On: its page appears with the first device.",
+  "briques.en_attente": "Waiting for a device",
   "briques.erreur": "The choice could not be saved. Try again in a moment.",
   "briques.assistant.nom": "Moli, the assistant",
   "briques.assistant.aide": "The Moli page, the “Ask Moli” button and the mascot.",

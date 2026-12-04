@@ -79,7 +79,7 @@ l'accueil qui y mènent disparaissent, et un lien vers une de ses pages ramène 
 pilotes tournent, l'historique enregistre, Moli et les agents (MCP) atteignent toujours les
 appareils. Enregistré dans `home.json` (`bricks.off`) par `PUT /api/bricks/{id}` (une personne,
 code demandé) ; les autres écrans relisent la mise en page aussitôt. Une brique allumée sans rien
-à montrer le dit (« sa page apparaîtra avec le premier appareil »). Accueil, Pièces et Système
+à montrer le dit (« En attente d’un appareil »). Accueil, Pièces et Système
 ne sont pas des briques.
 
 Une page sans rien à montrer n'est pas listée : Télécommande sans télé ni enceinte choisies pour le
