@@ -391,10 +391,18 @@ impl Android {
     /// `market://launch?id=…` the way some TVs do. The answer comes back on a
     /// one-shot channel: it is the shell's word, not a guess from silence.
     fn launch_adb(package: &str, orders: &mpsc::Sender<adb::Command>, waiting: Waiting) {
+        // A command no one answers (a TV that stays down) must not leave a
+        // task and a device behind forever: the hub's deadline ends it too,
+        // a little before so the answer still reaches it.
+        let Some(deadline) = Instant::from_std(waiting.deadline).checked_sub(BEFORE_DEADLINE)
+        else {
+            return waiting.reply(Err(moli_i18n::tr!("pilotes.androidtv.adb_ne_suit_pas")));
+        };
         let (answer, outcome) = oneshot::channel();
         if orders
             .try_send(adb::Command {
                 package: package.to_owned(),
+                deadline,
                 answer,
             })
             .is_err()
@@ -402,18 +410,12 @@ impl Android {
             return waiting.reply(Err(moli_i18n::tr!("pilotes.androidtv.adb_ne_suit_pas")));
         }
         let app = remote::app_name(package);
-        // A command no one answers (a TV that stays down) must not leave a
-        // task and a device behind forever: the hub's deadline ends it too.
-        let deadline = Instant::from_std(waiting.deadline).checked_sub(BEFORE_DEADLINE);
         tokio::spawn(async move {
-            let result = match deadline {
-                Some(deadline) => match tokio::time::timeout_at(deadline, outcome).await {
-                    Ok(Ok(Ok(()))) => Ok(()),
-                    Ok(Ok(Err(e))) => Err(format!("{e:#}")),
-                    Ok(Err(_)) => Err(moli_i18n::tr!("pilotes.androidtv.appli_refusee", app = app)),
-                    Err(_) => Err(moli_i18n::tr!("pilotes.androidtv.adb_ne_suit_pas")),
-                },
-                None => Err(moli_i18n::tr!("pilotes.androidtv.adb_ne_suit_pas")),
+            let result = match tokio::time::timeout_at(deadline, outcome).await {
+                Ok(Ok(Ok(()))) => Ok(()),
+                Ok(Ok(Err(e))) => Err(format!("{e:#}")),
+                Ok(Err(_)) => Err(moli_i18n::tr!("pilotes.androidtv.appli_refusee", app = app)),
+                Err(_) => Err(moli_i18n::tr!("pilotes.androidtv.adb_ne_suit_pas")),
             };
             waiting.reply(result);
         });
@@ -1039,29 +1041,50 @@ async fn adb_session(
         // no second pairing, no question on the TV's screen.
         tokio::select! {
             () = tokio::time::sleep(ADB_POLL) => {}
-            Some(order) = orders.recv() => {
-                let package = order.package;
-                let result = open_app(&mut tv, &package).await;
-                let _ = order.answer.send(result);
-            }
+            Some(order) = orders.recv() => open_order(&mut tv, order).await,
         }
     }
+}
+
+/// Opens an order taken from the queue, unless the hub has already given up:
+/// an expired order, or one whose answer no one waits for, reaches nothing.
+async fn open_order<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    tv: &mut adb::Adb<S>,
+    order: adb::Command,
+) {
+    if !order.wanted(Instant::now()) {
+        tracing::debug!(package = %order.package, "adb: order given up, not opened");
+        let _ = order.answer.send(Err(order_lost()));
+        return;
+    }
+    let result = open_app(tv, &order).await;
+    let _ = order.answer.send(result);
+}
+
+/// The answer of an order the hub no longer waits for.
+fn order_lost() -> anyhow::Error {
+    anyhow::anyhow!(moli_i18n::tr!("pilotes.androidtv.adb_ne_suit_pas"))
 }
 
 /// Open an app over ADB. A plain `am start -p` cannot resolve the launcher
 /// activity of several TV apps (Netflix, Prime Video, TikTok…): ask Android
 /// for the activity first, then open that component. The old intent path
-/// stays as a fallback for TVs without `cmd package`.
+/// stays as a fallback for TVs without `cmd package`. Before every command,
+/// the order is checked again: one given up on must not go on opening an app.
 async fn open_app<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     tv: &mut adb::Adb<S>,
-    package: &str,
+    order: &adb::Command,
 ) -> anyhow::Result<()> {
+    let package = order.package.as_str();
     if !adb::valid_package(package) {
         return Err(anyhow::anyhow!(moli_i18n::tr!(
             "pilotes.androidtv.quelle_appli"
         )));
     }
     if let Some(ask) = adb::resolve(package) {
+        if !order.wanted(Instant::now()) {
+            return Err(order_lost());
+        }
         let asked = tv.shell(&ask).await;
         // An older Android has no `cmd package`: `asked` is an error, and the
         // intent path below is tried instead.
@@ -1069,6 +1092,9 @@ async fn open_app<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             && let Some(name) = adb::component(&answer)
             && let Some(open) = adb::start(&name)
         {
+            if !order.wanted(Instant::now()) {
+                return Err(order_lost());
+            }
             match tv.shell(&open).await {
                 Ok(out) if adb::launched(&out) => return Ok(()),
                 Ok(_) => tracing::debug!(package = %package, "adb: component refused"),
@@ -1078,6 +1104,9 @@ async fn open_app<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     }
     if let Some((leanback, plain)) = adb::launch(package) {
         for command in [leanback, plain] {
+            if !order.wanted(Instant::now()) {
+                return Err(order_lost());
+            }
             match tv.shell(&command).await {
                 Ok(out) if adb::launched(&out) => return Ok(()),
                 Ok(_) => {}
@@ -1105,6 +1134,7 @@ fn next_pause(pause: Duration, started: Instant) -> Duration {
 mod tests {
     use super::*;
     use remote::Order;
+    use tokio::io::AsyncReadExt as _;
     use tokio::sync::oneshot;
 
     /// A remote that is up, its orders readable by the test.
@@ -1229,6 +1259,61 @@ mod tests {
             .send(Err(anyhow::anyhow!("adb: Error type 3")))
             .unwrap();
         assert_eq!(outcome.await.unwrap(), Err("adb: Error type 3".to_owned()));
+    }
+
+    /// A TV that never answers: `tv` is only here to see what reaches it.
+    fn unanswering() -> (adb::Adb<tokio::io::DuplexStream>, tokio::io::DuplexStream) {
+        let (client, tv) = tokio::io::duplex(1024);
+        (adb::Adb::over(client), tv)
+    }
+
+    /// Nothing reached the TV: a command left in the queue past its deadline
+    /// must not open an app after Moli already said it failed.
+    async fn nothing_reaches(tv: &mut tokio::io::DuplexStream) {
+        let mut byte = [0u8; 1];
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), tv.read(&mut byte))
+                .await
+                .is_err(),
+            "a given-up order sends nothing to the TV"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_expired_order_in_the_queue_is_not_opened() {
+        let (mut tv, mut device) = unanswering();
+        let (answer, outcome) = oneshot::channel();
+        open_order(
+            &mut tv,
+            adb::Command {
+                package: "tv.molotov.app".into(),
+                deadline: Instant::now() - Duration::from_millis(1),
+                answer,
+            },
+        )
+        .await;
+        nothing_reaches(&mut device).await;
+        assert_eq!(
+            outcome.await.unwrap().unwrap_err().to_string(),
+            moli_i18n::tr!("pilotes.androidtv.adb_ne_suit_pas")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_abandoned_order_in_the_queue_is_not_opened() {
+        let (mut tv, mut device) = unanswering();
+        let (answer, outcome) = oneshot::channel();
+        drop(outcome);
+        open_order(
+            &mut tv,
+            adb::Command {
+                package: "tv.molotov.app".into(),
+                deadline: Instant::now() + Duration::from_secs(5),
+                answer,
+            },
+        )
+        .await;
+        nothing_reaches(&mut device).await;
     }
 
     #[tokio::test]

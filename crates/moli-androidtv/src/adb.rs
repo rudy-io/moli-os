@@ -17,6 +17,7 @@ use ring::rand::{SecureRandom as _, SystemRandom};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 use crate::{cast::Playing, remote};
 
@@ -315,6 +316,14 @@ impl<S> std::fmt::Debug for Adb<S> {
     }
 }
 
+#[cfg(test)]
+impl<S> Adb<S> {
+    /// An ADB connection over a stream, without the handshake: a test's TV.
+    pub(crate) fn over(stream: S) -> Self {
+        Self { stream, next_id: 1 }
+    }
+}
+
 impl Adb<TcpStream> {
     /// Connects and authenticates; `asking` is called when the TV shows its
     /// question (then the answer is awaited for [`ASKING`]).
@@ -444,13 +453,28 @@ pub const APPS: &str = "pm list packages -3 -e; echo MOLI_APPS_ALL; pm list pack
 /// An app to open on the ADB connection, and who waits for the answer.
 pub struct Command {
     pub package: String,
+    /// When the hub stops waiting: a little before its own deadline, so the
+    /// answer still reaches it. Past it, the order is not opened at all.
+    pub deadline: Instant,
     pub answer: oneshot::Sender<anyhow::Result<()>>,
+}
+
+impl Command {
+    /// Whether the hub still wants this app opened: no one has given up on the
+    /// answer, and the deadline has not passed. Checked before every shell
+    /// command: an order left in the queue must never open an app once Moli
+    /// has told someone it could not.
+    #[must_use]
+    pub fn wanted(&self, now: Instant) -> bool {
+        !self.answer.is_closed() && now < self.deadline
+    }
 }
 
 impl std::fmt::Debug for Command {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Command")
             .field("package", &self.package)
+            .field("deadline", &self.deadline)
             .finish_non_exhaustive()
     }
 }
