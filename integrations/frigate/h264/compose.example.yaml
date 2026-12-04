@@ -1,0 +1,19 @@
+# Next to Frigate, in its compose.yaml: the same image (python3, ffmpeg,
+# VAAPI), this folder mounted read-only. Port 5011 for Moli only.
+services:
+  frigate-h264:
+    image: ghcr.io/blakeblackshear/frigate:stable
+    container_name: frigate-h264
+    restart: unless-stopped
+    entrypoint: ["python3", "-I", "/h264/converter.py"]
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128   # Intel GPU; without it, the CPU encodes
+    volumes:
+      - ./h264:/h264:ro
+    ports:
+      - "5011:5011"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5011/health', timeout=5)"]
+      interval: 60s
+    depends_on:
+      - frigate
