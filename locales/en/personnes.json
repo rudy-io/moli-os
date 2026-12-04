@@ -57,6 +57,7 @@
   "personnes.carte_page.sous_titre": "Where everyone is, from their phone, and the zones automations can use.",
   "personnes.carte_page.qui": "Who is where",
   "personnes.carte_page.depuis": "since {heure}",
+  "personnes.carte_page.position_du": "position from {heure}",
   "personnes.carte_page.zones": "Zones",
   "personnes.carte_page.aucune_zone": "No zone: home appears as soon as a phone has learned it.",
   "personnes.carte_page.ajouter": "Add a zone",
