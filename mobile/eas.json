@@ -27,9 +27,26 @@
         "autoIncrement": "buildNumber"
       },
       "environment": "production"
+    },
+    "play": {
+      "extends": "production",
+      "autoIncrement": false,
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "MOLI_VARIANT": "play"
+      },
+      "environment": "preview"
     }
   },
   "submit": {
-    "production": {}
+    "production": {},
+    "play": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "completed"
+      }
+    }
   }
 }

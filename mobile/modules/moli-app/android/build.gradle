@@ -13,3 +13,8 @@ android {
     versionName '1.0.0'
   }
 }
+
+dependencies {
+  // Google Play's in-app updates: the Play build offers its own update.
+  implementation 'com.google.android.play:app-update:2.1.0'
+}

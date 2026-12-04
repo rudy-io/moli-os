@@ -17,6 +17,7 @@ import NetInfo from "@react-native-community/netinfo";
 import { Platform } from "react-native";
 import { currentHouse } from "./house";
 import { t } from "./texts";
+import { play } from "./variant";
 
 // iOS gives the Wi-Fi's name only when asked (and with the location granted
 // plus the Wi-Fi information entitlement, see app.json).
@@ -198,6 +199,8 @@ export async function report(
 export async function resume(): Promise<"always" | "foreground" | "ask" | "denied"> {
   const fg = await Location.getForegroundPermissionsAsync();
   if (fg.status !== "granted") return fg.canAskAgain && (await mayAsk()) ? "ask" : "denied";
+  // The Play build never asks for the background (not in its manifest).
+  if (play) return "foreground";
   const bg = await Location.getBackgroundPermissionsAsync();
   if (bg.status !== "granted") return bg.canAskAgain && (await mayAsk()) ? "ask" : "foreground";
   return startBackground();
@@ -221,6 +224,7 @@ async function mayAsk(): Promise<boolean> {
 export async function startBackground(): Promise<"always" | "foreground" | "denied"> {
   const fg = await Location.requestForegroundPermissionsAsync();
   if (fg.status !== "granted") return "denied";
+  if (play) return "foreground";
   const bg = await Location.requestBackgroundPermissionsAsync();
   if (bg.status !== "granted") return "foreground";
   const running = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false);

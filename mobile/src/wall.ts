@@ -11,11 +11,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, PermissionsAndroid, Platform } from "react-native";
 import { MoliWall, type WallOptions, type WallState } from "../modules/moli-wall";
+import { play } from "./variant";
 
 export type { WallState };
 
 /** Whether this app can be a wall tablet (Android, with the module). */
-export const wallAvailable = Platform.OS === "android" && MoliWall != null;
+// Never in the Play build: its manifest has no camera nor device admin.
+export const wallAvailable = Platform.OS === "android" && MoliWall != null && !play;
 
 /** The page reports touches, at most every 5 s (`wall-activity`). */
 export const WALL_WATCH = `
