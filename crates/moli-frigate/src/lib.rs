@@ -807,27 +807,7 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             found = async { zones_coming.as_mut().expect("guarded").await }, if zones_coming.is_some() => {
                 zones_coming = None;
                 let Ok((found, known)) = found else { continue };
-                tracing::info!(instance = %ctx.instance(), plates = known.len(), "frigate: known plates read");
-                seen.plates.set_known(known);
-                // A zone gone from Frigate's configuration leaves Moli too
-                // (`zone.` is never a camera's id, nor the server's).
-                let keep: Vec<_> = found.keys().map(|z| ctx.device_id(&zone_id(z))).collect();
-                for id in ctx.known_devices() {
-                    if is_zone_device(ctx.instance().as_str(), id.as_str()) && !keep.contains(&id) {
-                        ctx.remove_device(&id);
-                    }
-                }
-                for (zone, of) in &found {
-                    ctx.upsert_device(zone_device(ctx, zone, of));
-                    let id = ctx.device_id(&zone_id(zone));
-                    ctx.set_availability(&id, seen.available && connected);
-                    at_rest(ctx, &id);
-                    ctx.set_state(&id, "alert", Value::Bool(seen.alerts.in_zone(zone)));
-                }
-                seen.zones = found;
-                // A value from the start: the alarm takes a sensor without
-                // one for silent.
-                seen.refresh_unknown(ctx);
+                seen.zones_found(ctx, found, known, connected);
             }
             () = async { tokio::time::sleep_until(plate_deadline.unwrap_or_else(tokio::time::Instant::now)).await }, if plate_deadline.is_some() => {
                 seen.refresh_unknown(ctx);
@@ -1003,6 +983,38 @@ impl Seen {
             let on = self.alerts.in_zone(zone);
             ctx.set_state(&ctx.device_id(&zone_id(zone)), "alert", Value::Bool(on));
         }
+    }
+
+    /// Frigate's configuration read: its zones become devices (those gone
+    /// leave), and the house's plates are known.
+    fn zones_found(
+        &mut self,
+        ctx: &DriverCtx,
+        found: BTreeMap<String, review::ZoneOf>,
+        known: Vec<(String, String)>,
+        connected: bool,
+    ) {
+        tracing::info!(instance = %ctx.instance(), plates = known.len(), "frigate: known plates read");
+        self.plates.set_known(known);
+        // A zone gone from Frigate's configuration leaves Moli too
+        // (`zone.` is never a camera's id, nor the server's).
+        let keep: Vec<_> = found.keys().map(|z| ctx.device_id(&zone_id(z))).collect();
+        for id in ctx.known_devices() {
+            if is_zone_device(ctx.instance().as_str(), id.as_str()) && !keep.contains(&id) {
+                ctx.remove_device(&id);
+            }
+        }
+        for (zone, of) in &found {
+            ctx.upsert_device(zone_device(ctx, zone, of));
+            let id = ctx.device_id(&zone_id(zone));
+            ctx.set_availability(&id, self.available && connected);
+            at_rest(ctx, &id);
+            ctx.set_state(&id, "alert", Value::Bool(self.alerts.in_zone(zone)));
+        }
+        self.zones = found;
+        // A value from the start: the alarm takes a sensor without one for
+        // silent.
+        self.refresh_unknown(ctx);
     }
 
     /// Each zone's unknown cars, told when the count changes.
