@@ -109,6 +109,11 @@ pub enum ApprovalError {
     /// Approving it wants the code typed now (`[guard] code_each_time`).
     #[error("the house's code is needed for this order, each time")]
     CodeNeeded,
+    /// An admin agent may not open the way into the house (a lock, a
+    /// garage door, a gate) unless the house allows it (`[mcp.admin]
+    /// openings`): a person approves.
+    #[error("opening a lock, a garage door or a gate: a person approves it")]
+    OpeningNeedsPerson,
     #[error("approved, but the order failed: {0}")]
     Command(CommandError),
 }
@@ -1375,6 +1380,56 @@ impl Hub {
         if origin != Origin::Ui {
             return Err(ApprovalError::HumanOnly);
         }
+        self.decide_held(id, Some(expected_point), approve, origin, actor, code_typed)
+            .await
+    }
+
+    /// The owner's administration agent (an admin key on MCP) approves or
+    /// denies a held order, by its id: journaled as `Origin::Mcp` with its
+    /// name. It never typed the house's code, so an order that wants it
+    /// each time (`[guard] code_each_time`) stays a person's to approve
+    /// ([`ApprovalError::CodeNeeded`]); denying it is always allowed.
+    ///
+    /// # Errors
+    /// See [`ApprovalError`].
+    ///
+    /// Nor, unless `openings` (`[mcp.admin] openings = true`), an order
+    /// that opens the way into the house ([`ApprovalError::OpeningNeedsPerson`]).
+    pub async fn resolve_approval_as_admin(
+        &self,
+        id: u64,
+        approve: bool,
+        actor: String,
+        openings: bool,
+    ) -> Result<(), ApprovalError> {
+        if approve && !openings {
+            let opens = self
+                .0
+                .approvals
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pending
+                .get(&id)
+                .map(|held| Arc::clone(&held.request));
+            if let Some(request) = opens
+                && self.opens(&request.point, &request.value)
+            {
+                return Err(ApprovalError::OpeningNeedsPerson);
+            }
+        }
+        self.decide_held(id, None, approve, Origin::Mcp, Some(actor), false)
+            .await
+    }
+
+    async fn decide_held(
+        &self,
+        id: u64,
+        expected_point: Option<&PointId>,
+        approve: bool,
+        origin: Origin,
+        actor: Option<String>,
+        code_typed: bool,
+    ) -> Result<(), ApprovalError> {
         let started = Instant::now();
         let request = {
             let mut approvals = self
@@ -1384,7 +1439,7 @@ impl Hub {
                 .unwrap_or_else(PoisonError::into_inner);
             match approvals.pending.get(&id) {
                 None => return Err(ApprovalError::Unknown),
-                Some(held) if &held.request.point != expected_point => {
+                Some(held) if expected_point.is_some_and(|p| &held.request.point != p) => {
                     return Err(ApprovalError::Mismatch);
                 }
                 // Left waiting: the code can still be typed.
@@ -2187,6 +2242,23 @@ impl Hub {
     pub async fn store_core_secret(&self, name: &str, value: &str) -> std::io::Result<()> {
         self.store_secret(&InstanceId::from(CORE_NAMESPACE), name, value)
             .await
+    }
+
+    /// The hub's own secrets whose names start with `prefix`, names without
+    /// the namespace, read from the vault file now: the CLI, another
+    /// process, may have added or removed one since this hub started (a
+    /// revoked key must stop working at once). Blocking: call it off the
+    /// async workers. Empty without a vault.
+    pub fn core_secrets_now(&self, prefix: &str) -> std::io::Result<Vec<(String, String)>> {
+        let Some(store) = &self.0.secrets else {
+            return Ok(vec![]);
+        };
+        let namespace = format!("{CORE_NAMESPACE}/");
+        Ok(store
+            .on_disk(&format!("{namespace}{prefix}"))?
+            .into_iter()
+            .filter_map(|(name, value)| Some((name.strip_prefix(&namespace)?.to_owned(), value)))
+            .collect())
     }
 
     /// Forgets a secret of the hub itself; `true` if it existed.

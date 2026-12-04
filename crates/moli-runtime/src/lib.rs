@@ -35,6 +35,9 @@ pub use hub::{
     Opener, Snapshot, opener,
 };
 pub use private_state_handle::PrivateState;
-pub use secrets::{DurableLease, DurableSecrets, MasterKey, forget_secret, get_secret, set_secret};
+pub use secrets::{
+    DurableLease, DurableSecrets, MasterKey, forget_secret, get_secret, insert_secret_if_absent,
+    secret_names, set_secret,
+};
 pub use stats::Stats;
 pub use supervisor::spawn_driver;

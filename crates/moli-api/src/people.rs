@@ -1185,6 +1185,7 @@ mod tests {
     fn stranger(key: &str) -> Caller {
         Caller {
             remote: false,
+            admin_agent: None,
             via: crate::caller::Via::Outside,
             key: key.to_owned(),
             person: None,

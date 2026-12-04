@@ -52,6 +52,12 @@ enum Command {
     /// Operator tools for the encrypted secret store (values are never shown).
     #[command(subcommand)]
     Secrets(SecretsCommand),
+    /// Admin keys: the owner's administration agent on `/mcp` may approve
+    /// automations and held orders (never what wants the house's code).
+    /// None exists until one is created. Safe while moli-os runs: it reads
+    /// them afresh, a revoked key stops at once.
+    #[command(subcommand)]
+    AdminKey(AdminKeyCommand),
     /// Device profiles (declarative drivers).
     #[command(subcommand)]
     Profile(ProfileCommand),
@@ -213,6 +219,17 @@ enum SecretsCommand {
 }
 
 #[derive(Subcommand)]
+enum AdminKeyCommand {
+    /// Create a key named <name> (a-z, 0-9, - and _): printed once, only
+    /// its SHA-256 is kept. The agent sends `Authorization: Bearer <key>`.
+    New { name: String },
+    /// The names of the keys (never a key).
+    List,
+    /// Revoke the key named <name>.
+    Revoke { name: String },
+}
+
+#[derive(Subcommand)]
 enum ModelCommand {
     /// Print the frozen tools (JSON).
     Tools,
@@ -312,6 +329,7 @@ fn main() -> anyhow::Result<()> {
             );
             Ok(())
         }
+        Command::AdminKey(command) => admin_key_command(&config, &command),
         Command::Secrets(SecretsCommand::Set { instance, name }) => {
             // Typed at a terminal, the value would echo on screen (and end
             // up in scrollback, recordings…): demand a pipe.
@@ -351,6 +369,61 @@ fn main() -> anyhow::Result<()> {
             .build()?
             .block_on(serve(config, boot)),
     }
+}
+
+/// `moli-os admin-key …`: straight in the vault file, beside a running
+/// moli-os (which reads the keys afresh on every check).
+fn admin_key_command(config: &Config, command: &AdminKeyCommand) -> anyhow::Result<()> {
+    use moli_api::admin_key;
+    if config.server.demo {
+        bail!("a demo house has no admin key");
+    }
+    let key = master_key(&config.server.data_dir, false)?
+        .context("no master key (MOLI_MASTER_KEY[_FILE], or master.key in the data directory)")?;
+    let path = config.server.data_dir.join("secrets.enc");
+    let entry = |name: &str| {
+        format!(
+            "{}/{}{name}",
+            moli_runtime::CORE_NAMESPACE,
+            admin_key::PREFIX
+        )
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    match command {
+        AdminKeyCommand::New { name } => {
+            if !admin_key::valid_name(name) {
+                bail!("{name:?}: 1 to 40 of a-z, 0-9, - and _");
+            }
+            let secret = admin_key::generate()?;
+            let created = runtime.block_on(moli_runtime::insert_secret_if_absent(
+                &path,
+                &key,
+                &entry(name),
+                &admin_key::fingerprint(&secret),
+            ))?;
+            if !created {
+                bail!("{name}: exists already (revoke it first)");
+            }
+            println!("{secret}");
+            eprintln!(
+                "{name}: admin key created. Shown this once: give it to the agent's MCP client as the header `Authorization: Bearer <key>`."
+            );
+        }
+        AdminKeyCommand::List => {
+            let prefix = entry("");
+            for name in moli_runtime::secret_names(&path, &key, &prefix)? {
+                println!("{}", name.strip_prefix(&prefix).unwrap_or(&name));
+            }
+        }
+        AdminKeyCommand::Revoke { name } => {
+            let existed =
+                runtime.block_on(moli_runtime::forget_secret(&path, &key, &entry(name)))?;
+            println!("{name}: {}", if existed { "revoked" } else { "not found" });
+        }
+    }
+    Ok(())
 }
 
 /// The file that says a data directory is a demo's: only such a directory
@@ -505,6 +578,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         remote: config.server.remote.clone(),
         demo: config.server.demo,
         mcp_disabled_tools: config.mcp.disabled_tools()?,
+        mcp_admin_openings: config.mcp.admin.openings,
         household: Some(household),
         phones: gates.phones,
         vehicles: gates.vehicles,

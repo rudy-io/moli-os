@@ -279,7 +279,13 @@ impl Ctx<'_> {
             .points
             .iter()
             .any(|p| *p.key == *key && p.semantic == moli_core::Semantic::Control);
-        if control || moli_runtime::opener(&names, &found.points) != moli_runtime::Opener::None {
+        // Nor into a point the house wants its code for each time (disarming
+        // the alarm): whoever writes the source would choose to disarm.
+        let code = self.hub.wants_code(&pid, None);
+        if control
+            || code
+            || moli_runtime::opener(&names, &found.points) != moli_runtime::Opener::None
+        {
             self.push(Level::Error, tr!("moteur.verif.source_garde"));
             return;
         }

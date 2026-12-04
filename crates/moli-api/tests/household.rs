@@ -303,6 +303,7 @@ async fn a_routine_reaching_a_bedroom_wants_the_code_from_the_dashboard() {
     .unwrap();
     let person = Actor {
         human: true,
+        admin: false,
         author: Author::Human,
     };
     let mut fingerprints = Vec::new();
@@ -440,6 +441,7 @@ async fn an_automation_that_disarms_is_approved_with_the_code() {
     .unwrap();
     let person = Actor {
         human: true,
+        admin: false,
         author: Author::Human,
     };
     let routine: Automation = serde_json::from_value(json!({

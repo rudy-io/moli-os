@@ -328,6 +328,7 @@ async fn the_engine_speaks_the_language_of_the_house() {
             },
             Actor {
                 human: true,
+                admin: false,
                 author: Author::Human,
             },
         )
@@ -340,6 +341,7 @@ async fn the_engine_speaks_the_language_of_the_house() {
             None,
             Actor {
                 human: false,
+                admin: false,
                 author: Author::Agent,
             },
         )
@@ -351,11 +353,24 @@ async fn the_engine_speaks_the_language_of_the_house() {
     assert_eq!(run.steps[1].detail.as_deref(), Some("Level ? / ?"));
 
     // Who did it, as the journal and the notices say it.
-    let who = |human, author| Actor { human, author }.who();
+    let who = |human, author| {
+        Actor {
+            human,
+            admin: false,
+            author,
+        }
+        .who()
+    };
     assert_eq!(who(true, Author::Human), "a person (house code)");
     assert_eq!(who(false, Author::Assistant), "Moli");
     assert_eq!(who(false, Author::Agent), "an agent");
     assert_eq!(who(false, Author::Import), "the Home Assistant import");
+    let admin = Actor {
+        human: false,
+        admin: true,
+        author: Author::Agent,
+    };
+    assert_eq!(admin.who(), "an admin agent");
 
     // Back to French: the same graphs, the same sentences as always.
     assert!(moli_i18n::set_language("fr"));

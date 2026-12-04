@@ -33,6 +33,7 @@ fn actor(headers: &HeaderMap, humans: &Sessions, caller: &Caller) -> Actor {
     let human = humans.is_human(headers, &caller.key);
     Actor {
         human,
+        admin: false,
         author: if human { Author::Human } else { Author::Agent },
     }
 }
@@ -51,7 +52,9 @@ fn error(status: StatusCode, message: &str) -> Response {
 fn failure(e: &AutomationError) -> Response {
     let status = match e {
         AutomationError::Unknown => StatusCode::NOT_FOUND,
-        AutomationError::NeedsHuman | AutomationError::HumanOnly(_) => StatusCode::FORBIDDEN,
+        AutomationError::NeedsHuman
+        | AutomationError::HumanOnly(_)
+        | AutomationError::OpeningNeedsPerson => StatusCode::FORBIDDEN,
         AutomationError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
         AutomationError::Conflict => StatusCode::CONFLICT,
         AutomationError::CodeNeeded => StatusCode::UNAUTHORIZED,
@@ -297,6 +300,7 @@ pub(crate) async fn run(
     {
         by = Actor {
             human: true,
+            admin: false,
             author: Author::Human,
         };
     }

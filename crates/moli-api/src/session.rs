@@ -649,6 +649,7 @@ mod tests {
     fn lan(ip: &str) -> Caller {
         Caller {
             remote: false,
+            admin_agent: None,
             via: Via::Lan,
             key: ip.to_owned(),
             person: None,
@@ -659,6 +660,7 @@ mod tests {
     fn internet(key: &str) -> Caller {
         Caller {
             remote: false,
+            admin_agent: None,
             via: Via::Outside,
             key: key.to_owned(),
             person: None,
@@ -774,6 +776,7 @@ mod tests {
         );
         let person = Caller {
             remote: false,
+            admin_agent: None,
             via: Via::Person,
             ..internet("person:sam")
         };

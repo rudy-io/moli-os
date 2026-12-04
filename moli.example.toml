@@ -79,6 +79,13 @@ timezone = "Europe/Paris"
 # gone from both: not listed, not callable. Humans only, like [guard].
 # [mcp]
 # disabled_tools = ["camera_snapshot"]   # no camera image leaves through an agent
+#
+# The owner's admin agent (a key made by `moli-os admin-key new <name>`) may
+# approve automations and held orders, never what wants the house's code.
+# Opening a lock, a garage door or a gate stays a person's, neither a held
+# order nor an automation acting on one, unless:
+# [mcp.admin]
+# openings = true
 
 # Energy: cumulative counters (Wh or kWh) become kWh and cost per hour,
 # kept forever in data/energy.db. Roles: grid (billed: the reference),

@@ -16,6 +16,7 @@
 //! person Cloudflare Access let in through the tunnel).
 
 mod access;
+pub mod admin_key;
 mod assets;
 mod assistant;
 mod automations;
@@ -149,6 +150,9 @@ pub struct Options {
     /// MCP tools the house switched off (`[mcp] disabled_tools`): neither
     /// listed nor callable, on `/mcp` as on `/mcp/readonly`.
     pub mcp_disabled_tools: Vec<String>,
+    /// `[mcp.admin] openings`: an admin key may approve a held order that
+    /// opens a lock, a garage door or a gate (off: a person does).
+    pub mcp_admin_openings: bool,
     /// The household's people; none: opened from `home_path`'s folder.
     pub household: Option<Household>,
     /// The household's phones (the Moli app), when a `phones` driver runs.
@@ -343,6 +347,10 @@ fn people(
         people: persons.clone(),
         known_only: options.access.as_ref().is_some_and(|a| a.known_only),
         remote: Arc::new(options.remote.clone()),
+        admin: (!options.demo).then(|| caller::AdminKeys {
+            hub: hub.clone(),
+            tries: Arc::new(limit::Limits::default()),
+        }),
     };
     (Arc::new(humans), gate, persons)
 }

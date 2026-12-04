@@ -546,10 +546,12 @@ fn switch_lights_lamp() -> serde_json::Value {
 
 const HUMAN: Actor = Actor {
     human: true,
+    admin: false,
     author: Author::Human,
 };
 const AGENT: Actor = Actor {
     human: false,
+    admin: false,
     author: Author::Agent,
 };
 
