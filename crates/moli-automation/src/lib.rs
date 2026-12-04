@@ -77,6 +77,10 @@ pub trait Writer: std::fmt::Debug + Send + Sync + 'static {
 pub struct Actor {
     /// A person in a dashboard human session (PIN).
     pub human: bool,
+    /// The owner's administration agent (an admin key on MCP): it may
+    /// approve and switch on like a person, but it never typed the house's
+    /// code, so what wants the code stays a person's.
+    pub admin: bool,
     pub author: Author,
 }
 
@@ -84,6 +88,10 @@ impl Actor {
     /// Where the change came from, for the hub's journal.
     #[must_use]
     pub fn origin(self) -> Origin {
+        // The admin key is only ever presented on MCP.
+        if self.admin && !self.human {
+            return Origin::Mcp;
+        }
         match (self.human, self.author) {
             (true, _) | (false, Author::Human) => Origin::Ui,
             (false, Author::Assistant) => Origin::Assistant,
@@ -95,6 +103,9 @@ impl Actor {
     /// Who, in words a person reads in the journal or a notice.
     #[must_use]
     pub fn who(self) -> String {
+        if self.admin && !self.human {
+            return tr!("moteur.qui.agent_admin");
+        }
         match (self.human, self.author) {
             (true, _) | (false, Author::Human) => tr!("moteur.qui.personne"),
             (false, Author::Assistant) => tr!("moteur.qui.moli"),
@@ -535,9 +546,14 @@ impl Automations {
 
     /// The audit trail: every change, who made it, which version.
     fn journal(&self, a: &Automation, change: AutomationChange, by: Actor) {
+        self.journal_as(a, change, by, by.who());
+    }
+
+    /// [`Automations::journal`], under a name of its own (an admin agent's).
+    fn journal_as(&self, a: &Automation, change: AutomationChange, by: Actor, who: String) {
         self.0.hub.record_automation(
             by.origin(),
-            Some(by.who()),
+            Some(who),
             &a.id,
             &a.name,
             change,
@@ -581,9 +597,43 @@ impl Automations {
         by: Actor,
         code_typed: bool,
     ) -> Result<Automation, AutomationError> {
-        if !by.human {
+        self.approve_as(id, fingerprint, by, code_typed, by.who())
+            .await
+    }
+
+    /// The owner's administration agent `name` approves the version
+    /// `fingerprint` and switches it on: journaled under its name (« name
+    /// (admin) »), and the house hears it. Never with the code: an
+    /// automation with an order that wants it each time is refused
+    /// ([`AutomationError::CodeNeeded`]), a person approves it.
+    pub async fn approve_as_admin(
+        &self,
+        id: &str,
+        fingerprint: &str,
+        name: &str,
+    ) -> Result<Automation, AutomationError> {
+        let by = Actor {
+            human: false,
+            admin: true,
+            author: Author::Agent,
+        };
+        let who = tr!("moteur.qui.admin_nomme", nom = name);
+        self.approve_as(id, fingerprint, by, false, who).await
+    }
+
+    async fn approve_as(
+        &self,
+        id: &str,
+        fingerprint: &str,
+        by: Actor,
+        code_typed: bool,
+        who: String,
+    ) -> Result<Automation, AutomationError> {
+        if !by.human && !by.admin {
             return Err(AutomationError::NeedsHuman);
         }
+        // Never typed by an agent, whatever the caller says.
+        let code_typed = code_typed && by.human;
         let current = self.get(id).ok_or(AutomationError::Unknown)?;
         if current.fingerprint() != fingerprint {
             return Err(AutomationError::Conflict);
@@ -613,7 +663,14 @@ impl Automations {
         self.stop_holds(id);
         self.persist().await?;
         self.changed(id);
-        self.journal(&a, AutomationChange::Approved, by);
+        self.journal_as(&a, AutomationChange::Approved, by, who.clone());
+        if !by.human {
+            self.tell(
+                &a,
+                tr!("moteur.notice.valide_admin_titre", nom = a.name, qui = who),
+                tr!("moteur.notice.valide_admin"),
+            );
+        }
         Ok(a)
     }
 
@@ -623,6 +680,11 @@ impl Automations {
     pub fn wants_code(&self, graph: &Graph) -> bool {
         let hub = &self.0.hub;
         graph.nodes.iter().any(|node| match &node.step {
+            // A value read elsewhere when it runs may be any of them: as a
+            // toggle, it wants the code if some value of the point does.
+            Step::Set { point, value } if FromPoint::of(value).is_some() => {
+                hub.wants_code(&PointId::from(point.as_str()), None)
+            }
             Step::Set { point, value } => hub.wants_code(
                 &PointId::from(point.as_str()),
                 Some(&moli_core::Value::from_json(value)),

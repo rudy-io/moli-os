@@ -289,7 +289,7 @@ mod tests {
                 net("100.64.0.0/10"),
                 net("fd7a:115c:a1e0::/48"),
             ],
-            proxies: vec![ip("192.168.1.5"), ip("127.0.0.1")],
+            proxies: vec![ip("192.168.0.45"), ip("127.0.0.1")],
         };
         assert_eq!(ok.check(), Ok(()));
         for vpn in [
@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn only_the_hop_the_proxy_added_is_believed() {
-        let peer = ip("192.168.1.5");
+        let peer = ip("192.168.0.45");
         let key = |xff: Option<&str>| {
             let mut headers = HeaderMap::new();
             if let Some(xff) = xff {
@@ -334,8 +334,8 @@ mod tests {
         assert_eq!(key(Some("203.0.113.9:4711")), "via-proxy:203.0.113.9");
         assert_eq!(key(Some("[2001:db8::1]:4711")), "via-proxy:2001:db8::1");
         assert_eq!(key(Some("[2001:db8::1]")), "via-proxy:2001:db8::1");
-        assert_eq!(key(Some("nobody")), "proxy:192.168.1.5");
-        assert_eq!(key(None), "proxy:192.168.1.5");
+        assert_eq!(key(Some("nobody")), "proxy:192.168.0.45");
+        assert_eq!(key(None), "proxy:192.168.0.45");
     }
 
     #[test]

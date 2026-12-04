@@ -62,6 +62,67 @@ pub(crate) struct Gate {
     pub(crate) known_only: bool,
     /// `[server.remote]`: the declared VPNs and proxies.
     pub(crate) remote: Arc<RemoteConfig>,
+    /// The owner's admin keys (`crate::admin_key`): none on a demo house.
+    pub(crate) admin: Option<AdminKeys>,
+}
+
+/// Where admin keys are checked: the vault (read afresh each time, so a key
+/// revoked by the CLI stops at once), and the failures counted per caller.
+#[derive(Clone)]
+pub(crate) struct AdminKeys {
+    pub(crate) hub: moli_runtime::Hub,
+    pub(crate) tries: Arc<crate::limit::Limits>,
+}
+
+/// Wrong admin keys a caller may present per ten seconds before it is
+/// refused without even a check.
+const ADMIN_TRIES: u32 = 5;
+
+/// `Authorization: Bearer <key>` on `/mcp`: the key, if any.
+fn admin_bearer<'a>(path: &str, headers: &'a HeaderMap) -> Option<&'a str> {
+    if path != "/mcp" && !path.starts_with("/mcp/") {
+        return None;
+    }
+    let value = header(headers, "authorization")?;
+    let (scheme, key) = value.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| key.trim())
+}
+
+/// `{ "error": <the house's words for `message`> }` with `status`.
+fn refusal(status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        axum::Json(serde_json::json!({ "error": moli_i18n::tr!(message) })),
+    )
+        .into_response()
+}
+
+/// Which admin key `presented` is, or why not: 401, or 429 after too many
+/// wrong ones (with the message's key).
+async fn admin_name(
+    keys: &AdminKeys,
+    caller: &Caller,
+    presented: &str,
+) -> Result<String, (StatusCode, &'static str)> {
+    if keys.tries.spent(&caller.key, "admin_key", ADMIN_TRIES) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "serveur.limite.trop_de_demandes",
+        ));
+    }
+    let hub = keys.hub.clone();
+    let stored =
+        tokio::task::spawn_blocking(move || hub.core_secrets_now(crate::admin_key::PREFIX))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+    if let Some(name) = crate::admin_key::matching(&stored, presented) {
+        return Ok(name);
+    }
+    tracing::warn!(client = caller.key, "wrong admin key");
+    keys.tries.allow(&caller.key, "admin_key", ADMIN_TRIES);
+    Err((StatusCode::UNAUTHORIZED, "serveur.admin.cle_invalide"))
 }
 
 /// What a guest may reach: the dashboard, what it reads of its rooms (the
@@ -147,6 +208,9 @@ pub(crate) struct Caller {
     /// Came in through `[server.remote]` (a declared VPN or proxy): what
     /// stays at home is refused ([`crate::remote::home_only`]).
     pub(crate) remote: bool,
+    /// The owner's administration agent, by the name of its admin key
+    /// (`Authorization: Bearer` on `/mcp`, see `crate::admin_key`).
+    pub(crate) admin_agent: Option<String>,
 }
 
 impl Caller {
@@ -258,6 +322,7 @@ pub(crate) fn classify(
         && (!mapped.is_loopback() || relayed(headers) || through_cloudflare(headers))
     {
         return Caller {
+            admin_agent: None,
             via: Via::Outside,
             key: RemoteConfig::client_of(mapped, headers),
             person: None,
@@ -271,12 +336,14 @@ pub(crate) fn classify(
         return match (mapped.is_loopback(), access) {
             (true, Some(email)) => Caller {
                 remote: false,
+                admin_agent: None,
                 key: format!("access:{email}"),
                 via: Via::Access { email },
                 person: None,
             },
             (true, None) => Caller {
                 remote: false, // loopback: never a VPN address
+                admin_agent: None,
                 key: format!(
                     "cf:{}",
                     header(headers, "cf-connecting-ip")
@@ -288,6 +355,7 @@ pub(crate) fn classify(
             },
             (false, _) => Caller {
                 remote: in_vpn,
+                admin_agent: None,
                 key: mapped.to_string(),
                 via: Via::Outside,
                 person: None,
@@ -307,6 +375,7 @@ pub(crate) fn classify(
     };
     Caller {
         remote: in_vpn,
+        admin_agent: None,
         via,
         key: mapped.to_string(),
         person: None,
@@ -393,6 +462,7 @@ pub(crate) async fn identify(
     {
         caller = Caller {
             remote: caller.remote,
+            admin_agent: None,
             key: format!("phone:{id}"),
             via: Via::Phone,
             person: None,
@@ -461,6 +531,16 @@ pub(crate) async fn identify(
             axum::Json(serde_json::json!({ "error": moli_i18n::tr!("serveur.acces.refuse") })),
         )
             .into_response();
+    }
+    // The owner's administration agent: its key raises a caller already let
+    // in, never opens the door. A demo house has none (`gate.admin`).
+    if let Some(keys) = &gate.admin
+        && let Some(presented) = admin_bearer(request.uri().path(), request.headers())
+    {
+        match admin_name(keys, &caller, presented).await {
+            Ok(name) => caller.admin_agent = Some(name),
+            Err((status, message)) => return refusal(status, message),
+        }
     }
     request.extensions_mut().insert(caller);
     next.run(request).await
@@ -732,7 +812,7 @@ mod tests {
     }
 
     fn remote() -> RemoteConfig {
-        toml_like(&["10.6.0.0/24"], &["192.168.1.5"])
+        toml_like(&["10.6.0.0/24"], &["192.168.0.45"])
     }
 
     fn toml_like(vpn: &[&str], proxies: &[&str]) -> RemoteConfig {
@@ -786,7 +866,7 @@ mod tests {
             "x-forwarded-for",
             "192.168.0.20, 203.0.113.9".parse().unwrap(),
         );
-        let client = classify("192.168.1.5".parse().unwrap(), &headers, None, &remote);
+        let client = classify("192.168.0.45".parse().unwrap(), &headers, None, &remote);
         assert_eq!(client.via, Via::Outside);
         assert_eq!(
             client.key, "via-proxy:203.0.113.9",
@@ -796,27 +876,27 @@ mod tests {
         // Two clients behind the proxy are counted apart.
         let mut other = HeaderMap::new();
         other.insert("x-forwarded-for", "198.51.100.4".parse().unwrap());
-        let other = classify("192.168.1.5".parse().unwrap(), &other, None, &remote);
+        let other = classify("192.168.0.45".parse().unwrap(), &other, None, &remote);
         assert_ne!(other.key, client.key);
         // The same proxy, relaying nothing, is still a stranger's.
         let silent = classify(
-            "192.168.1.5".parse().unwrap(),
+            "192.168.0.45".parse().unwrap(),
             &HeaderMap::new(),
             None,
             &remote,
         );
         assert!(silent.remote && !silent.is_household());
-        assert_eq!(silent.key, "proxy:192.168.1.5");
+        assert_eq!(silent.key, "proxy:192.168.0.45");
         // Another address of the network relaying: a stranger, not remote.
-        let undeclared = classify("192.168.1.6".parse().unwrap(), &headers, None, &remote);
+        let undeclared = classify("192.168.0.46".parse().unwrap(), &headers, None, &remote);
         assert_eq!(undeclared.via, Via::Outside);
-        assert_eq!(undeclared.key, "192.168.1.6");
+        assert_eq!(undeclared.key, "192.168.0.46");
     }
 
     #[test]
     fn nothing_a_proxy_forwards_brings_the_client_home() {
         let remote = remote();
-        let proxy: IpAddr = "192.168.1.5".parse().unwrap();
+        let proxy: IpAddr = "192.168.0.45".parse().unwrap();
         for (name, value) in [
             ("cf-ray", "x"),
             ("cf-connecting-ip", "198.51.100.4"),
@@ -828,7 +908,7 @@ mod tests {
             let caller = classify(proxy, &headers, None, &remote);
             assert!(caller.remote && !caller.is_household(), "{name}");
             assert_eq!(caller.via, Via::Outside, "{name}");
-            assert_eq!(caller.key, "proxy:192.168.1.5", "{name}");
+            assert_eq!(caller.key, "proxy:192.168.0.45", "{name}");
         }
         // On this machine: the same once it relays; a local tool does not.
         let local = RemoteConfig {

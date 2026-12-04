@@ -23,10 +23,12 @@ use serde_json::{Value as Json, json};
 use crate::caller::Caller;
 
 /// The tools that change something; the others only read.
-const WRITES: [&str; 11] = [
+const WRITES: [&str; 13] = [
     "send_command",
     "set_label",
     "save_automation_draft",
+    "approve_automation",
+    "decide_request",
     "pantry_add_item",
     "pantry_remove_item",
     "pantry_save_product",
@@ -97,6 +99,7 @@ pub(crate) fn service(
     let automations = options.automations.clone();
     let pantry = options.pantry.clone();
     let demo = options.demo;
+    let admin_openings = options.mcp_admin_openings;
     // Host validation is done once, for every surface, by `guard`.
     let config = StreamableHttpServerConfig::default()
         .disable_allowed_hosts()
@@ -112,6 +115,7 @@ pub(crate) fn service(
                 automations: automations.clone(),
                 pantry: pantry.clone(),
                 demo,
+                admin_openings,
                 tools: tools.clone(),
             })
         },
@@ -131,6 +135,9 @@ pub(crate) struct MoliMcp {
     /// A demo house: what would stay for the next visitors (names, drafts)
     /// is not for anyone to write.
     demo: bool,
+    /// `[mcp.admin] openings`: an admin key may approve opening a lock, a
+    /// garage door or a gate.
+    admin_openings: bool,
     /// The tools this route offers (some switched off, see `service`).
     tools: ToolRouter<MoliMcp>,
 }
@@ -139,6 +146,38 @@ pub(crate) struct MoliMcp {
 struct AutomationIdArgs {
     /// Automation id (from list_automations).
     id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ApproveArgs {
+    /// Automation id (from list_automations or save_automation_draft).
+    id: String,
+    /// The version you checked and approve: `fingerprint` from
+    /// get_automation or save_automation_draft. Required.
+    fingerprint: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct DecideArgs {
+    /// The held request's id (`request` in send_command's answer).
+    id: u64,
+    /// True: the order runs now. False: it is dropped.
+    approve: bool,
+}
+
+/// Without an admin key: what to do instead.
+const NEEDS_ADMIN: &str = "Refused: this needs a person in the Moli OS dashboard, or an admin key (Authorization: Bearer <key> on /mcp, created with `moli-os admin-key new <name>` on the machine).";
+
+/// The caller `identify` established for this HTTP request.
+fn caller_of(request: &Extensions) -> Option<&Caller> {
+    request
+        .get::<axum::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<Caller>())
+}
+
+/// The admin key's name, when the request carries one (never on a demo).
+fn admin_of(request: &Extensions) -> Option<String> {
+    caller_of(request).and_then(|c| c.admin_agent.clone())
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -531,10 +570,7 @@ impl MoliMcp {
         let value = Value::from_json(&args.value);
         // Who asks, as `identify` established it for this HTTP request (not
         // the `actor` the agent declares): a held order is theirs.
-        let asker = request
-            .get::<axum::http::request::Parts>()
-            .and_then(|parts| parts.extensions.get::<Caller>())
-            .map(Caller::asker);
+        let asker = caller_of(&request).map(Caller::asker);
         if asker.is_none() {
             // `identify` runs before `/mcp`: never seen unless a change of
             // route or of rmcp drops it. The held order would then be counted
@@ -694,6 +730,7 @@ impl MoliMcp {
         };
         match autos.get(&args.id) {
             Some(a) => ok(&json!({
+                "fingerprint": a.fingerprint(),
                 "automation": a,
                 "check": autos.check(&a.graph),
                 "runs": autos.runs(Some(&a.id), 5),
@@ -709,6 +746,7 @@ impl MoliMcp {
     async fn save_automation_draft(
         &self,
         Parameters(args): Parameters<DraftArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         if self.demo {
             return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
@@ -728,14 +766,134 @@ impl MoliMcp {
         };
         let by = moli_automation::Actor {
             human: false,
+            admin: false,
             author: moli_automation::Author::Agent,
+        };
+        // Saving never approves, an admin's draft neither: it says how.
+        let status = if admin_of(&request).is_some() {
+            "draft: you hold an admin key, call approve_automation to switch it on (or a person approves it in the dashboard)"
+        } else {
+            "draft: a person must approve it in the dashboard"
         };
         match autos.save(a, by).await {
             Ok(saved) => ok(&json!({
                 "id": saved.id,
-                "status": "draft: a person must approve it in the dashboard",
+                "fingerprint": saved.fingerprint(),
+                "status": status,
                 "check": autos.check(&saved.graph),
             })),
+            Err(e) => Ok(fail(&e.to_string())),
+        }
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = true),
+        description = "Approve an automation and switch it on (admin key only: `Authorization: Bearer <key>`; without one a person approves it in the dashboard). Give the `fingerprint` of the version you checked (get_automation or save_automation_draft): another version in between is refused. Refused when one of its orders wants the house's code each time (disarming the alarm): a person approves those. The house is told, and the journal names you."
+    )]
+    async fn approve_automation(
+        &self,
+        Parameters(args): Parameters<ApproveArgs>,
+        request: Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        if self.demo {
+            return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
+        }
+        let Some(admin) = admin_of(&request) else {
+            return Ok(fail(NEEDS_ADMIN));
+        };
+        let Some(autos) = &self.automations else {
+            return Ok(fail("automations are not running"));
+        };
+        let fingerprint = args.fingerprint;
+        match autos.approve_as_admin(&args.id, &fingerprint, &admin).await {
+            Ok(a) => ok(&json!({
+                "ok": true,
+                "id": a.id,
+                "fingerprint": fingerprint,
+                "live": a.is_live(),
+            })),
+            Err(moli_automation::AutomationError::CodeNeeded) => Ok(fail(
+                "Refused: one of its orders wants the house's code each time; an admin key never typed it. A person approves it in the dashboard, with the code.",
+            )),
+            Err(e) => Ok(fail(&e.to_string())),
+        }
+    }
+
+    #[tool(
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
+        description = "Approve (the order runs now) or deny an order the guard held for a human (`request` in send_command's answer, or the dashboard's cards). Admin key only (`Authorization: Bearer <key>`). An order that wants the house's code each time, or that opens a lock, a garage door or a gate (unless the house set `[mcp.admin] openings = true`), stays a person's to approve; denying is always allowed. The house is told, and the journal names you."
+    )]
+    async fn decide_request(
+        &self,
+        Parameters(args): Parameters<DecideArgs>,
+        request: Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        let Some(admin) = admin_of(&request) else {
+            return Ok(fail(NEEDS_ADMIN));
+        };
+        let held = self.hub.approvals().into_iter().find(|r| r.id == args.id);
+        let who = moli_i18n::tr!("moteur.qui.admin_nomme", nom = admin);
+        match self
+            .hub
+            .resolve_approval_as_admin(args.id, args.approve, who.clone(), self.admin_openings)
+            .await
+        {
+            Ok(()) => {
+                if let Some(held) = held {
+                    let title = if args.approve {
+                        moli_i18n::tr!(
+                            "serveur.admin.demande_acceptee_titre",
+                            id = held.id,
+                            qui = who
+                        )
+                    } else {
+                        moli_i18n::tr!(
+                            "serveur.admin.demande_refusee_titre",
+                            id = held.id,
+                            qui = who
+                        )
+                    };
+                    self.hub.notice(moli_core::Notice {
+                        to: None,
+                        title: Some(title),
+                        message: moli_i18n::tr!(
+                            "serveur.admin.demande",
+                            point = held.device_name,
+                            valeur = held.value.to_json()
+                        ),
+                        from: Some(who),
+                        ts: moli_core::now_ms(),
+                    });
+                }
+                ok(&json!({ "ok": true, "request": args.id, "approved": args.approve }))
+            }
+            Err(moli_runtime::ApprovalError::CodeNeeded) => Ok(fail(
+                "Refused: this order wants the house's code each time; an admin key never typed it. A person approves it in the dashboard, with the code.",
+            )),
+            Err(moli_runtime::ApprovalError::OpeningNeedsPerson) => Ok(fail(
+                "Refused: this order opens a lock, a garage door or a gate; a person approves it in the dashboard (or the house sets [mcp.admin] openings = true). You may deny it.",
+            )),
+            Err(e @ moli_runtime::ApprovalError::Command(_)) => {
+                // Approved, and the order failed: a person should know.
+                if let Some(held) = held {
+                    self.hub.notice(moli_core::Notice {
+                        to: None,
+                        title: Some(moli_i18n::tr!(
+                            "serveur.admin.demande_echec_titre",
+                            id = held.id,
+                            qui = who
+                        )),
+                        message: e.to_string(),
+                        from: Some(who),
+                        ts: moli_core::now_ms(),
+                    });
+                }
+                Ok(fail(&e.to_string()))
+            }
             Err(e) => Ok(fail(&e.to_string())),
         }
     }
@@ -753,6 +911,7 @@ impl MoliMcp {
         };
         let by = moli_automation::Actor {
             human: false,
+            admin: false,
             author: moli_automation::Author::Agent,
         };
         match autos.run_now(&args.id, true, None, by).await {

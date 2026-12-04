@@ -110,6 +110,19 @@ pub struct McpConfig {
     /// through an agent).
     #[serde(default)]
     pub disabled_tools: Vec<String>,
+    /// What an admin key (`moli-os admin-key`) may do beyond the default.
+    #[serde(default)]
+    pub admin: McpAdminConfig,
+}
+
+/// `[mcp.admin]`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpAdminConfig {
+    /// The admin agent may approve a held order that opens a lock, a
+    /// garage door or a gate. Off by default: a person approves those.
+    #[serde(default)]
+    pub openings: bool,
 }
 
 impl McpConfig {
@@ -697,6 +710,15 @@ mod tests {
                 .to_string()
                 .contains("one vehicles driver")
         );
+    }
+
+    #[test]
+    fn an_admin_key_opens_nothing_unless_the_house_says_so() {
+        let config: Config = toml::from_str("[mcp]\n").unwrap();
+        assert!(!config.mcp.admin.openings);
+        let config: Config = toml::from_str("[mcp.admin]\nopenings = true\n").unwrap();
+        assert!(config.mcp.admin.openings);
+        assert!(toml::from_str::<Config>("[mcp.admin]\nopening = true\n").is_err());
     }
 
     #[test]

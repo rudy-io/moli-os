@@ -33,6 +33,7 @@ fn actor(headers: &HeaderMap, humans: &Sessions, caller: &Caller) -> Actor {
     let human = humans.is_human(headers, &caller.key);
     Actor {
         human,
+        admin: false,
         author: if human { Author::Human } else { Author::Agent },
     }
 }
@@ -297,6 +298,7 @@ pub(crate) async fn run(
     {
         by = Actor {
             human: true,
+            admin: false,
             author: Author::Human,
         };
     }

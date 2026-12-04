@@ -216,6 +216,19 @@ pub async fn set_secret(path: &Path, key: &MasterKey, name: &str, value: &str) -
     store.set(name, value).await
 }
 
+/// Stores one secret only if none of that name exists (operator tool: a
+/// new admin key never replaces one): `false` when it existed. Atomic under
+/// the same interprocess lock as every writer.
+pub async fn insert_secret_if_absent(
+    path: &Path,
+    key: &MasterKey,
+    name: &str,
+    value: &str,
+) -> io::Result<bool> {
+    let store = SecretStore::open(path.to_path_buf(), &parse_master_key(&key.0)?)?;
+    store.insert_if_absent(name, value).await
+}
+
 /// Reads one stored secret (operator tools: the cloud keys a person gave in
 /// the dashboard, for an import run beside moli-os; `moli-os zigbee export`
 /// puts a network key into the backup file a person asked for). `None` when
@@ -224,6 +237,21 @@ pub async fn set_secret(path: &Path, key: &MasterKey, name: &str, value: &str) -
 pub fn get_secret(path: &Path, key: &MasterKey, name: &str) -> io::Result<Option<String>> {
     let store = SecretStore::open(path.to_path_buf(), &parse_master_key(&key.0)?)?;
     Ok(store.get(name))
+}
+
+/// The names stored under `prefix` (operator tools: list what exists, never
+/// the values).
+pub fn secret_names(path: &Path, key: &MasterKey, prefix: &str) -> io::Result<Vec<String>> {
+    let store = SecretStore::open(path.to_path_buf(), &parse_master_key(&key.0)?)?;
+    Ok(store
+        .0
+        .values
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .keys()
+        .filter(|name| name.starts_with(prefix))
+        .cloned()
+        .collect())
 }
 
 pub(crate) fn master_key_bytes(key: &MasterKey) -> io::Result<[u8; 32]> {
@@ -268,6 +296,19 @@ impl SecretStore {
             values: Mutex::new(values),
             write: Arc::new(tokio::sync::Mutex::new(())),
         })))
+    }
+
+    /// Every value under `prefix` as the file holds it now, not the copy
+    /// this process keeps: another process (the CLI) may have written or
+    /// removed one since. Blocking (reads and decrypts the file); the cache
+    /// is left as it is.
+    pub(crate) fn on_disk(&self, prefix: &str) -> io::Result<Vec<(String, String)>> {
+        Ok(self
+            .0
+            .current()?
+            .into_iter()
+            .filter(|(name, _)| name.starts_with(prefix))
+            .collect())
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<String> {

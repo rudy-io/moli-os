@@ -191,6 +191,7 @@ async fn an_approved_routine_runs_from_the_household_dashboard_without_a_code() 
     .unwrap();
     let person = Actor {
         human: true,
+        admin: false,
         author: Author::Human,
     };
     let routine: Automation = serde_json::from_value(json!({
@@ -3394,7 +3395,13 @@ const MCP_READS: [&str; 11] = [
     "test_automation",
     "history_sql",
 ];
-const MCP_WRITES: [&str; 3] = ["send_command", "set_label", "save_automation_draft"];
+const MCP_WRITES: [&str; 5] = [
+    "send_command",
+    "set_label",
+    "save_automation_draft",
+    "approve_automation",
+    "decide_request",
+];
 
 /// `tools/list` on `path`: each tool's name and annotations.
 async fn mcp_tools(addr: &str, path: &str) -> Vec<(String, Json)> {
@@ -3511,6 +3518,8 @@ async fn mcp_readonly_route_refuses_every_write() {
             "save_automation_draft",
             json!({"automation": {}, "actor": "test-agent"}),
         ),
+        (7, "approve_automation", json!({"id": "soir"})),
+        (8, "decide_request", json!({"id": 1, "approve": true})),
     ] {
         let (_, body) = request(
             &addr,

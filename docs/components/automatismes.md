@@ -10,6 +10,11 @@ Livré le 3 oct., durci après une revue adversariale (1 critique, 5 élevés co
    (session PIN du dashboard) a validé *la version qu'il avait sous les yeux* : valider,
    allumer et lancer envoient l'**empreinte** (SHA-256 complet du graphe + mode) de ce qui est
    affiché ; si quelqu'un l'a changée entre-temps → **409**, il faut relire.
+   Exception voulue par le propriétaire : son agent d'administration, muni d'une clé
+   d'administration MCP (`moli-os admin-key new <nom>`, voir `api.md` § 4.5), peut valider et
+   allumer par l'outil `approve_automation`, au journal sous `<nom> (admin)`, la maison
+   prévenue. Jamais un automatisme dont un ordre demande le code à chaque fois : la clé ne vaut
+   pas le code de la maison.
 2. **Enregistrer n'approuve jamais et n'allume jamais.** Seule la validation le fait. Créé
    ou modifié par Moli, un agent MCP, l'API sans PIN ou un import : brouillon. Un agent ne
    peut **qu'éteindre**. Un changement de logique d'un automatisme validé le fait cesser de
@@ -74,7 +79,7 @@ interrupteur…) ; le résumé dit le nom du point, le test à blanc la valeur l
 
 Garde : un automatisme validé passe la garde, donc une valeur lue ailleurs laisserait celui
 qui écrit ce point (un agent, quelqu'un sans le code) choisir ce qu'il écrit. D'où : **jamais**
-vers une serrure, un portail ou l'arrêt d'une machine (valeur fixe obligatoire) ; vers une
+vers une serrure, un portail, l'arrêt d'une machine ou un point qui demande le code de la maison (`[[guard.code_each_time]]`) (valeur fixe obligatoire) ; vers une
 pièce protégée, seulement depuis un point protégé lui aussi (une aide rangée dans une pièce
 protégée) ; jamais depuis une valeur privée (position d'un téléphone…). Lancer à la main depuis
 le tableau de bord sans code juge un tel `set` comme une bascule (ce qui ouvre est retenu). Les seuils des déclencheurs `when_threshold`

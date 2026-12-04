@@ -556,6 +556,7 @@ impl Assistant {
         };
         let by = moli_automation::Actor {
             human: false,
+            admin: false,
             author: moli_automation::Author::Assistant,
         };
         match autos.save(a, by).await {

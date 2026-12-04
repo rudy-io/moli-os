@@ -896,9 +896,10 @@ Canal de 256 messages ; un abonné en retard **perd silencieusement** les messag
 `http://<hôte>:8790/mcp`, transport « streamable HTTP » (`rmcp` 3.9,
 `crates/moli-api/src/mcp.rs`). Deux routes, un même serveur :
 
-- **`/mcp`** : les 14 outils (moins ceux que la maison coupe, voir plus bas).
-- **`/mcp/readonly`** : les 11 lectures seulement. `send_command`, `set_label` et
-  `save_automation_draft` n'y sont **ni listés ni appelables** : le serveur répond
+- **`/mcp`** : tous les outils (moins ceux que la maison coupe, voir plus bas).
+- **`/mcp/readonly`** : les lectures seulement. `send_command`, `set_label`,
+  `save_automation_draft`, `approve_automation`, `decide_request` et les écritures du Cellier
+  n'y sont **ni listés ni appelables** : le serveur répond
   `tool not found` (erreur JSON-RPC), quoi que fasse le client. Pour un agent branché pour
   regarder. Mêmes gardes que `/mcp` (foyer, pas de distant, limiteur `mcp`).
 - **Outils coupés par la maison** : `[mcp] disabled_tools = ["camera_snapshot"]` dans
@@ -915,8 +916,9 @@ Le service :
   sans `initialize` préalable ni en-tête de session : ça fonctionne.
 - Le client envoie `content-type: application/json` et
   `accept: application/json, text/event-stream`.
-- Garde `Host` comme partout, aucune authentification. Toute écriture a l'origine `mcp`
-  et passe par la garde (§ 1.4).
+- Garde `Host` comme partout, aucune authentification, sauf la clé d'administration
+  facultative de l'agent du propriétaire (§ 4.5). Toute écriture a l'origine `mcp` et passe
+  par la garde (§ 1.4).
 - Nom du serveur : `moli-os`. Instructions envoyées au client, telles quelles :
 
 > Moli OS controls a real home. Point ids look like `<device_id>/<key>`. Call
@@ -942,7 +944,7 @@ destructiveHint: true, openWorldHint: true` sur `send_command` (il agit sur le m
 physique). Elles aident le client à décider quand demander confirmation ; **elles ne
 gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1.5).
 
-### 4.2 Les 24 outils
+### 4.2 Les 26 outils
 
 | Outil | Paramètres | Renvoie | Notes |
 |---|---|---|---|
@@ -957,8 +959,10 @@ gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1
 | `energy` | `step?` (`hour`/`day`/`month`), `count?` (défaut 24 / 30 / 12) | sans `step` : `Summary` ; avec : `Report` | jours et mois en heure locale ; `no energy meters are configured on this instance` |
 | `history_sql` | `sql` : **une** requête SQLite en lecture seule | `{columns, rows, truncated}` | voir 4.3 |
 | `list_automations` | aucun | `{automations:[{id, name, summary, enabled, approved, live, author}]}` | `live` = allumé **et** validé par une personne |
-| `get_automation` | `id` | `{automation, check, runs (5 dernières, étape par étape)}` | `unknown automation` |
-| `save_automation_draft` | `automation` : objet comme `get_automation` le renvoie (`name`, `mode`, `graph` ; `id` pour retravailler un existant ; `id` et `enabled` complétés par défaut) | `{id, status:"draft: a person must approve it in the dashboard", check}` | toujours un **brouillon** d'auteur `agent` ; modifier la logique d'un automatisme validé lui fait perdre sa validation ; ne peut pas allumer |
+| `get_automation` | `id` | `{fingerprint, automation, check, runs (5 dernières, étape par étape)}` | `unknown automation` |
+| `save_automation_draft` | `automation` : objet comme `get_automation` le renvoie (`name`, `mode`, `graph` ; `id` pour retravailler un existant ; `id` et `enabled` complétés par défaut) | `{id, fingerprint, status:"draft: a person must approve it in the dashboard", check}` ; avec une clé d'administration, `status` dit d'appeler `approve_automation` | toujours un **brouillon** d'auteur `agent`, clé d'administration ou non ; modifier la logique d'un automatisme validé lui fait perdre sa validation ; ne peut pas allumer |
+| `approve_automation` | `id`, `fingerprint` (obligatoire : la version vérifiée, de `get_automation`) | `{ok:true, id, fingerprint, live}` | **clé d'administration seulement** (§ 4.5), sinon `Refused: this needs a person in the Moli OS dashboard, or an admin key …` ; refusé si l'un de ses ordres demande le code à chaque fois (`… an admin key never typed it …`) ; empreinte périmée : `this automation changed since you looked at it` ; journal au nom `<clé> (admin)`, notice à la maison ; refusé en maison démo |
+| `decide_request` | `id` (le `request` de `send_command`), `approve` (booléen) | `{ok:true, request, approved}` | **clé d'administration seulement** ; accepter un ordre qui demande le code à chaque fois, ou qui ouvre une serrure, un garage ou un portail (sauf `[mcp.admin] openings = true`), est refusé (le refuser reste possible) ; ordre accepté qui échoue : notice à la maison ; `unknown or already decided request`, `request expired` ; journal au nom `<clé> (admin)`, notice à la maison |
 | `test_automation` | `id` | `Run` à blanc (chemin suivi, étape par étape) | conditions lues pour de vrai, rien n'agit, rien n'attend |
 | `pantry_overview` | aucun | `{items, products, offers, providers:[{info, settings}], threshold, basket\|null}` (fiche : `status` pending\|confirmed ; article : `basket`, le panier choisi qui l'achète, ou `null`) | tout le Cellier d'un coup ; brique absente : `Le Cellier n'est pas activé sur cette instance` |
 | `pantry_add_item` | `text`, `product?`, `qty?` (défaut 1), `actor?`, `on_behalf_of?` | l'article | canal `agent`, auteur `"{actor} (de la part de {on_behalf_of})"` ou `actor` seul (`agent` par défaut) ; redemander un besoin ouvert en augmente la quantité ; refusé en maison démo |
@@ -971,7 +975,8 @@ gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1
 | `pantry_purchases` | `from?`, `to?` (ms ; défaut les 30 derniers jours) | `{purchases:[Purchase], receipts:[Receipt]}` : les achats, du plus ancien au plus récent, avec les tickets dont ils viennent et les brouillons qui attendent qu'un humain les vérifie ; sans la lecture brute du modèle | lecture seule ; `line_cents` = ce que la ligne a vraiment coûté, remise déduite ; brique absente : `Le Cellier n'est pas activé sur cette instance` |
 | `pantry_record_purchases` | `basket?`, `lines:[Purchase]`, `confirm?` (défaut faux), `receipt?` (`{provider, store, at, total_cents?}`) | `{ok, recorded}`, `{ok, confirmed}` ou, avec `receipt`, `{ok, recorded, receipt:<id>}` | `confirm: true` (au retrait) remplace toutes les lignes `drive` du panier (provisoires ou déjà confirmées) par `lines`, gardées en source `drive` et statut `confirmed` quoi qu'elles disent : le même appel répété ne compte qu'une fois ; sans `basket` : `basket is required to confirm purchases` ; `receipt` (un ticket de caisse que l'agent a lu lui-même : aucune photo n'est envoyée à Moli) l'enregistre **validé** avec ses `lines` (toutes de source `ticket`, sinon `line N: a receipt only holds lines of source ticket`), sans lignes `a receipt needs at least one line`, sans enseigne `a receipt needs a provider` ; un ticket de même enseigne, même minute et même total qu'un ticket enregistré est refusé (`this receipt looks already recorded: <id>`), donc un nouvel essai ne compte pas deux fois, à condition que `total_cents` soit donné (sans total, la garde ne joue pas) ; `receipt` avec `confirm` est refusé (`receipt cannot be used with confirm`) ; hors `receipt`, le `receipt` et l'`id` des lignes sont ignorés (une ligne ne se rattache pas d'elle-même à un ticket) ; `actor` et `on_behalf_of` ne sont gardés que sur un ticket |
 
-Il n'existe volontairement **aucun** outil MCP pour approuver un ordre, valider, allumer,
+Sans clé d'administration (§ 4.5), aucun outil MCP n'approuve un ordre ni ne valide ou
+n'allume un automatisme. Il n'existe volontairement **aucun** outil MCP, clé ou pas, pour
 lancer pour de vrai, restaurer ou supprimer un automatisme, ni pour confirmer une fiche du
 Cellier, ni pour valider un brouillon de ticket, ni pour payer un panier : c'est réservé à l'humain du dashboard. Pour le Cellier,
 cette limite est celle du MCP, pas du serveur : confirmer une fiche
@@ -1005,6 +1010,64 @@ curl -s http://localhost:8790/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_command","arguments":{"point":"z2m:0x00124b0000000001/state","value":true,"actor":"mon-agent"}}}'
 ```
 
+### 4.5 Clé d'administration (l'agent du propriétaire)
+
+Par défaut, tout agent MCP est soumis à la validation humaine : ses automatismes restent des
+brouillons, ses ordres retenus attendent une personne. Le propriétaire peut donner à **son**
+agent d'administration (celui qui maintient la maison, par exemple `claude-code`) une clé qui
+lui permet de valider lui-même ; les autres agents (l'assistant de la maison, un script…)
+restent soumis à la validation. Code : `crates/moli-api/src/admin_key.rs`, `caller.rs`,
+`mcp.rs`.
+
+- **Désactivée par défaut** : aucune clé n'existe tant qu'on n'en crée pas une.
+- **Créer**, sur la machine qui fait tourner Moli : `moli-os admin-key new claude-code`. La
+  clé (`moli_admin_` + 64 chiffres hexadécimaux, 256 bits aléatoires) s'affiche **une seule
+  fois** ; le coffre `data/secrets.enc` n'en garde que l'empreinte SHA-256, sous
+  `core/admin_key/<nom>`. Nom : 1 à 40 caractères `a-z 0-9 - _`. Perdue : la révoquer et en
+  créer une autre.
+- **Lister** : `moli-os admin-key list` (les noms, jamais une clé). **Révoquer** :
+  `moli-os admin-key revoke claude-code`.
+- Le serveur relit les empreintes dans le fichier du coffre à chaque appel qui présente une
+  clé : créer ou révoquer une clé pendant que Moli tourne prend effet **tout de suite**, sans
+  redémarrer.
+- **Utiliser** : le client MCP envoie l'en-tête `Authorization: Bearer <clé>` sur `/mcp`.
+  Avec Claude Code :
+  `claude mcp add --transport http moli http://<hôte>:8790/mcp --header "Authorization: Bearer <clé>"`.
+  La clé est un secret : dans la configuration du client, jamais dans un dépôt.
+- **Reconnaissance** : une clé connue donne au `Caller` le nom de la clé
+  (`admin_agent`). Une clé inconnue ou révoquée : `401` ; cinq mauvaises clés en dix secondes
+  depuis le même appelant : `429` sans même vérifier. Sans en-tête : rien ne change.
+  **Attention** : tout en-tête `Authorization: Bearer …` sur `/mcp` est pris pour une clé
+  d'administration ; un client ou une passerelle MCP qui en envoyait déjà un autre (un jeton à
+  lui) reçoit désormais `401` : le retirer de sa configuration.
+- **Ce que la clé ouvre** : `approve_automation` (valider et allumer la version vérifiée :
+  `fingerprint` obligatoire, renvoyé par `get_automation` et `save_automation_draft`),
+  `decide_request` (accepter ou refuser un ordre retenu par la garde : pièce protégée, heures
+  calmes, machine…). Chaque décision est journalisée au nom `<clé> (admin)`, origine `mcp`, et
+  la maison reçoit une notice, pour qu'une personne la voie (aussi quand l'ordre accepté
+  échoue).
+- **Ouvertures** : par défaut, la clé n'accepte **pas** un ordre retenu qui ouvre une serrure,
+  une porte de garage ou un portail (`opening a lock, a garage door or a gate: a person approves
+  it`) ; elle peut le refuser. Le propriétaire l'autorise explicitement dans `moli.toml` :
+
+  ```toml
+  [mcp.admin]
+  openings = true   # défaut false
+  ```
+- **Ce qu'elle n'ouvre pas** : elle n'ouvre aucune porte d'accès : `/mcp` reste réservé au foyer
+  (le réseau de la maison, cette machine ; colonne `distant` = `non` dans `routes.txt`), un appel
+  venu d'Internet est refusé avant même que la clé soit lue ;
+  elle ne vaut pas le **code de la maison**, que l'agent n'a jamais tapé : un automatisme dont un
+  ordre demande le code à chaque fois (désarmer l'alarme, `[[guard.code_each_time]]`) et un
+  ordre retenu qui demande le code restent à une personne, dans le tableau de bord. Une valeur
+  lue ailleurs (`{"from": …}`) vers un point qui demande le code compte comme le demandant
+  (et le vérificateur la refuse, comme pour une serrure ou un portail). Elle ne
+  lance pas un automatisme pour de vrai, ne restaure ni ne supprime rien, ne fait pas passer la
+  garde aux ordres de l'agent (ils sont retenus comme avant ; il peut ensuite les décider), ne
+  change ni le nom ni la note d'un automatisme validé.
+- **Maison de démo** : jamais d'administrateur (`moli-os admin-key` y refuse, et l'en-tête est
+  ignoré).
+
 ---
 
 ## 5. CLI `moli-os`
@@ -1033,6 +1096,9 @@ La configuration est chargée et validée pour toutes les commandes **sauf** `pr
 | `check-config` | aucun | valide la configuration et chaque pilote ; affiche le fuseau retenu et d'où il vient (`time zone: …`), les avertissements qui l'accompagnent, puis `configuration OK (N driver(s))`. Échoue si deux fuseaux se contredisent, en les nommant |
 | `secrets set <instance> <name>` | instance de pilote (ou `assistant`, `automations`), nom du secret | lit la valeur sur **l'entrée standard**, refuse un terminal interactif et une valeur vide, chiffre dans `data/secrets.enc`, n'affiche que la longueur |
 | `secrets forget <instance> <name>` | idem | supprime le secret, affiche `forgotten` ou `not found` ; redémarrer ensuite |
+| `admin-key new <nom>` | nom de la clé (`a-z 0-9 - _`, 1 à 40) | crée une clé d'administration MCP (§ 4.5), l'affiche **une fois** sur la sortie standard, n'en garde que l'empreinte dans le coffre ; refusé si le nom existe ou en maison démo ; effet immédiat, sans redémarrer |
+| `admin-key list` | aucun | les noms des clés d'administration, jamais une clé |
+| `admin-key revoke <nom>` | nom de la clé | révoque la clé, affiche `revoked` ou `not found` ; effet immédiat |
 | `profile check <profile>` | fichier de profil ou id intégré | valide un profil déclaratif et affiche variables, requêtes et points (la porte que tout profil écrit par un agent doit passer) ; sans configuration |
 | `profile list` | aucun | liste les profils intégrés ; sans configuration |
 | `energy import` | aucun | importe un historique horaire depuis l'entrée standard (lignes JSON `{"meter", "hour" (ms, début d'heure UTC), "kwh"}`) ; seules les heures antérieures à l'enregistrement de Moli sont prises ; rejouable, possible pendant que `serve` tourne ; exige `[energy]` |

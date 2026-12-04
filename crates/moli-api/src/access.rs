@@ -506,6 +506,7 @@ mod tests {
             people: people.clone(),
             known_only,
             remote: std::sync::Arc::default(),
+            admin: None,
         };
         let (pair, _) = signer();
         let assertion =

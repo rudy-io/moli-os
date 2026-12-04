@@ -163,6 +163,7 @@ impl Assistant {
                 a,
                 Actor {
                     human: false,
+                    admin: false,
                     author: Author::Import,
                 },
             )
