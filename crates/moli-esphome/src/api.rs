@@ -280,6 +280,18 @@ pub fn announce(key: u32, url: &str) -> Vec<u8> {
         .finish()
 }
 
+/// Stop only the announcement pipeline, preserving ordinary media playback.
+#[must_use]
+pub fn stop_announcement(key: u32) -> Vec<u8> {
+    Writer::new()
+        .fixed32(1, key)
+        .bool(2, true)
+        .uint(3, 2)
+        .bool(8, true)
+        .bool(9, true)
+        .finish()
+}
+
 /// `MediaPlayerCommandRequest`: mute (3) or unmute (4).
 #[must_use]
 pub fn set_muted(key: u32, muted: bool) -> Vec<u8> {
