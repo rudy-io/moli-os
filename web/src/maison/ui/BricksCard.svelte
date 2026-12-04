@@ -30,7 +30,7 @@
       };
       return;
     }
-    error = t('briques.erreur');
+    error = result.message || t('briques.erreur');
   }
 </script>
 
