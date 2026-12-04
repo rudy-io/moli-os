@@ -13,6 +13,17 @@ Assistant.
 
 ## Budget
 
+### Maison réelle, 27 novembre et 4 décembre 2026 : la mémoire monte avec le temps
+
+Mesures de l'hôte (`data/perf.jsonl`) sur une maison de 139 appareils et 928 valeurs, build
+privé proche de `main`, image de 22,7 Mo. Juste après un démarrage (27 nov.) : 29 Mio de pages
+anonymes (45 Mio RSS), environ 1 % de processeur avec 5 à 11 tableaux de bord ouverts,
+`/api/devices` p95 2,7 ms, `/api/automations` p95 24,5 ms. Une semaine plus tard (4 déc.),
+sans redémarrage : **114 Mio de pages anonymes** pour une limite de conteneur de 128 Mio
+(`memory.events` : plafond atteint plusieurs dizaines de milliers de fois, aucun arrêt forcé).
+**Alerte ouverte** : cause pas encore trouvée (cache SQLite d'un historique de 200 Mo,
+fuite, ou croissance attendue d'un tampon), à mesurer avant de conclure.
+
 ### Build actuel après stabilisation Matter — 15 novembre 2026
 
 Build x86_64 musl depuis le dépôt Moli seul avec le Dockerfile inchangé.
