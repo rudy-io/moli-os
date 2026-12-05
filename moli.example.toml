@@ -17,8 +17,11 @@ timezone = "Europe/Paris"
 # devices are read, history kept, automations run, but no order is sent;
 # each one is journaled, refused as « mirror ». Leave out of its drivers
 # those that hold a device's only connection (Tuya) or a bot's only
-# listener (Telegram).
+# listener (Telegram). Connecting an account (sign_in) still goes through.
 # mirror = true
+# Devices a mirror still commands, on purpose (one speaker to try
+# announcements on); the rest of the house stays the real one's:
+# mirror_except = ["alexa:G0…"]
 # History keeps every change for history_days (30 by default). These points
 # are also kept for ever as hourly statistics (average, lowest, highest):
 # winters compared with the last ones. `moli-os history import` adds the

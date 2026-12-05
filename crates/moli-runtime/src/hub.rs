@@ -49,6 +49,9 @@ pub struct HubOptions {
     /// A mirror of a house that runs elsewhere: every order is journaled
     /// and refused ([`CommandError::Mirror`]), none reaches a driver.
     pub mirror: bool,
+    /// Devices (ids) a mirror still commands, on purpose: one speaker to try
+    /// announcements on while the rest of the house stays the real one's.
+    pub mirror_except: Vec<String>,
 }
 
 impl Default for HubOptions {
@@ -64,6 +67,7 @@ impl Default for HubOptions {
             event_capacity: 1024,
             command_timeout: Duration::from_secs(5),
             mirror: false,
+            mirror_except: Vec::new(),
         }
     }
 }
@@ -117,6 +121,10 @@ pub enum ApprovalError {
     #[error("approved, but the order failed: {0}")]
     Command(CommandError),
 }
+
+/// The point that connects a cloud account (Alexa, Engie…): the address of
+/// the provider's last sign-in page.
+const SIGN_IN: &str = "sign_in";
 
 /// How long a held order waits for a human.
 const APPROVAL_TTL_MS: u64 = 10 * 60 * 1000;
@@ -546,7 +554,7 @@ struct Journal {
 /// identity) is never written down: the order itself is.
 fn journaled(point: &PointId, value: Value) -> Value {
     match point.split() {
-        Some((_, "sign_in")) => Value::Null,
+        Some((_, SIGN_IN)) => Value::Null,
         _ => value,
     }
 }
@@ -2144,8 +2152,18 @@ impl Hub {
     async fn send(&self, prepared: Prepared, origin: Origin) -> Result<(), CommandError> {
         // Every order ends here, approved ones too: a mirror stops them all,
         // but those that change nothing outside Moli (it runs them in the
-        // shadow of the real house).
-        if self.0.opts.mirror && !prepared.inside {
+        // shadow of the real house), and connecting an account (`sign_in`:
+        // Moli signs in to a cloud, no device of the house moves).
+        if self.0.opts.mirror
+            && !prepared.inside
+            && &*prepared.key != SIGN_IN
+            && !self
+                .0
+                .opts
+                .mirror_except
+                .iter()
+                .any(|d| d == prepared.device.id.as_str())
+        {
             return Err(CommandError::Mirror);
         }
         let Prepared {
