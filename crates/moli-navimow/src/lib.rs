@@ -311,7 +311,10 @@ async fn sign_in(ctx: &mut DriverCtx, account: &DeviceId) -> anyhow::Result<Opti
         match pending.session(&code).await {
             Ok(session) => {
                 let filed = match serde_json::to_string(&session) {
-                    Ok(text) => ctx.store_secret(SESSION, &text).await.map_err(|e| e.to_string()),
+                    Ok(text) => ctx
+                        .store_secret(SESSION, &text)
+                        .await
+                        .map_err(|e| e.to_string()),
                     Err(e) => Err(e.to_string()),
                 };
                 // Never an order left without an answer.
