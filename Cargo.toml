@@ -34,6 +34,7 @@ moli-profile = { path = "crates/moli-profile" }
 moli-enedis = { path = "crates/moli-enedis" }
 moli-grdf = { path = "crates/moli-grdf" }
 moli-solcast = { path = "crates/moli-solcast" }
+moli-navimow = { path = "crates/moli-navimow" }
 moli-linky-tic = { path = "crates/moli-linky-tic" }
 moli-energy = { path = "crates/moli-energy" }
 moli-tuya = { path = "crates/moli-tuya" }

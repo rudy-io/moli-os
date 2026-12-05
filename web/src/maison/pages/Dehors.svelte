@@ -1,10 +1,11 @@
 <script>
-  import { home, value, num, isOn, reachable, device, since, nameOf, relative, roomList } from '../lib/home.svelte.js';
+  import { home, hub, value, num, isOn, reachable, device, since, nameOf, relative, roomList, deviceKind, hidden } from '../lib/home.svelte.js';
   import { OUTSIDE, SUN, idsOf, measures, compass, readOutside, facadesOf, dayFraction, onArc } from '../lib/outside.js';
   import { outdoorView } from '../lib/outdoor.js';
   import { weatherOf } from '../lib/icons.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from '../ui/Icon.svelte';
+  import MowerCard from '../ui/MowerCard.svelte';
   import LightTile from '../ui/LightTile.svelte';
   import CameraTile from '../ui/CameraTile.svelte';
   import RoomCard from '../ui/RoomCard.svelte';
@@ -113,6 +114,8 @@
     const f = dayFraction(v(w, 'sunrise'), v(w, 'sunset'), home.now);
     return f == null ? null : onArc(f, ARC.w, ARC.h);
   });
+  // Robotic mowers (the navimow driver): one card each.
+  const mowers = $derived(Object.values(hub.devices ?? {}).filter((d) => deviceKind(d) === 'mower' && !hidden(d.id)).map((d) => d.id));
 </script>
 
 <div class="dehors">
@@ -209,6 +212,10 @@
         {/each}
       </section>
     {/if}
+
+    {#each mowers as m (m)}
+      <MowerCard id={m} />
+    {/each}
 
     {#if pool}
       <section class="card">

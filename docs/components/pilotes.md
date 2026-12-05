@@ -2114,6 +2114,16 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
   `src/model.rs` (fixtures fictives de `integrations/engie/fixtures/`), `src/lib.rs` (heures de
   départ, jours et mois dans le fuseau du compte).
 
+## `navimow` : tondeuses robots Segway Navimow, par le cloud (`crates/moli-navimow`)
+
+- **Couvre** : les tondeuses du compte, leur état (`vehicleState` : tond, à la base, en pause, retour,
+  soulevée…) et leur batterie ; cinq ordres (tondre, arrêter, pause, reprendre, retour à la base),
+  en commande de machine (`control`).
+- **Protocole** : l'API Smart Home que Segway ouvre à son intégration Home Assistant officielle,
+  relue toutes les 30 s (`poll_secs`) et 4 s après un ordre. Connexion depuis Système → Compte
+  Navimow (le mot de passe reste chez Navimow), session et jeton de renouvellement dans le coffre.
+- **Configuration** et détails : `integrations/navimow/README.md`.
+
 ## `vicare` : pompes à chaleur et chaudières Viessmann (`crates/moli-vicare`)
 
 - **Couvre** : un appareil Viessmann relié par sa passerelle Wi-Fi (Vitoconnect) : la PAC
