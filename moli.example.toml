@@ -194,6 +194,7 @@ timezone = "Europe/Paris"
 # room = "Salon"
 # bulbs = ["hue:…", "hue:…"]
 # power = "tuya:…/switch_1"
+# group = "z2m:group-1"   # a Zigbee2MQTT group of exactly these bulbs: one order for all
 
 # The weather outside (dehors:meteo): for each meaning, the fresh measure of
 # the first station, else the fresh forecast, else the latest value known.

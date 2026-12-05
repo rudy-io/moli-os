@@ -958,9 +958,7 @@ impl Hub {
             }
             // No value (a toggle): what wants the code each time, whichever
             // way it goes, is held.
-            None if origin != Origin::Automation
-                && self.0.opts.guard.code_each_time_on(point.as_str()) =>
-            {
+            None if origin != Origin::Automation && self.code_each_time_reached(point, None) => {
                 Verdict::Approval(moli_i18n::tr!("serveur.garde.code_chaque_fois"))
             }
             // No value (a toggle): what may open is held, whichever way it goes.
@@ -981,10 +979,9 @@ impl Hub {
     /// carrying such an order is approved with the code.
     #[must_use]
     pub fn wants_code(&self, point: &PointId, value: Option<&Value>) -> bool {
-        let guard = &self.0.opts.guard;
         match value {
-            Some(value) => guard.code_each_time(point.as_str(), &self.validated(point, value)),
-            None => guard.code_each_time_on(point.as_str()),
+            Some(value) => self.code_each_time_reached(point, Some(&self.validated(point, value))),
+            None => self.code_each_time_reached(point, None),
         }
     }
 
@@ -1021,15 +1018,30 @@ impl Hub {
         if agent && self.0.opts.guard.protects_point(point.as_str()) {
             return Verdict::Approval(moli_i18n::tr!("serveur.garde.point_protege"));
         }
-        let rooms = point
-            .split()
-            .map(|(device, _)| self.rooms_of(&device))
+        self.room_verdict(point, origin)
+    }
+
+    /// What the guard says about an order on this point from the rooms it
+    /// reaches. A group with a member in no room is held as a device in no
+    /// room would be (`protect_unassigned`): the rooms of its other members
+    /// must not let an order reach that one.
+    fn room_verdict(&self, point: &PointId, origin: Origin) -> Verdict {
+        let device = point.split().map(|(device, _)| device);
+        let rooms = device
+            .as_ref()
+            .map(|device| self.rooms_of(device))
             .unwrap_or_default();
         let rooms: Vec<&str> = rooms.iter().map(String::as_str).collect();
-        self.0
-            .opts
-            .guard
-            .check(&rooms, origin, jiff::Timestamp::now())
+        let guard = &self.0.opts.guard;
+        let verdict = guard.check(&rooms, origin, jiff::Timestamp::now());
+        if verdict == Verdict::Allow
+            && is_agent(origin)
+            && guard.protect_unassigned
+            && device.is_some_and(|device| self.unassigned_member(&device))
+        {
+            return Verdict::Approval(moli_i18n::tr!("serveur.garde.sans_piece_connue"));
+        }
+        verdict
     }
 
     /// Whether a voice order is a light switched on or off, that
@@ -1092,7 +1104,7 @@ impl Hub {
         // approved it with the code (`Automations::approve_with_code`). The
         // house's own orders (a scene, a fixture, a driven load) are sent on
         // somebody's behalf, from a gesture that typed no code: held too.
-        if origin != Origin::Automation && self.0.opts.guard.code_each_time(point.as_str(), value) {
+        if origin != Origin::Automation && self.code_each_time_reached(point, Some(value)) {
             return Verdict::Approval(moli_i18n::tr!("serveur.garde.code_chaque_fois"));
         }
         if is_agent(origin) && self.opens(point, value) {
@@ -1102,16 +1114,7 @@ impl Hub {
         // voice): no person is needed for the control or the device, but
         // protected rooms and quiet hours still hold.
         if is_agent(origin) && self.0.opts.guard.agents_may(point.as_str(), value) {
-            let rooms = point
-                .split()
-                .map(|(device, _)| self.rooms_of(&device))
-                .unwrap_or_default();
-            let rooms: Vec<&str> = rooms.iter().map(String::as_str).collect();
-            return self
-                .0
-                .opts
-                .guard
-                .check(&rooms, origin, jiff::Timestamp::now());
+            return self.room_verdict(point, origin);
         }
         self.verdict(point, origin)
     }
@@ -1181,6 +1184,57 @@ impl Hub {
         rooms.sort();
         rooms.dedup();
         rooms
+    }
+
+    /// Whether this group has a member in no room (nor any of its own
+    /// members in one): an order to the group reaches a device the house
+    /// put nowhere. `false` for a device without members.
+    #[must_use]
+    pub fn unassigned_member(&self, device: &DeviceId) -> bool {
+        let members = self
+            .read()
+            .devices
+            .get(device)
+            .map(|d| d.members.clone())
+            .unwrap_or_default();
+        members.iter().any(|m| self.rooms_of(m).is_empty())
+    }
+
+    /// The point and, for a group, the same key on each member (however
+    /// deep): what an order on it reaches.
+    fn points_reached(&self, point: &PointId) -> Vec<String> {
+        let mut out = vec![point.as_str().to_owned()];
+        let Some((device, key)) = point.split() else {
+            return out;
+        };
+        let model = self.read();
+        let mut pending = model
+            .devices
+            .get(&device)
+            .map(|d| d.members.clone())
+            .unwrap_or_default();
+        let mut seen = std::collections::HashSet::from([device]);
+        while let Some(member) = pending.pop() {
+            if !seen.insert(member.clone()) {
+                continue;
+            }
+            out.push(PointId::new(&member, key).as_str().to_owned());
+            if let Some(d) = model.devices.get(&member) {
+                pending.extend(d.members.iter().cloned());
+            }
+        }
+        out
+    }
+
+    /// Whether an order on this point, or on the same point of a member it
+    /// reaches (a group), wants the code each time (`[guard]
+    /// code_each_time`): with `value`, that value; without, any rule.
+    fn code_each_time_reached(&self, point: &PointId, value: Option<&Value>) -> bool {
+        let guard = &self.0.opts.guard;
+        self.points_reached(point).iter().any(|p| match value {
+            Some(value) => guard.code_each_time(p, value),
+            None => guard.code_each_time_on(p),
+        })
     }
 
     /// Protected rooms that match no device's room: renamed in the source
@@ -1313,7 +1367,7 @@ impl Hub {
                 device_name,
                 native_name,
                 rooms,
-                code: self.0.opts.guard.code_each_time(point.as_str(), value),
+                code: self.code_each_time_reached(point, Some(value)),
             });
             let held = Held {
                 request: Arc::clone(&request),
@@ -3012,7 +3066,7 @@ impl Hub {
         if let Some(room) = guard.protected(&rooms) {
             return Some(room.to_owned());
         }
-        (guard.protect_unassigned && rooms.is_empty())
+        (guard.protect_unassigned && (rooms.is_empty() || self.unassigned_member(device)))
             .then(|| moli_i18n::tr!("serveur.garde.appareil_sans_piece"))
     }
 
