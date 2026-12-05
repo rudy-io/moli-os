@@ -5,21 +5,31 @@
 # else the CPU). Nothing is kept. GET /health says which.
 #
 # Runs next to Frigate, in Frigate's own image (python3, ffmpeg, VAAPI):
-# see compose.example.yaml. Plain HTTP, no password: keep its port for Moli
-# only (firewall), never exposed. Moli's side: the Frigate driver's
-# `h264 = { url, cameras }` option.
+# see compose.example.yaml. It reads any camera from Frigate's internal API,
+# so it answers only to Moli: a token shared with it (H264_TOKEN here, the
+# vault's `h264_token` there), sent as `Authorization: Bearer`; without
+# one it does not start. Plain HTTP: its port on the home network only,
+# never exposed. Moli's side: the Frigate driver's `h264 = { url, cameras }`.
+import hmac
 import http.server
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 
 FRIGATE = os.environ.get("FRIGATE_API", "http://frigate:5000")
 PORT = int(os.environ.get("PORT", "5011"))
+TOKEN = os.environ.get("H264_TOKEN", "")
 MAX_SPAN = 3600
-# Two conversions at once at most: the GPU also runs the detection.
+# A conversion ends after this long, finished or not (an hour of video
+# takes a few minutes on a GPU): a stalled one frees its slot.
+MAX_RUN_S = int(os.environ.get("MAX_RUN_S", "1800"))
+# A player that stops reading (paused, gone) for this long is let go.
+IDLE_S = 30
+# Two conversions at once at most: the GPU (or the CPU) also runs the detection.
 SLOTS = threading.BoundedSemaphore(2)
 PATH = re.compile(r"^/([A-Za-z0-9_-]{1,64})/(\d{9,11})/(\d{9,11})\.mp4$")
 FFMPEG = shutil.which("ffmpeg") or "/usr/lib/ffmpeg/7.0/bin/ffmpeg"
@@ -46,17 +56,25 @@ def command(url):
         return [FFMPEG, "-v", "error", "-hwaccel", "vaapi", "-hwaccel_device", DEVICE,
                 "-hwaccel_output_format", "vaapi", "-i", url,
                 "-c:v", "h264_vaapi", "-b:v", "4M", "-maxrate", "6M", "-bufsize", "8M", *OUT]
-    return [FFMPEG, "-v", "error", "-i", url,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", *OUT]
+    # On the CPU: behind the detection (nice), two threads each.
+    nice = ["nice", "-n", "10"] if shutil.which("nice") else []
+    return [*nice, FFMPEG, "-v", "error", "-i", url,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-threads", "2", *OUT]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "frigate-h264"
+    # Each read and write on the socket: a silent client is let go.
+    timeout = IDLE_S
 
     def do_GET(self):
         if self.path == "/health":
             return self.reply(200, b"ok vaapi\n" if VAAPI else b"ok cpu\n")
+        given = self.headers.get("Authorization", "")
+        if not hmac.compare_digest(given.encode(), f"Bearer {TOKEN}".encode()):
+            return self.reply(401, b"token\n")
         m = PATH.match(self.path)
         if not m:
             return self.reply(404, b"unknown\n")
@@ -71,11 +89,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
             SLOTS.release()
 
     def convert(self, url):
-        proc = subprocess.Popen(command(url), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # ffmpeg's errors in a file, never a pipe nobody reads while the
+        # video flows (a full pipe would freeze it).
+        with tempfile.TemporaryFile() as errors:
+            proc = subprocess.Popen(command(url), stdout=subprocess.PIPE, stderr=errors)
+            # Finished or not, killed after MAX_RUN_S: its slot comes back.
+            stop = threading.Timer(MAX_RUN_S, proc.kill)
+            stop.start()
+            try:
+                self.stream(proc, errors)
+            finally:
+                stop.cancel()
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+
+    def stream(self, proc, errors):
         first = proc.stdout.read(64 * 1024)
         if not first:
-            err = proc.stderr.read().decode(errors="replace")[-300:]
             proc.wait()
+            errors.seek(0)
+            err = errors.read()[-300:].decode(errors="replace")
             sys.stderr.write(f"failed {self.path}: {err}\n")
             return self.reply(502, b"cannot convert\n")
         self.send_response(200)
@@ -89,12 +123,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
                 chunk = proc.stdout.read(64 * 1024)
             self.wfile.write(b"0\r\n\r\n")
-        except (BrokenPipeError, ConnectionResetError):
-            pass  # the browser went away: stop encoding
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait()
+        except OSError:
+            # The player went away, or stopped reading for IDLE_S (a
+            # timeout is an OSError): stop encoding.
+            self.close_connection = True
 
     def reply(self, status, body):
         self.send_response(status)
@@ -108,5 +140,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if len(TOKEN) < 16:
+        sys.exit("frigate-h264: H264_TOKEN missing or too short (16 characters at least), "
+                 "the same as Moli's h264_token")
     sys.stderr.write(f"frigate-h264: port {PORT}, {'VAAPI' if VAAPI else 'CPU'}\n")
     http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

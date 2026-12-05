@@ -80,7 +80,8 @@ pub struct Config {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct H264Config {
-    /// `http://host:port` (plain HTTP, on the home network).
+    /// `http://host:port` (plain HTTP, on the home network). The token it
+    /// asks for is in the vault (`h264_token`).
     pub url: String,
     /// The Frigate cameras whose recordings go through it.
     pub cameras: Vec<String>,
@@ -112,6 +113,27 @@ fn default_review_user() -> String {
 /// The vault's names for the review API.
 const PASSWORD: &str = "password";
 const CERTIFICATE: &str = "certificate";
+/// The vault's name for the token shared with the H.264 converter.
+const H264_TOKEN: &str = "h264_token";
+
+/// The H.264 converter for this camera, when `h264` names it and the vault
+/// has the token shared with it.
+fn converter(ctx: &DriverCtx, config: &Config, camera: &str) -> Option<review::Converter> {
+    let h264 = config
+        .h264
+        .as_ref()
+        .filter(|c| c.cameras.iter().any(|n| n == camera))?;
+    let at = moli_net::upnp::Location::parse(&h264.url)?;
+    let Some(token) = ctx.secret(H264_TOKEN) else {
+        tracing::warn!(instance = %ctx.instance(), %camera, "frigate h264: no token in the vault (moli-os secrets set <instance> h264_token)");
+        return None;
+    };
+    Some(review::Converter {
+        host: at.host,
+        port: at.port,
+        token,
+    })
+}
 
 /// Frigate's API for the past, as the start found it.
 enum Review {
@@ -1087,12 +1109,7 @@ fn provide_media(
             std::sync::Arc::new(review::Camera {
                 api: std::sync::Arc::clone(api),
                 name: camera.to_owned(),
-                h264: config
-                    .h264
-                    .as_ref()
-                    .filter(|c| c.cameras.iter().any(|n| n == camera))
-                    .and_then(|c| moli_net::upnp::Location::parse(&c.url))
-                    .map(|at| (at.host, at.port)),
+                h264: converter(ctx, config, camera),
             }),
         );
         let seen = std::sync::Arc::new(review::Seen {
