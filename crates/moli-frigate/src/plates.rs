@@ -4,8 +4,10 @@
 //! it read (`<base>/events`, `recognized_license_plate`) and, when the plate
 //! is one of its `lpr.known_plates`, that car's name
 //! (`<base>/tracked_object_update`, `type: lpr`, `name`). Moli compares the
-//! plate with the known ones too (letters and digits only, one character
-//! of reading error allowed): Frigate does not always put the name.
+//! plate with the known ones too (letters and digits only, the very same
+//! plate unless `tolerance` allows reading errors): Frigate does not always
+//! put the name. A plate is not who drives: a copied or borrowed plate
+//! passes, like the house's own car driven by someone else.
 //!
 //! A car counts as unknown in a zone once it has been followed for `wait`
 //! without a known plate: reading a plate takes from 2 to 12 s after the
@@ -30,6 +32,10 @@ pub const WAIT: Duration = Duration::from_secs(15);
 /// once its wait is over: the alarm hears of it, then it drops out.
 pub const HOLD: Duration = Duration::from_secs(10);
 
+/// At most this many cars followed at once: the oldest is forgotten first
+/// (each is forgotten after an hour anyway).
+pub const MAX_CARS: usize = 64;
+
 /// A car Frigate follows.
 #[derive(Debug)]
 struct Car {
@@ -51,6 +57,9 @@ pub struct Plates {
     /// Known plate (letters and digits, uppercase) → the car's name.
     known: Vec<(String, String)>,
     wait: Duration,
+    /// Reading errors (characters) allowed between a plate read and a
+    /// known one: 0, the very same plate, by default.
+    tolerance: usize,
     cars: BTreeMap<String, Car>,
 }
 
@@ -115,15 +124,24 @@ impl Plates {
         Self {
             known,
             wait,
+            tolerance: 0,
             cars: BTreeMap::new(),
         }
+    }
+
+    /// Allows `tolerance` reading errors (characters) in a known plate.
+    #[must_use]
+    pub fn with_tolerance(mut self, tolerance: usize) -> Self {
+        self.tolerance = tolerance;
+        self
     }
 
     pub fn set_known(&mut self, known: Vec<(String, String)>) {
         self.known = known;
     }
 
-    /// The name of the known car this plate is, one reading error allowed.
+    /// The name of the known car this plate is, `tolerance` reading errors
+    /// allowed.
     fn name_of(&self, plate: &str) -> Option<String> {
         let plate = normalize(plate);
         if plate.len() < 4 {
@@ -131,7 +149,7 @@ impl Plates {
         }
         self.known
             .iter()
-            .find(|(k, _)| distance(k, &plate) <= 1)
+            .find(|(k, _)| distance(k, &plate) <= self.tolerance)
             .map(|(_, name)| name.clone())
     }
 
@@ -165,6 +183,7 @@ impl Plates {
                     .as_str()
                     .and_then(|s| self.known_name(s))
             });
+        self.make_room(&id);
         let car = self.cars.entry(id).or_insert_with(|| Car {
             camera: String::new(),
             zones: BTreeSet::new(),
@@ -201,6 +220,7 @@ impl Plates {
             .and_then(|n| self.known_name(n))
             .or_else(|| message["plate"].as_str().and_then(|p| self.name_of(p)));
         let camera = message["camera"].as_str().unwrap_or_default().to_owned();
+        self.make_room(&id);
         let car = self.cars.entry(id).or_insert_with(|| Car {
             camera,
             zones: BTreeSet::new(),
@@ -210,6 +230,21 @@ impl Plates {
             name: None,
         });
         Self::named(car, named)
+    }
+
+    /// Forgets the oldest car when a new one would go past `MAX_CARS`.
+    fn make_room(&mut self, id: &str) {
+        if self.cars.len() < MAX_CARS || self.cars.contains_key(id) {
+            return;
+        }
+        let oldest = self
+            .cars
+            .iter()
+            .min_by_key(|(_, c)| c.since)
+            .map(|(id, _)| id.clone());
+        if let Some(oldest) = oldest {
+            self.cars.remove(&oldest);
+        }
     }
 
     /// A name Frigate gave, if it is one of the known cars' (a sub label
@@ -333,9 +368,9 @@ mod tests {
     #[test]
     fn a_known_plate_in_time_never_counts() {
         let t0 = Instant::now();
-        let mut p = Plates::new(known(), WAIT);
+        let mut p = Plates::new(known(), WAIT).with_tolerance(1);
         p.event(&event("new", "1", &["allee"], None), t0);
-        // Read 12 s in, one character wrong, with dashes.
+        // Read 12 s in, one character wrong (allowed here), with dashes.
         let named = p.event(
             &event("update", "1", &["allee"], Some("AB-123-CO")),
             t0 + Duration::from_secs(12),
@@ -351,6 +386,32 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_plate_one_character_away_is_unknown_by_default() {
+        let t0 = Instant::now();
+        let mut p = Plates::new(known(), WAIT);
+        let named = p.event(&event("new", "1", &["allee"], Some("AB-123-CO")), t0);
+        assert_eq!(named, None);
+        assert_eq!(p.unknown_in("allee", t0 + WAIT), 1);
+        // The very same plate, dashes and case aside, is the house's.
+        let named = p.event(&event("new", "2", &["cour"], Some("ab-123-cd")), t0);
+        assert_eq!(named, Some(("eye".into(), "Twingo".into())));
+    }
+
+    #[test]
+    fn no_more_than_max_cars_followed() {
+        let t0 = Instant::now();
+        let mut p = Plates::new(known(), WAIT);
+        for i in 0..=MAX_CARS {
+            let at = t0 + Duration::from_millis(u64::try_from(i).unwrap());
+            p.event(&event("new", &i.to_string(), &["allee"], None), at);
+        }
+        assert_eq!(p.cars.len(), MAX_CARS);
+        // The oldest went first.
+        assert!(!p.cars.contains_key("0"));
+        assert!(p.cars.contains_key(&MAX_CARS.to_string()));
     }
 
     #[test]

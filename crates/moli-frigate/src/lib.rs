@@ -66,6 +66,11 @@ pub struct Config {
     /// from Frigate's configuration (`lpr.known_plates`, read with `review`).
     #[serde(default)]
     pub plate_wait_s: Option<u64>,
+    /// Reading errors (characters) allowed between a plate read and a
+    /// known one: 0 by default, the very same plate (Frigate has its own
+    /// tolerance for its matches). A plate is not who drives.
+    #[serde(default)]
+    pub plate_tolerance: Option<usize>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -785,7 +790,8 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         .map_or(plates::WAIT, Duration::from_secs);
     let mut seen = Seen {
         available: true,
-        plates: plates::Plates::new(Vec::new(), wait),
+        plates: plates::Plates::new(Vec::new(), wait)
+            .with_tolerance(config.plate_tolerance.unwrap_or(0)),
         ..Seen::default()
     };
     let mut connected = false;
