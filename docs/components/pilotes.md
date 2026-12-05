@@ -1380,7 +1380,23 @@ kind = "frigate"
 # go2rtc = "http://nvr.example:1984"      # images ET direct par go2rtc, au lieu de l'API
 # streams = { jardin = "camera-jardin" }  # caméra Frigate → flux go2rtc, si les noms diffèrent
 # review = { host = "nvr.example", port = 8971, user = "moli" }  # le passé (frise, événements, clips, zones)
+# plate_wait_s = 15                     # délai de lecture d'une plaque avant « voiture inconnue »
+# plate_tolerance = 0                  # erreurs de lecture admises face à une plaque connue (0 : la même)
 ```
+
+- **Voitures et plaques** (Frigate avec `lpr`) : `last_car` (texte, par caméra) est le nom de la
+  dernière voiture de la maison reconnue, redit à chaque passage. `car_unknown` (par zone, nombre,
+  sémantique `Occupancy`) compte les voitures de la zone dont la plaque n'est pas connue : à mettre
+  dans l'alarme à la place de `car`, pour que les voitures de la maison passent. Plaques connues :
+  `lpr.known_plates` de Frigate, lues par `review` (lettres et chiffres seuls, la même plaque ;
+  `plate_tolerance` admet des erreurs de lecture, mais une plaque voisine passe alors pour une voiture
+  de la maison), ou le nom que Frigate donne (`tracked_object_update`, `type: lpr`, avec la tolérance
+  réglée dans Frigate). Une plaque ne prouve pas qui conduit : une plaque copiée passe, comme la
+  voiture de la maison conduite par un autre. Une voiture compte
+  après `plate_wait_s` sans plaque connue (lecture en 2 à 12 s ; une plaque jamais lue, de nuit ou
+  de dos, compte aussi, plus tard). Une voiture garée (`stationary`) ne compte pas ; une voiture
+  arrivée en roulant et arrêtée avant la lecture (camion au portail) compte quand même, 10 s. Les
+  zones connues, `car_unknown` vaut 0 (un capteur sans valeur passe pour muet dans l'alarme).
 
 - **go2rtc** (facultatif) : un go2rtc qui lit les mêmes caméras (celui de Frigate quand son port
   est ouvert, ou un autre). Images par `GET /api/frame.jpeg?src=<flux>` ; **direct** WebRTC joué
