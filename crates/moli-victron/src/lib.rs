@@ -855,6 +855,12 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                         tracing::debug!(instance = %ctx.instance(), topic = %publish.topic, "victron value not understood");
                         continue;
                     };
+                    if topic.key == "max_current" {
+                        match value.as_f64() {
+                            Some(max) => max_current.insert(entry.clone(), max),
+                            None => max_current.remove(&entry),
+                        };
+                    }
                     let k = known.entry(entry.clone()).or_default();
                     let id = ctx.device_id(&native_id(service, instance));
                     if !k.shown {
@@ -866,12 +872,6 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                         // Back after a cut (the network, the box restarting):
                         // without this, it stayed « unavailable » with fresh values.
                         ctx.set_availability(&id, true);
-                    }
-                    if topic.key == "max_current" {
-                        match value.as_f64() {
-                            Some(max) => max_current.insert(entry, max),
-                            None => max_current.remove(&entry),
-                        };
                     }
                     ctx.set_state(&id, topic.key, value);
                 }
