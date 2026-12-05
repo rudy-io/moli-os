@@ -7,7 +7,8 @@
 //! take the hub's path like any other (guard, quiet hours, journal) and the
 //! guard sees the rooms of its members ([`Device::members`]). Its points are
 //! the light points every member has and can be written (on/off, level,
-//! white, colour), encoded as its first member's are. Its state is the one
+//! white, colour), encoded as its first member's are, their ranges narrowed
+//! to what every member takes. Its state is the one
 //! Zigbee2MQTT publishes for the group.
 //!
 //! The topic of a group is the name found in `bridge/groups`, never a text
@@ -17,7 +18,7 @@
 
 use std::collections::HashSet;
 
-use moli_core::{Device, DeviceId, InstanceId};
+use moli_core::{Device, DeviceId, InstanceId, Kind, PointSpec};
 use serde::Deserialize;
 
 use crate::catalog::{Catalog, Entry};
@@ -69,6 +70,38 @@ impl Group {
     }
 }
 
+/// The point every member takes, as the first member's, its range narrowed
+/// to what they all take (a white too warm or too cold for one of them is
+/// not offered). `None`: their ranges do not meet.
+fn common(specs: &[&PointSpec]) -> Option<PointSpec> {
+    let mut point = (*specs.first()?).clone();
+    if let Kind::Numeric { min, max, .. } = &mut point.kind {
+        for spec in &specs[1..] {
+            if let Kind::Numeric {
+                min: other_min,
+                max: other_max,
+                ..
+            } = &spec.kind
+            {
+                *min = match (*min, *other_min) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
+                *max = match (*max, *other_max) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
+        }
+        if let (Some(min), Some(max)) = (*min, *max)
+            && min > max
+        {
+            return None;
+        }
+    }
+    Some(point)
+}
+
 /// A name Zigbee2MQTT routes as one plain topic level.
 fn plain(name: &str) -> bool {
     !name.trim().is_empty()
@@ -109,12 +142,13 @@ pub fn from_bridge_groups(
         let first = members[0];
         let points: Vec<_> = LOOKS
             .iter()
-            .filter(|key| {
-                members
+            .filter_map(|key| {
+                let specs: Option<Vec<&PointSpec>> = members
                     .iter()
-                    .all(|m| m.device.point(key).is_some_and(|p| p.access.write))
+                    .map(|m| m.device.point(key).filter(|p| p.access.write))
+                    .collect();
+                common(&specs?)
             })
-            .filter_map(|key| first.device.point(key).cloned())
             .collect();
         if points.is_empty() {
             tracing::debug!(group = g.id, "zigbee group without a common light point");
@@ -205,6 +239,42 @@ mod tests {
                 .iter()
                 .all(|g| !["Vide", "Inconnu", "salle/spots"].contains(&g.name.as_str()))
         );
+    }
+
+    fn white(min: f64, max: f64) -> PointSpec {
+        PointSpec {
+            key: "color_temp".into(),
+            label: "Color temp".into(),
+            kind: Kind::Numeric {
+                min: Some(min),
+                max: Some(max),
+                step: None,
+            },
+            access: moli_core::Access {
+                read: true,
+                write: true,
+            },
+            unit: None,
+            semantic: moli_core::Semantic::ColorTemp,
+        }
+    }
+
+    /// The group's whites are those every member takes, not the first's.
+    #[test]
+    fn the_whites_of_a_group_are_those_of_all_its_members() {
+        let (a, b) = (white(153.0, 500.0), white(250.0, 454.0));
+        let kind = common(&[&a, &b]).unwrap().kind;
+        assert_eq!(
+            kind,
+            Kind::Numeric {
+                min: Some(250.0),
+                max: Some(454.0),
+                step: None
+            }
+        );
+        // Ranges that do not meet: no white for the group.
+        assert!(common(&[&white(153.0, 200.0), &white(300.0, 500.0)]).is_none());
+        assert_eq!(common(&[&a]).unwrap(), a);
     }
 
     #[test]

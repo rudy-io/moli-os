@@ -27,8 +27,9 @@
 //! at once, instead of one per bulb. The state is still read bulb by bulb.
 //! The bulbs are given their orders one by one when the group is missing or
 //! does not answer, when its members are not exactly the bulbs (a bulb too
-//! many could light another room, one missing would stay off), or when the
-//! bulbs are not all given the same.
+//! many could light another room, one missing would stay off), when the
+//! bulbs are not all given the same, or when the group does not carry one
+//! of the settings (a colour, a white).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -579,20 +580,36 @@ fn through_group(
     Ok(first.clone())
 }
 
-/// A group whose members are not the bulbs is said once per fixture.
-fn warn_members_once(fixture: &Fixture) {
-    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// A group whose members are not the bulbs is said once per fixture and
+/// members: again when the group changes (a bulb added or taken out in
+/// Zigbee2MQTT), not at every order.
+fn warn_members_once(fixture: &Fixture, members: &[DeviceId]) {
+    static SAID: std::sync::Mutex<Vec<(String, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+    let mut held: Vec<String> = members.iter().map(ToString::to_string).collect();
+    held.sort();
     let mut said = SAID
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !said.contains(&fixture.id) {
-        said.push(fixture.id.clone());
-        tracing::warn!(
-            fixture = %fixture.id,
-            group = ?fixture.group,
-            "the group's members are not the fixture's bulbs: orders go bulb by bulb"
-        );
+    let entry = (fixture.id.clone(), held);
+    if said.contains(&entry) {
+        return;
     }
+    said.retain(|(id, _)| *id != fixture.id);
+    tracing::warn!(
+        fixture = %fixture.id,
+        group = ?fixture.group,
+        members = ?entry.1,
+        "the group's members are not the fixture's bulbs: orders go bulb by bulb"
+    );
+    said.push(entry);
+}
+
+/// The group's orders for these settings, or `None` when it does not carry
+/// one of them (a colour, a white): the bulbs then take them one by one, so
+/// that nothing is lost.
+fn group_orders(group: &str, keys: &Keys, settings: &[Setting]) -> Option<Vec<(PointId, Value)>> {
+    let list = orders(group, keys, settings);
+    (list.len() == settings.len()).then_some(list)
 }
 
 /// Gives the orders to the fixture's group when they can go through it.
@@ -610,14 +627,16 @@ async fn give_group(
     let settings = match through_group(&fixture.bulbs, group, plan) {
         Ok(settings) => settings,
         Err(NoGroup::Members) => {
-            warn_members_once(fixture);
+            if let Some(view) = &view {
+                warn_members_once(fixture, &view.device.members);
+            }
             return None;
         }
         Err(_) => return None,
     };
-    let keys = keys(&view?.device);
+    let list = group_orders(id.as_str(), &keys(&view?.device), &settings)?;
     let actor = actor(fixture);
-    for (point, value) in orders(id.as_str(), &keys, &settings) {
+    for (point, value) in list {
         if let Err(e) = hub
             .command(&point, value, Origin::System, Some(actor.clone()))
             .await
@@ -1190,6 +1209,30 @@ mod tests {
         assert_eq!(
             through_group(&bulbs, Some((&members, true)), &unlike),
             Err(NoGroup::Partial)
+        );
+    }
+
+    #[test]
+    fn a_setting_the_group_does_not_carry_goes_bulb_by_bulb() {
+        let keys = Keys {
+            on: Some(Switch {
+                key: "state".into(),
+                text: false,
+            }),
+            brightness: Some(("brightness".into(), 100.0)),
+            color_temp: None,
+            color: None,
+        };
+        let dim = [Setting::On(true), Setting::Brightness(40.0)];
+        assert_eq!(
+            group_orders("z2m:group-1", &keys, &dim).map(|l| l.len()),
+            Some(2)
+        );
+        let colour = [Setting::On(true), Setting::Color("#ff8800".into())];
+        assert_eq!(group_orders("z2m:group-1", &keys, &colour), None);
+        assert_eq!(
+            group_orders("z2m:group-1", &keys, &[Setting::ColorTemp(300.0)]),
+            None
         );
     }
 

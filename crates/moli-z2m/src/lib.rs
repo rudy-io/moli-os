@@ -539,6 +539,33 @@ fn on_command(
             .iter()
             .find(|g| g.device.id == command.device.id)
         {
+            // A member playing the flame: the order goes member by member,
+            // as each would take it (the flame stopped, or its level moved),
+            // or the next fade would undo it.
+            let members: Vec<&Entry> = group
+                .device
+                .members
+                .iter()
+                .filter_map(|m| catalog.by_id(m))
+                .collect();
+            if members.iter().any(|m| flames.contains_key(&m.device.id)) {
+                let mut result = Ok(());
+                for member in members {
+                    let sent = to_bulb(
+                        ctx,
+                        client,
+                        base,
+                        member,
+                        flames,
+                        &command.key,
+                        &command.value,
+                    );
+                    if result.is_ok() {
+                        result = sent;
+                    }
+                }
+                return command.reply(result);
+            }
             let payload = group.encode(&command.key, &command.value).to_string();
             let topic = format!("{base}/{}/set", group.name);
             tracing::debug!(%topic, %payload, "publish group command");
@@ -550,20 +577,42 @@ fn on_command(
         command.reply(Err("device no longer known to zigbee2mqtt".into()));
         return;
     };
+    let result = to_bulb(
+        ctx,
+        client,
+        base,
+        entry,
+        flames,
+        &command.key,
+        &command.value,
+    );
+    command.reply(result);
+}
+
+/// Publishes an order to one device, the flame (when it can play one)
+/// taking its part.
+fn to_bulb(
+    ctx: &DriverCtx,
+    client: &AsyncClient,
+    base: &str,
+    entry: &Entry,
+    flames: &mut Flames,
+    key: &str,
+    value: &Value,
+) -> Result<(), String> {
     let payload = if entry.flame {
-        match flame_order(ctx, entry, flames, &command.key, &command.value) {
+        match flame_order(ctx, entry, flames, key, value) {
             Some(payload) => payload.to_string(),
-            None => return command.reply(Ok(())),
+            None => return Ok(()),
         }
     } else {
-        entry.encode(&command.key, &command.value).to_string()
+        entry.encode(key, value).to_string()
     };
     let topic = format!("{base}/{}/set", entry.friendly_name);
     tracing::debug!(%topic, %payload, "publish command");
-    let result = client
+    client
         .try_publish(topic, QoS::AtLeastOnce, false, payload)
-        .map_err(|e| format!("mqtt publish failed: {e}"));
-    command.reply(result);
+        .map_err(|e| format!("mqtt publish failed: {e}"))
 }
 
 #[cfg(test)]
@@ -754,6 +803,133 @@ mod tests {
             );
             cancel.cancel();
         }
+    }
+
+    /// Takes the hub's orders as the driver does, and keeps what it would
+    /// publish (topic, payload), the broker never reached.
+    struct Rig(std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>);
+
+    impl Driver for Rig {
+        fn kind(&self) -> &'static str {
+            "z2m"
+        }
+
+        fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+            Box::pin(async move {
+                let config = toml_like("{}");
+                let (client, mut events) =
+                    AsyncClient::new(MqttOptions::new("rig", "localhost", 1883), 64);
+                let (mut catalog, mut flames) = (Catalog::default(), Flames::new());
+                let mut groups = Groups::default();
+                for publish in [
+                    message(
+                        "bridge/devices",
+                        include_str!(
+                            "../../../integrations/z2m/fixtures/bridge_devices_lights.json"
+                        ),
+                        true,
+                    ),
+                    message(
+                        "bridge/groups",
+                        include_str!("../../../integrations/z2m/fixtures/bridge_groups.json"),
+                        true,
+                    ),
+                ] {
+                    on_publish(
+                        ctx,
+                        &config,
+                        "zigbee2mqtt",
+                        &mut catalog,
+                        &mut groups,
+                        &mut flames,
+                        &publish,
+                    );
+                }
+                ctx.ready();
+                while let Some(command) = ctx.next_command().await {
+                    on_command(
+                        ctx,
+                        &client,
+                        "zigbee2mqtt",
+                        &catalog,
+                        &groups,
+                        &mut flames,
+                        command,
+                    );
+                    events.clean();
+                    let mut sent = self.0.lock().unwrap();
+                    for request in events.pending.drain(..) {
+                        if let rumqttc::Request::Publish(p) = request {
+                            sent.push((p.topic, String::from_utf8_lossy(&p.payload).into_owned()));
+                        }
+                    }
+                }
+                Ok(())
+            })
+        }
+    }
+
+    /// While a spot plays the flame, an order to its group goes spot by spot
+    /// (the flame stopped by it), or the next fade would undo it (#413).
+    #[tokio::test]
+    async fn a_group_order_goes_member_by_member_while_a_flame_plays() {
+        use moli_core::{Origin, PointId};
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hub = moli_runtime::Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        moli_runtime::spawn_driver(
+            &hub,
+            "z2m".into(),
+            std::sync::Arc::new(Rig(sent.clone())),
+            cancel.clone(),
+        );
+        for _ in 0..100 {
+            if hub.device(&DeviceId::from("z2m:group-1")).is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let topics = |sent: &std::sync::Mutex<Vec<(String, String)>>| -> Vec<String> {
+            sent.lock().unwrap().drain(..).map(|(t, _)| t).collect()
+        };
+        let order = |point: &str, value: Value| {
+            let hub = hub.clone();
+            let point = PointId::from(point.to_owned());
+            async move {
+                hub.command(&point, value, Origin::System, None)
+                    .await
+                    .unwrap();
+            }
+        };
+        // No flame: one message, to the group.
+        order("z2m:group-1/state", Value::Bool(true)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(topics(&sent), ["zigbee2mqtt/Spots cuisine/set"]);
+        // A spot plays the flame: switching the group off reaches each spot,
+        // and stops the flame.
+        order("z2m:0x00124b00000001a1/effect", Value::from(FLAME)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        topics(&sent);
+        order("z2m:group-1/state", Value::Bool(false)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(
+            topics(&sent),
+            [
+                "zigbee2mqtt/Spot 1/set",
+                "zigbee2mqtt/Spot 2/set",
+                "zigbee2mqtt/Spot 3/set"
+            ]
+        );
+        assert_eq!(
+            hub.state(&PointId::from("z2m:0x00124b00000001a1/effect".to_owned()))
+                .map(|s| s.value),
+            Some(Value::from(NO_EFFECT))
+        );
+        // The flame over, the group again.
+        order("z2m:group-1/state", Value::Bool(true)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(topics(&sent), ["zigbee2mqtt/Spots cuisine/set"]);
+        cancel.cancel();
     }
 
     /// Two identical presses in a row are two presses (#198). Real frames of an
