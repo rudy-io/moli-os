@@ -961,8 +961,8 @@ gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1
 | `list_automations` | aucun | `{automations:[{id, name, summary, enabled, approved, live, author}]}` | `live` = allumé **et** validé par une personne |
 | `get_automation` | `id` | `{fingerprint, automation, check, runs (5 dernières, étape par étape)}` | `unknown automation` |
 | `save_automation_draft` | `automation` : objet comme `get_automation` le renvoie (`name`, `mode`, `graph` ; `id` pour retravailler un existant ; `id` et `enabled` complétés par défaut) | `{id, fingerprint, status:"draft: a person must approve it in the dashboard", check}` ; avec une clé d'administration, `status` dit d'appeler `approve_automation` | toujours un **brouillon** d'auteur `agent`, clé d'administration ou non ; modifier la logique d'un automatisme validé lui fait perdre sa validation ; ne peut pas allumer |
-| `approve_automation` | `id`, `fingerprint` (obligatoire : la version vérifiée, de `get_automation`) | `{ok:true, id, fingerprint, live}` | **clé d'administration seulement** (§ 4.5), sinon `Refused: this needs a person in the Moli OS dashboard, or an admin key …` ; refusé si l'un de ses ordres demande le code à chaque fois (`… an admin key never typed it …`) ou va vers une serrure, une porte de garage ou un portail, sauf `[mcp.admin] openings = true` ; empreinte périmée : `this automation changed since you looked at it` ; journal au nom `<clé> (admin)`, notice à la maison ; refusé en maison démo |
-| `decide_request` | `id` (le `request` de `send_command`), `approve` (booléen) | `{ok:true, request, approved}` | **clé d'administration seulement** ; accepter un ordre qui demande le code à chaque fois, ou qui ouvre une serrure, un garage ou un portail (sauf `[mcp.admin] openings = true`), est refusé (le refuser reste possible) ; ordre accepté qui échoue : notice à la maison ; `unknown or already decided request`, `request expired` ; journal au nom `<clé> (admin)`, notice à la maison |
+| `approve_automation` | `id`, `fingerprint` (obligatoire : la version vérifiée, de `get_automation`) | `{ok:true, id, fingerprint, live}` | **clé d'administration seulement** (§ 4.5), sinon `Refused: this needs a person in the Moli OS dashboard, or an admin key …` ; refusé si l'un de ses ordres demande le code à chaque fois (`… an admin key never typed it …`), vise un point de `[guard] protected_points` ou un appareil d'une pièce de `[mcp.admin] person_only_rooms`, ou va vers une serrure, une porte de garage ou un portail, sauf `[mcp.admin] openings = true` ; empreinte périmée : `this automation changed since you looked at it` ; journal au nom `<clé> (admin)`, notice à la maison ; refusé en maison démo |
+| `decide_request` | `id` (le `request` de `send_command`), `approve` (booléen) | `{ok:true, request, approved}` | **clé d'administration seulement** ; accepter un ordre qui demande le code à chaque fois, sur un point de `[guard] protected_points` ou un appareil d'une pièce de `[mcp.admin] person_only_rooms`, ou qui ouvre une serrure, un garage ou un portail (sauf `[mcp.admin] openings = true`), est refusé (le refuser reste possible) ; ordre accepté qui échoue : notice à la maison ; `unknown or already decided request`, `request expired` ; journal au nom `<clé> (admin)`, notice à la maison |
 | `test_automation` | `id` | `Run` à blanc (chemin suivi, étape par étape) | conditions lues pour de vrai, rien n'agit, rien n'attend |
 | `pantry_overview` | aucun | `{items, products, offers, providers:[{info, settings}], threshold, basket\|null}` (fiche : `status` pending\|confirmed ; article : `basket`, le panier choisi qui l'achète, ou `null`) | tout le Cellier d'un coup ; brique absente : `Le Cellier n'est pas activé sur cette instance` |
 | `pantry_add_item` | `text`, `product?`, `qty?` (défaut 1), `actor?`, `on_behalf_of?` | l'article | canal `agent`, auteur `"{actor} (de la part de {on_behalf_of})"` ou `actor` seul (`agent` par défaut) ; redemander un besoin ouvert en augmente la quantité ; refusé en maison démo |
@@ -1057,6 +1057,17 @@ restent soumis à la validation. Code : `crates/moli-api/src/admin_key.rs`, `cal
   ```toml
   [mcp.admin]
   openings = true   # défaut false
+  ```
+- **Réservé à une personne, toujours** : les `[guard] protected_points` (la prise d'un
+  ordinateur…) et les appareils des pièces de `[mcp.admin] person_only_rooms` (défaut vide ; la
+  pièce de l'alarme), reconnues sur la pièce d'origine comme sur l'étiquette (et celles des
+  membres d'un groupe), comme la garde. La clé n'y accepte aucun ordre retenu et n'y valide
+  aucun automatisme dont un ordre (`set`, `from` compris, ou `toggle`) les vise ; refuser
+  reste permis. Une autre pièce protégée reste à la clé. Erreur `PersonOnly` (403 côté REST).
+
+  ```toml
+  [mcp.admin]
+  person_only_rooms = ["Sécurité"]  # défaut []
   ```
 - **Ce qu'elle n'ouvre pas** : elle n'ouvre aucune porte d'accès : `/mcp` reste réservé au foyer
   (le réseau de la maison, cette machine ; colonne `distant` = `non` dans `routes.txt`), un appel

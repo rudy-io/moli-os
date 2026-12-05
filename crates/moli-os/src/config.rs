@@ -123,6 +123,23 @@ pub struct McpAdminConfig {
     /// garage door or a gate. Off by default: a person approves those.
     #[serde(default)]
     pub openings: bool,
+    /// Rooms whose devices only a person orders (the alarm's room): the
+    /// admin agent may neither accept a held order nor approve an
+    /// automation that reaches one. `[guard] protected_points` are always a
+    /// person's for it.
+    #[serde(default)]
+    pub person_only_rooms: Vec<String>,
+}
+
+impl McpAdminConfig {
+    /// What the admin key may not decide, for the hub.
+    #[must_use]
+    pub fn limits(&self) -> moli_runtime::AdminLimits {
+        moli_runtime::AdminLimits {
+            openings: self.openings,
+            person_only_rooms: self.person_only_rooms.clone(),
+        }
+    }
 }
 
 impl McpConfig {
@@ -724,6 +741,10 @@ mod tests {
         let config: Config = toml::from_str("[mcp.admin]\nopenings = true\n").unwrap();
         assert!(config.mcp.admin.openings);
         assert!(toml::from_str::<Config>("[mcp.admin]\nopening = true\n").is_err());
+        assert!(config.mcp.admin.person_only_rooms.is_empty());
+        let config: Config =
+            toml::from_str("[mcp.admin]\nperson_only_rooms = [\"Sécurité\"]\n").unwrap();
+        assert_eq!(config.mcp.admin.limits().person_only_rooms, ["Sécurité"]);
     }
 
     #[test]

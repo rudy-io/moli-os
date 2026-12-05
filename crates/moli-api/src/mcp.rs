@@ -99,7 +99,7 @@ pub(crate) fn service(
     let automations = options.automations.clone();
     let pantry = options.pantry.clone();
     let demo = options.demo;
-    let admin_openings = options.mcp_admin_openings;
+    let admin_limits = options.mcp_admin.clone();
     // Host validation is done once, for every surface, by `guard`.
     let config = StreamableHttpServerConfig::default()
         .disable_allowed_hosts()
@@ -115,7 +115,7 @@ pub(crate) fn service(
                 automations: automations.clone(),
                 pantry: pantry.clone(),
                 demo,
-                admin_openings,
+                admin_limits: admin_limits.clone(),
                 tools: tools.clone(),
             })
         },
@@ -135,9 +135,8 @@ pub(crate) struct MoliMcp {
     /// A demo house: what would stay for the next visitors (names, drafts)
     /// is not for anyone to write.
     demo: bool,
-    /// `[mcp.admin] openings`: an admin key may approve opening a lock, a
-    /// garage door or a gate.
-    admin_openings: bool,
+    /// `[mcp.admin]`: what an admin key may not decide.
+    admin_limits: moli_runtime::AdminLimits,
     /// The tools this route offers (some switched off, see `service`).
     tools: ToolRouter<MoliMcp>,
 }
@@ -788,7 +787,7 @@ impl MoliMcp {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = true),
-        description = "Approve an automation and switch it on (admin key only: `Authorization: Bearer <key>`; without one a person approves it in the dashboard). Give the `fingerprint` of the version you checked (get_automation or save_automation_draft): another version in between is refused. Refused when one of its orders wants the house's code each time (disarming the alarm), or goes to a lock, a garage door or a gate (unless the house set `[mcp.admin] openings = true`): a person approves those. The house is told, and the journal names you."
+        description = "Approve an automation and switch it on (admin key only: `Authorization: Bearer <key>`; without one a person approves it in the dashboard). Give the `fingerprint` of the version you checked (get_automation or save_automation_draft): another version in between is refused. Refused when one of its orders wants the house's code each time (disarming the alarm), goes to a value the house keeps for a person (`[guard] protected_points`) or to a device in a room `[mcp.admin] person_only_rooms` names, or goes to a lock, a garage door or a gate (unless the house set `[mcp.admin] openings = true`): a person approves those. The house is told, and the journal names you."
     )]
     async fn approve_automation(
         &self,
@@ -806,7 +805,7 @@ impl MoliMcp {
         };
         let fingerprint = args.fingerprint;
         match autos
-            .approve_as_admin(&args.id, &fingerprint, &admin, self.admin_openings)
+            .approve_as_admin(&args.id, &fingerprint, &admin, &self.admin_limits)
             .await
         {
             Ok(a) => ok(&json!({
@@ -815,6 +814,9 @@ impl MoliMcp {
                 "fingerprint": fingerprint,
                 "live": a.is_live(),
             })),
+            Err(moli_automation::AutomationError::PersonOnly) => Ok(fail(
+                "Refused: one of its orders goes to a value the house keeps for a person ([guard] protected_points) or to a device in a room kept for people ([mcp.admin] person_only_rooms); a person approves it in the dashboard.",
+            )),
             Err(moli_automation::AutomationError::OpeningNeedsPerson) => Ok(fail(
                 "Refused: one of its orders goes to a lock, a garage door or a gate; a person approves it in the dashboard (or the house sets [mcp.admin] openings = true).",
             )),
@@ -831,7 +833,7 @@ impl MoliMcp {
             destructive_hint = true,
             open_world_hint = true
         ),
-        description = "Approve (the order runs now) or deny an order the guard held for a human (`request` in send_command's answer, or the dashboard's cards). Admin key only (`Authorization: Bearer <key>`). An order that wants the house's code each time, or that opens a lock, a garage door or a gate (unless the house set `[mcp.admin] openings = true`), stays a person's to approve; denying is always allowed. The house is told, and the journal names you."
+        description = "Approve (the order runs now) or deny an order the guard held for a human (`request` in send_command's answer, or the dashboard's cards). Admin key only (`Authorization: Bearer <key>`). An order that wants the house's code each time, on a value the house keeps for a person (`[guard] protected_points`), on a device in a room `[mcp.admin] person_only_rooms` names, or that opens a lock, a garage door or a gate (unless the house set `[mcp.admin] openings = true`), stays a person's to approve; denying is always allowed. The house is told, and the journal names you."
     )]
     async fn decide_request(
         &self,
@@ -845,7 +847,7 @@ impl MoliMcp {
         let who = moli_i18n::tr!("moteur.qui.admin_nomme", nom = admin);
         match self
             .hub
-            .resolve_approval_as_admin(args.id, args.approve, who.clone(), self.admin_openings)
+            .resolve_approval_as_admin(args.id, args.approve, who.clone(), &self.admin_limits)
             .await
         {
             Ok(()) => {
@@ -879,6 +881,9 @@ impl MoliMcp {
             }
             Err(moli_runtime::ApprovalError::CodeNeeded) => Ok(fail(
                 "Refused: this order wants the house's code each time; an admin key never typed it. A person approves it in the dashboard, with the code.",
+            )),
+            Err(moli_runtime::ApprovalError::PersonOnly) => Ok(fail(
+                "Refused: this order goes to a value the house keeps for a person ([guard] protected_points) or to a device in a room kept for people ([mcp.admin] person_only_rooms); a person approves it in the dashboard. You may deny it.",
             )),
             Err(moli_runtime::ApprovalError::OpeningNeedsPerson) => Ok(fail(
                 "Refused: this order opens a lock, a garage door or a gate; a person approves it in the dashboard (or the house sets [mcp.admin] openings = true). You may deny it.",

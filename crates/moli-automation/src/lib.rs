@@ -138,6 +138,11 @@ pub enum AutomationError {
     /// unless the house allows it (`[mcp.admin] openings`).
     #[error("{}", tr!("moteur.refus.ouverture"))]
     OpeningNeedsPerson,
+    /// One of its orders goes to a value the house keeps for a person
+    /// (`[guard] protected_points`) or to a device in a room `[mcp.admin]
+    /// person_only_rooms` names: an admin agent may not approve it.
+    #[error("{}", tr!("moteur.refus.personne_seule"))]
+    PersonOnly,
     #[error("cannot save: {0}")]
     Io(String),
 }
@@ -612,23 +617,22 @@ impl Automations {
     /// automation with an order that wants it each time is refused
     /// ([`AutomationError::CodeNeeded`]), a person approves it.
     ///
-    /// Nor, unless `openings` (`[mcp.admin] openings = true`), one with an
-    /// order to what opens the way into the house: an approved automation
-    /// passes the guard, so it would open what the admin key may not
-    /// ([`AutomationError::OpeningNeedsPerson`]).
+    /// Nor one with an order the admin key may not give itself (see
+    /// [`Hub::admin_refusal`]): an approved automation passes the guard, so
+    /// it would do what the key may not ([`AutomationError::PersonOnly`],
+    /// [`AutomationError::OpeningNeedsPerson`]).
     pub async fn approve_as_admin(
         &self,
         id: &str,
         fingerprint: &str,
         name: &str,
-        openings: bool,
+        limits: &moli_runtime::AdminLimits,
     ) -> Result<Automation, AutomationError> {
-        if !openings
-            && let Some(current) = self.get(id)
+        if let Some(current) = self.get(id)
             && current.fingerprint() == fingerprint
-            && self.reaches_an_opening(&current.graph)
+            && let Some(refusal) = self.admin_refusal(&current.graph, limits)
         {
-            return Err(AutomationError::OpeningNeedsPerson);
+            return Err(refusal);
         }
         let by = Actor {
             human: false,
@@ -692,26 +696,34 @@ impl Automations {
         Ok(a)
     }
 
-    /// Whether one of its orders (`set`, whatever its value, or `toggle`)
-    /// goes to a lock, a garage door or a gate (the guard's own reading of
-    /// a device: its points, its names).
+    /// Why an admin key may not approve this graph, if it may not: one of
+    /// its orders (`set`, whatever its value, `from` included, or `toggle`)
+    /// is one the key may not give (see [`Hub::admin_refusal`]); a value the
+    /// house keeps for a person first, then an opening.
     #[must_use]
-    pub fn reaches_an_opening(&self, graph: &Graph) -> bool {
+    pub fn admin_refusal(
+        &self,
+        graph: &Graph,
+        limits: &moli_runtime::AdminLimits,
+    ) -> Option<AutomationError> {
         let hub = &self.0.hub;
-        graph.nodes.iter().any(|node| {
-            let (Step::Set { point, .. } | Step::Toggle { point }) = &node.step else {
-                return false;
-            };
-            let Some((device, _)) = PointId::from(point.as_str()).split() else {
-                return false;
-            };
-            hub.describe(&device).is_some_and(|(found, label)| {
-                let names: Vec<&str> = std::iter::once(&*found.native_name)
-                    .chain(label.name.as_deref())
-                    .collect();
-                moli_runtime::opener(&names, &found.points) != moli_runtime::Opener::None
+        let refusals: Vec<moli_runtime::ApprovalError> = graph
+            .nodes
+            .iter()
+            .filter_map(|node| {
+                let (Step::Set { point, .. } | Step::Toggle { point }) = &node.step else {
+                    return None;
+                };
+                hub.admin_refusal(&PointId::from(point.as_str()), None, limits)
             })
-        })
+            .collect();
+        if refusals
+            .iter()
+            .any(|r| matches!(r, moli_runtime::ApprovalError::PersonOnly))
+        {
+            return Some(AutomationError::PersonOnly);
+        }
+        (!refusals.is_empty()).then_some(AutomationError::OpeningNeedsPerson)
     }
 
     /// Whether one of its orders wants the house's code each time: a `set`

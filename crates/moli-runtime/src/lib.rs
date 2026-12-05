@@ -30,9 +30,9 @@ pub mod voice_visual;
 pub use addresses::KnownAddress;
 pub use driver::{BoxFuture, CommandRequest, Driver, DriverCtx, MediaPublisher};
 pub use hub::{
-    ApprovalError, CONFIRM_WINDOW, CORE_NAMESPACE, CommandError, DeviceView, DriverView, Hub,
-    HubOptions, LabelError, LabelPatch, MAX_LABEL, MAX_PENDING, MAX_PENDING_PER_CALLER, MAX_SENDS,
-    Opener, Snapshot, opener,
+    AdminLimits, ApprovalError, CONFIRM_WINDOW, CORE_NAMESPACE, CommandError, DeviceView,
+    DriverView, Hub, HubOptions, LabelError, LabelPatch, MAX_LABEL, MAX_PENDING,
+    MAX_PENDING_PER_CALLER, MAX_SENDS, Opener, Snapshot, opener,
 };
 pub use private_state_handle::PrivateState;
 pub use secrets::{
