@@ -157,8 +157,10 @@ pub enum ReviewMedia {
     EventThumbnail(String),
     /// An event's clip (MP4).
     EventClip(String),
-    /// What was recorded between two times (MP4).
-    Recording { start: f64, end: f64 },
+    /// What was recorded between two times (MP4). `h264`: the browser
+    /// cannot play H.265, so a camera recording in it is converted, where
+    /// its NVR offers that (else the recording as it is).
+    Recording { start: f64, end: f64, h264: bool },
 }
 
 /// The NVR's answer, streamed (a clip can be large: never held in memory).
