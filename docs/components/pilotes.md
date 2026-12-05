@@ -1387,9 +1387,13 @@ kind = "frigate"
   certains navigateurs ne lisent pas. La page le teste (`canPlayType` de `hvc1`/`hev1`) et demande l'enregistrement avec `h264=true` ;
   pour une caméra de `cameras`, Moli le prend alors au convertisseur (`GET /<caméra>/<début>/<fin>.mp4`,
   MP4 fragmenté au fil de l'encodage : pas de longueur, pas d'avance dans le clip), sinon à Frigate
-  comme avant. Le convertisseur est dans `integrations/frigate/h264/` (`converter.py`, un exemple de
-  service compose) : à côté de Frigate, dans son image, VAAPI sinon processeur, deux conversions à
-  la fois, une heure au plus. HTTP sans mot de passe : son port pour Moli seul.
+  comme avant ; s'il est occupé ou en échec, l'enregistrement tel quel. Le convertisseur est dans
+  `integrations/frigate/h264/` (`converter.py`, un exemple de service compose) : à côté de Frigate,
+  dans son image, VAAPI sinon processeur (`nice`, deux fils), deux conversions à la fois, une heure
+  de vidéo au plus, 30 min de conversion au plus, un lecteur muet 30 s lâché. Il lit toutes les
+  caméras de Frigate : il ne répond qu'avec le **jeton** partagé (`H264_TOKEN` de son côté,
+  `moli-os secrets set <instance> h264_token` de celui de Moli ; sans jeton, il ne démarre pas et
+  Moli ne l'appelle pas). HTTP en clair : son port sur l'adresse du réseau de la maison seulement.
 
 - **go2rtc** (facultatif) : un go2rtc qui lit les mêmes caméras (celui de Frigate quand son port
   est ouvert, ou un autre). Images par `GET /api/frame.jpeg?src=<flux>` ; **direct** WebRTC joué
