@@ -58,3 +58,37 @@ No breaking API change: `Error` is `#[non_exhaustive]`, `OutcomeUnknown` is one
 more variant, and existing method signatures are unchanged. The only behaviour
 that changes is the ambiguous one: a deadline that elapses after the request was
 queued no longer presents itself as a plain failure.
+
+## The BLE link series (0004, 0005)
+
+Two more adaptations, for adding a Thread device through the Bluetooth of the
+screen showing Moli's interface. Unlike 0001–0003 they do not depend on the
+deadline-aware APIs: they apply to the vendored tree as it was before them
+(Moli `be12864`) once `crates/matter-ble` is restored verbatim from upstream
+`c59b61fdd7cf0b9cfcd3b1257cb87f336e59a48d` (last upstream change to that crate:
+`e42aa48`):
+
+```
+0004-matter-ble-sans-io.patch     chore(ble): keep only the sans-IO BTP core of matter-ble
+0005-commission-over-link.patch   feat(controller): commission over a caller-supplied message link
+```
+
+```sh
+git -C <upstream-checkout> archive c59b61fdd7cf0b9cfcd3b1257cb87f336e59a48d crates/matter-ble | tar -x
+git add -A && git commit -m "matter-ble exported verbatim from upstream c59b61f"
+git am MOLI-PATCHES/0004-matter-ble-sans-io.patch MOLI-PATCHES/0005-commission-over-link.patch
+```
+
+Checked when they were recorded:
+
+- `advert.rs`, `handshake.rs`, `session.rs` and `error.rs` are byte for byte the
+  upstream files; 0004 only removes `central.rs`, shortens `lib.rs`,
+  `README.md` and `Cargo.toml`, and lists the crate in the workspace.
+- `git am` of both patches on that base is clean, and the result is identical,
+  file by file, to the vendored tree here (Moli's `MOLI-*` files aside).
+- 0005 adds `link_commission.rs` with its two tests
+  (`messages_cross_the_link_whole`, `a_closed_link_is_a_broken_pipe`); the
+  BLE commissioning driver it calls is upstream's.
+
+Proposing them upstream is welcome but not required: 0004 is a trim, and 0005
+would need an upstream discussion about exposing a non-btleplug link.

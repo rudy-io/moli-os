@@ -25,9 +25,16 @@ upstream rustfmt configuration is retained.
 
 Only the crates in Moli's dependency graph are kept: `matter-codec`, `matter-cert`,
 `matter-crypto`, `matter-transport`, `matter-commissioning`, `matter-interaction`,
-`matter-clusters` and `matter-controller`. Removed from the export:
+`matter-clusters`, `matter-controller` and the sans-IO core of `matter-ble`
+(below). Removed from the export:
 
-- `crates/matter-ble`, `crates/matter-ota`, `crates/matter-bdx` and
+- `crates/matter-ble/src/central.rs` and its `central` feature (btleplug, libdbus
+  on Linux): `advert.rs`, `handshake.rs`, `session.rs` and `error.rs` are exported
+  verbatim from the base commit `c59b61fdd7cf0b9cfcd3b1257cb87f336e59a48d`,
+  with a shortened `lib.rs`/`README.md` and no
+  `bitflags` dependency (unused by these files). The trim is recorded as
+  [`MOLI-PATCHES/0004-matter-ble-sans-io.patch`](MOLI-PATCHES/README.md);
+- `crates/matter-ota`, `crates/matter-bdx` and
   `crates/integration-tests`, with their `[workspace] members` entries;
 - every `fuzz/`, `benches/` and `examples/` directory, i.e. the fuzzing corpora
   under `matter-codec` and `matter-commissioning`;
@@ -145,3 +152,16 @@ apply directly to upstream main as of 2026-11-15.
   `run_pase_with` and `commission` without a target are unchanged. Covered by
   `run_pase_for_installs_the_sleepy_peer_timing_on_the_session`; the loopback
   commissioning tests pass `commissionable_mrp: None`.
+
+- Commissioning over a caller-supplied link (`link_commission.rs`):
+  `MatterController::commission_over_link(code, network, link, label)` runs the
+  upstream BLE flow (`driver::commission_ble`: PASE and pre-operational stages
+  over the link, Thread/Wi-Fi provisioning, then CASE over IP) where the link is
+  a `MessageLink` of whole Matter messages instead of a local btleplug central.
+  Moli drives the BTP session itself and has the phone or browser showing the
+  interface relay its GATT writes and indications, so the server needs no
+  Bluetooth adapter. The spawn path mirrors `spawn_commission_ble` and reports
+  through the same `CommissionCompletion`. Covered by the link round-trip and
+  closed-link tests in `link_commission.rs`; the BLE driver itself is upstream's,
+  already covered by its PASE-over-BTP loopback tests before the trim.
+  Recorded as [`MOLI-PATCHES/0005-commission-over-link.patch`](MOLI-PATCHES/README.md).
