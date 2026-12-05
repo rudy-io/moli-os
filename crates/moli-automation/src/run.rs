@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use tokio_util::sync::CancellationToken;
 
-use crate::model::{Automation, Channel, DayNight, FromPoint, Op, Rule, Step, minutes_of};
+use crate::model::{
+    Automation, Channel, DayNight, FromPoint, Op, Rule, Step, minutes_of, templated,
+};
 use crate::{Automations, clock, decimal, fold, lock, store, yes_no};
 
 /// Steps per run: a graph is small; more means something is wrong.
@@ -264,10 +266,10 @@ async fn step(
             }
         }
         Step::Set { point, value } => {
-            // Words written to a point (an announcement on one speaker)
-            // take the same `{{…}}` as a message.
+            // Words a speaker says (an announcement on one speaker) take
+            // the same `{{…}}` as a message; nowhere else (model.rs).
             let resolved = match value {
-                Json::String(s) if s.contains("{{") => {
+                Json::String(s) if templated(point, value) => {
                     Ok(Value::Text(render(autos, s, ctx).into()))
                 }
                 other => resolve(hub, other),
