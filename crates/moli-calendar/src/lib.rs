@@ -6,15 +6,20 @@
 //!   here, with no network ([`holidays`]).
 //! - One device per calendar declared (`[[driver.options.calendar]]`): its
 //!   events come from an iCalendar file in the data folder ([`ics`]), put
-//!   there by hand (an export, the school calendar of a zone…). The file is
-//!   read again as soon as it changes. Points: `on` (an event today),
-//!   `event` (its name), `next`, `next_event` and `next_days`.
+//!   there by hand (an export, the school calendar of a zone…), or, for an
+//!   `online` calendar, fetched every [`FETCH_EVERY`] from its secret
+//!   iCalendar address (given in the dashboard, kept in the encrypted
+//!   store, never shown again) and written to that file. The file is read
+//!   again as soon as it changes. Points: `on` (an event today), `event`
+//!   (its name), `next`, `next_event` and `next_days`.
 //!
-//! Nothing leaves the house. The days change at midnight in `timezone`:
-//! the points are worked out again every minute.
+//! Nothing else leaves the house. The days change at midnight in
+//! `timezone`: the points are worked out again every minute.
 
+pub mod agenda;
 pub mod holidays;
 pub mod ics;
+pub mod online;
 pub mod upcoming;
 
 use std::collections::BTreeMap;
@@ -58,11 +63,43 @@ pub struct CalendarConfig {
     /// The device's id: lower case letters, digits, `_` and `-`.
     pub id: String,
     pub name: String,
-    /// The iCalendar file, in the data folder (`calendars/vacances.ics`).
-    pub file: String,
+    /// The iCalendar file, in the data folder (`calendars/vacances.ics`);
+    /// `calendars/<id>.ics` when not given.
+    #[serde(default)]
+    pub file: Option<String>,
     /// An event of this calendar makes the day quiet (`quiet_day`).
     #[serde(default)]
     pub quiet: bool,
+    /// Fetched from its secret iCalendar address (given in the dashboard)
+    /// into `file`, every [`FETCH_EVERY`].
+    #[serde(default)]
+    pub online: bool,
+    /// Its colour on the dashboard's calendar: `#rrggbb`.
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+impl CalendarConfig {
+    /// Its file in the data folder, as declared or by default.
+    #[must_use]
+    pub fn file_name(&self) -> String {
+        self.file
+            .clone()
+            .unwrap_or_else(|| format!("calendars/{}.ics", self.id))
+    }
+
+    /// The secret that holds an online calendar's address.
+    #[must_use]
+    pub fn url_secret(&self) -> String {
+        format!("url_{}", self.id)
+    }
+}
+
+/// An online calendar is fetched again this often.
+pub const FETCH_EVERY: Duration = Duration::from_secs(10 * 60);
+
+fn color_ok(color: &str) -> bool {
+    color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 #[derive(Debug)]
@@ -115,11 +152,30 @@ impl Calendar {
                 !calendar.name.trim().is_empty(),
                 "calendar {id:?}: a name is needed"
             );
+            if let Some(color) = &calendar.color {
+                anyhow::ensure!(
+                    color_ok(color),
+                    "calendar {id:?}: color {color:?} is written #rrggbb"
+                );
+            }
             files.push(
-                in_data(data_dir, &calendar.file).with_context(|| format!("calendar {id:?}"))?,
+                in_data(data_dir, &calendar.file_name())
+                    .with_context(|| format!("calendar {id:?}"))?,
             );
         }
         Ok(Self { config, files })
+    }
+
+    /// The calendars declared, in order.
+    #[must_use]
+    pub fn calendars(&self) -> &[CalendarConfig] {
+        &self.config.calendars
+    }
+
+    /// The house's time zone.
+    #[must_use]
+    pub fn timezone(&self) -> TimeZone {
+        TimeZone::get(&self.config.timezone).unwrap_or(TimeZone::UTC)
     }
 }
 
@@ -212,7 +268,11 @@ fn calendar_device(ctx: &DriverCtx, id: &DeviceId, calendar: &CalendarConfig) ->
         manufacturer: None,
         model: Some("Calendrier".into()),
         description: Some(
-            moli_i18n::tr!("pilotes.calendar.description", fichier = calendar.file).into(),
+            moli_i18n::tr!(
+                "pilotes.calendar.description",
+                fichier = calendar.file_name()
+            )
+            .into(),
         ),
         native_room: None,
         members: Vec::new(),
@@ -250,7 +310,7 @@ async fn refresh(
             loaded.problem = Some(moli_i18n::tr!(
                 "pilotes.calendar.fichier_absent",
                 nom = calendar.name,
-                fichier = calendar.file,
+                fichier = calendar.file_name(),
                 erreur = e
             ));
             loaded.read = None;
@@ -292,7 +352,7 @@ async fn refresh(
             loaded.problem = Some(moli_i18n::tr!(
                 "pilotes.calendar.fichier_illisible",
                 nom = calendar.name,
-                fichier = calendar.file,
+                fichier = calendar.file_name(),
                 erreur = format!("{e:#}")
             ));
             loaded.read = None;
@@ -380,11 +440,22 @@ async fn run(driver: &Calendar, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     }
     ctx.ready();
     let mut loaded: Vec<Loaded> = config.calendars.iter().map(|_| Loaded::default()).collect();
+    let mut fetched: Vec<online::Fetched> = config
+        .calendars
+        .iter()
+        .map(|_| online::Fetched::default())
+        .collect();
     let mut said = String::new();
     loop {
         let day = today();
         let mut problems: BTreeMap<usize, &str> = BTreeMap::new();
         for (i, calendar) in config.calendars.iter().enumerate() {
+            if calendar.online {
+                let url = ctx.secret(&calendar.url_secret());
+                fetched[i]
+                    .maybe_fetch(url.as_deref(), &driver.files[i], calendar, &instance)
+                    .await;
+            }
             refresh(&mut loaded[i], &driver.files[i], calendar, &tz, &instance).await;
             ctx.set_availability(&ids[i], loaded[i].events.is_some());
             if let Some(events) = &loaded[i].events {
@@ -392,7 +463,9 @@ async fn run(driver: &Calendar, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             }
         }
         for (i, state) in loaded.iter().enumerate() {
-            if let Some(problem) = &state.problem {
+            // An online calendar says first why it could not be fetched (its
+            // last copy, if any, is still read).
+            if let Some(problem) = fetched[i].problem.as_deref().or(state.problem.as_deref()) {
                 problems.insert(i, problem);
             }
         }
@@ -439,8 +512,10 @@ mod tests {
         CalendarConfig {
             id: id.into(),
             name: "Vacances scolaires".into(),
-            file: file.into(),
+            file: Some(file.into()),
             quiet: true,
+            online: false,
+            color: None,
         }
     }
 
@@ -477,6 +552,14 @@ mod tests {
                 "{wrong:?}"
             );
         }
+        let mut online = calendar("famille", "x.ics");
+        online.file = None;
+        let made = Calendar::new(config(vec![online.clone()]), data).unwrap();
+        assert_eq!(made.files, [PathBuf::from("/data/calendars/famille.ics")]);
+        online.color = Some("rouge".into());
+        assert!(Calendar::new(config(vec![online.clone()]), data).is_err());
+        online.color = Some("#E4572e".into());
+        assert!(Calendar::new(config(vec![online]), data).is_ok());
         let twice = config(vec![calendar("v", "a.ics"), calendar("v", "b.ics")]);
         assert!(Calendar::new(twice, data).is_err());
         let mut c = config(vec![]);

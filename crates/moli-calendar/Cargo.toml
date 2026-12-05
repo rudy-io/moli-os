@@ -1,6 +1,6 @@
 [package]
 name = "moli-calendar"
-description = "Moli OS driver for the days (weekend, French public holidays) and the house's iCalendar calendars."
+description = "Moli OS driver for the days (weekend, French public holidays) and the house's iCalendar calendars, local or online."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,8 +9,11 @@ rust-version.workspace = true
 [dependencies]
 moli-i18n.workspace = true
 anyhow.workspace = true
+http.workspace = true
+http-body-util.workspace = true
 jiff.workspace = true
 moli-core.workspace = true
+moli-net.workspace = true
 moli-runtime.workspace = true
 serde.workspace = true
 tokio.workspace = true

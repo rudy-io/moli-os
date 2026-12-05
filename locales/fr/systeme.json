@@ -644,5 +644,16 @@
   "systeme.calendrier.plus": "{nom} : seuls les {n} premiers événements sont affichés.",
   "systeme.calendrier.tout_voir": "Voir les douze mois",
   "systeme.calendrier.moins": "Voir moins",
-  "systeme.calendrier.erreur": "Le calendrier n'a pas pu être lu : {erreur}"
+  "systeme.calendrier.erreur": "Le calendrier n'a pas pu être lu : {erreur}",
+
+  "systeme.calendrier.adresse_donnee": "En ligne : adresse donnée, relue toutes les 10 minutes.",
+  "systeme.calendrier.adresse_absente": "En ligne : l'adresse secrète de cet agenda n'est pas encore donnée.",
+  "systeme.calendrier.donner": "Donner l'adresse",
+  "systeme.calendrier.remplacer": "Changer l'adresse",
+  "systeme.calendrier.adresse_label": "Adresse secrète au format iCal",
+  "systeme.calendrier.adresse_aide": "Google Agenda : Paramètres de l'agenda › Intégrer l'agenda › « Adresse secrète au format iCal ». iCloud : partager l'agenda en public et copier le lien (webcal://). Outlook : Publier un calendrier › lien ICS. Moli la garde chiffrée et ne la montre plus ; ton code est demandé.",
+  "systeme.calendrier.enregistrer": "Enregistrer",
+  "systeme.calendrier.adresse_titre": "Adresse de l'agenda « {nom} »",
+  "systeme.calendrier.adresse_gardee": "Adresse de « {nom} » gardée : l'agenda arrive dans la minute.",
+  "systeme.calendrier.adresse_erreur": "L'adresse n'a pas été gardée : {message}"
 }

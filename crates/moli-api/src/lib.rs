@@ -241,6 +241,11 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
         .route("/api/infra", get(rest::infra))
         .layer(Extension(rest::InfraFile(infra)))
         .route("/api/calendars", get(calendars::list))
+        .route(
+            "/api/calendars/online",
+            human_only(put(calendars::set_online), humans).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route("/api/agenda", get(calendars::agenda))
         .layer(Extension(calendars::Calendars(Arc::new(
             options.calendars.clone(),
         ))))

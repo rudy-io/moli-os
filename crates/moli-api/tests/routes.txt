@@ -31,6 +31,8 @@ PUT    /api/devices/{id}/visibility        foyer   oui   # origin ui (a person) 
 PUT    /api/bricks/{id}                    foyer   oui   # origin ui (a person) checked after the body
 GET    /api/infra                          foyer   non
 GET    /api/calendars                      foyer   oui   # the calendars' coming events, read only; not for a guest
+PUT    /api/calendars/online               humain  non   # an online calendar's secret address
+GET    /api/agenda                         foyer   oui   # some days of the calendars, for the calendar page; not for a guest
 GET    /api/plan                           foyer   oui
 PUT    /api/plan                           humain  oui
 POST   /api/plan/images                    humain  oui

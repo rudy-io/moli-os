@@ -437,5 +437,15 @@
   "commun.volet.reconnexion": "Connecting to Moli…",
   "commun.volet.commandes_de": "Controls for {label}",
   "commun.nav.chauffage": "Heating",
-  "commun.vanne.mode.marche": "On"
+  "commun.vanne.mode.marche": "On",
+
+  "commun.nav.calendrier": "Calendar",
+  "commun.theme_sheet.accueil_ecran": "This screen when idle",
+  "commun.theme_sheet.accueil_ecran_aide": "The page this screen opens on, and whether it goes back to it when nobody touches it. Handy for a screen on the wall.",
+  "commun.theme_sheet.page_ouverture": "This screen's home page",
+  "commun.theme_sheet.retour": "Go back to this page",
+  "commun.theme_sheet.retour_jamais": "Never",
+  "commun.theme_sheet.retour_min": "{n} min",
+  "commun.theme_sheet.retour_aide": "After {n} minutes without a touch, the screen goes back to its home page.",
+  "commun.theme_sheet.retour_aide_jamais": "The screen stays on the page where it was left."
 }

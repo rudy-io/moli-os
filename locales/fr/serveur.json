@@ -204,5 +204,8 @@
   "serveur.visibilite.indisponible": "Configuration du tableau de bord indisponible.",
   "serveur.visibilite.enregistrement_impossible": "Impossible d’enregistrer la visibilité.",
   "serveur.briques.identifiant_invalide": "Identifiant de brique invalide.",
-  "serveur.briques.enregistrement_impossible": "Impossible d’enregistrer le choix de la brique."
+  "serveur.briques.enregistrement_impossible": "Impossible d’enregistrer le choix de la brique.",
+
+  "serveur.calendrier.inconnu": "ce calendrier en ligne n'est pas déclaré dans la configuration",
+  "serveur.calendrier.adresse_invalide": "l'adresse doit commencer par https://, http:// ou webcal://"
 }

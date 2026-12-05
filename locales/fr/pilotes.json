@@ -1319,5 +1319,7 @@
   "pilotes.sonos.surround_right": "Arrière droite",
   "pilotes.sonos.trueplay_available": "Calibrage Trueplay disponible",
   "pilotes.sonos.trueplay_enabled": "Trueplay activé",
-  "pilotes.sonos.reglage_invalide": "Valeur de réglage Sonos invalide"
+  "pilotes.sonos.reglage_invalide": "Valeur de réglage Sonos invalide",
+  "pilotes.calendar.adresse_absente": "Calendrier « {nom} » : son adresse en ligne n'est pas encore donnée (Système › Calendrier)",
+  "pilotes.calendar.adresse_injoignable": "Calendrier « {nom} » : l'adresse en ligne ne répond pas ({erreur}) ; la dernière copie reste lue"
 }

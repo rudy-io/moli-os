@@ -204,5 +204,8 @@
   "serveur.visibilite.indisponible": "Dashboard configuration unavailable.",
   "serveur.visibilite.enregistrement_impossible": "Unable to save visibility.",
   "serveur.briques.identifiant_invalide": "Invalid brick identifier.",
-  "serveur.briques.enregistrement_impossible": "Unable to save the brick choice."
+  "serveur.briques.enregistrement_impossible": "Unable to save the brick choice.",
+
+  "serveur.calendrier.inconnu": "this online calendar is not declared in the configuration",
+  "serveur.calendrier.adresse_invalide": "the address must start with https://, http:// or webcal://"
 }
