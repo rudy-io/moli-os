@@ -19,7 +19,16 @@
 //! room = "Salon"
 //! bulbs = ["hue:…", "hue:…", "hue:…"]
 //! power = "tuya:…/switch_1"   # the relay that feeds them (optional)
+//! group = "z2m:group-1"       # a bridge group of exactly these bulbs (optional)
 //! ```
+//!
+//! With a `group` (a Zigbee2MQTT group, #396), an order every bulb takes
+//! alike goes to the group: one message the network carries to all of them
+//! at once, instead of one per bulb. The state is still read bulb by bulb.
+//! The bulbs are given their orders one by one when the group is missing or
+//! does not answer, when its members are not exactly the bulbs (a bulb too
+//! many could light another room, one missing would stay off), or when the
+//! bulbs are not all given the same.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -55,6 +64,10 @@ pub struct Fixture {
     /// The relay that feeds them (its on/off point, `device/key`).
     #[serde(default)]
     pub power: Option<String>,
+    /// A bridge group (device id, `z2m:group-<id>`) whose members are
+    /// exactly the bulbs: orders reach them all in one message.
+    #[serde(default)]
+    pub group: Option<String>,
 }
 
 impl Fixture {
@@ -70,6 +83,9 @@ impl Fixture {
             .collect();
         if let Some((device, _)) = self.power_point().as_ref().and_then(PointId::split) {
             out.push(device);
+        }
+        if let Some(group) = &self.group {
+            out.push(DeviceId::from(group.as_str()));
         }
         out
     }
@@ -123,6 +139,23 @@ pub fn check(fixtures: &[Fixture]) -> Result<(), String> {
             }
             if !taken.insert(power.clone()) {
                 return Err(format!("{power:?} feeds two fixtures"));
+            }
+        }
+        if let Some(group) = &f.group {
+            if !group.contains(':') || group.contains('/') {
+                return Err(format!(
+                    "fixture {:?}: group {group:?} is not a device id",
+                    f.id
+                ));
+            }
+            if f.bulbs.is_empty() {
+                return Err(format!(
+                    "fixture {:?}: a group needs the bulbs it holds",
+                    f.id
+                ));
+            }
+            if f.bulbs.contains(group) || !taken.insert(group.clone()) {
+                return Err(format!("{group:?} is a bulb, or in two fixtures"));
             }
         }
     }
@@ -502,14 +535,113 @@ fn actor(fixture: &Fixture) -> String {
     moli_i18n::tr!("pilotes.lights.acteur", name = fixture.name)
 }
 
-/// Gives the bulbs their orders, the bulbs side by side. Fine if one bulb
-/// obeyed entirely; otherwise the first error.
+/// Why the orders do not go through the fixture's group.
+#[derive(Debug, PartialEq)]
+enum NoGroup {
+    /// No group declared, or not known (yet), or not answering.
+    Absent,
+    /// Its members are not exactly the bulbs.
+    Members,
+    /// Not every bulb is given the same.
+    Partial,
+}
+
+/// The settings to give the fixture's group, when they can go through it:
+/// the group is there and answers (`group`: its members, whether it
+/// answers), its members are exactly the bulbs, and every bulb is given the
+/// same settings.
+fn through_group(
+    bulbs: &[String],
+    group: Option<(&[DeviceId], bool)>,
+    plan: &[(usize, Vec<Setting>)],
+) -> Result<Vec<Setting>, NoGroup> {
+    let Some((members, answers)) = group else {
+        return Err(NoGroup::Absent);
+    };
+    if !answers {
+        return Err(NoGroup::Absent);
+    }
+    let wanted: HashSet<&str> = bulbs.iter().map(String::as_str).collect();
+    let held: HashSet<&str> = members.iter().map(DeviceId::as_str).collect();
+    if wanted != held || members.len() != bulbs.len() {
+        return Err(NoGroup::Members);
+    }
+    let given: HashSet<usize> = plan.iter().map(|(i, _)| *i).collect();
+    let Some((_, first)) = plan.first() else {
+        return Err(NoGroup::Partial);
+    };
+    if given.len() != bulbs.len()
+        || plan.len() != bulbs.len()
+        || plan.iter().any(|(_, settings)| settings != first)
+    {
+        return Err(NoGroup::Partial);
+    }
+    Ok(first.clone())
+}
+
+/// A group whose members are not the bulbs is said once per fixture.
+fn warn_members_once(fixture: &Fixture) {
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !said.contains(&fixture.id) {
+        said.push(fixture.id.clone());
+        tracing::warn!(
+            fixture = %fixture.id,
+            group = ?fixture.group,
+            "the group's members are not the fixture's bulbs: orders go bulb by bulb"
+        );
+    }
+}
+
+/// Gives the orders to the fixture's group when they can go through it.
+/// `None`: they did not (the bulbs are to be given them one by one).
+async fn give_group(
+    hub: &Hub,
+    fixture: &Fixture,
+    plan: &[(usize, Vec<Setting>)],
+) -> Option<Result<(), String>> {
+    let id = DeviceId::from(fixture.group.as_deref()?);
+    let view = hub.device(&id);
+    let group = view
+        .as_ref()
+        .map(|v| (v.device.members.as_slice(), v.online != Some(false)));
+    let settings = match through_group(&fixture.bulbs, group, plan) {
+        Ok(settings) => settings,
+        Err(NoGroup::Members) => {
+            warn_members_once(fixture);
+            return None;
+        }
+        Err(_) => return None,
+    };
+    let keys = keys(&view?.device);
+    let actor = actor(fixture);
+    for (point, value) in orders(id.as_str(), &keys, &settings) {
+        if let Err(e) = hub
+            .command(&point, value, Origin::System, Some(actor.clone()))
+            .await
+        {
+            // The bulbs one by one, then.
+            tracing::warn!(fixture = %fixture.id, error = %e, "group order refused, bulb by bulb");
+            return None;
+        }
+    }
+    Some(Ok(()))
+}
+
+/// Gives the bulbs their orders: through the fixture's group when it can,
+/// else the bulbs side by side. Fine if one bulb obeyed entirely;
+/// otherwise the first error.
 async fn give(
     hub: &Hub,
     fixture: &Fixture,
     keyring: &[Keys],
     plan: Vec<(usize, Vec<Setting>)>,
 ) -> Result<(), String> {
+    if let Some(result) = give_group(hub, fixture, &plan).await {
+        return result;
+    }
     let actor = actor(fixture);
     let runs = plan.into_iter().map(|(i, settings)| {
         let list = orders(&fixture.bulbs[i], &keyring[i], &settings);
@@ -1006,6 +1138,61 @@ mod tests {
         assert_eq!(flip(2700.0), 370.0);
     }
 
+    fn ids(list: &[&str]) -> Vec<DeviceId> {
+        list.iter().map(|s| DeviceId::from(*s)).collect()
+    }
+
+    #[test]
+    fn the_group_takes_an_order_every_bulb_takes_alike() {
+        let bulbs: Vec<String> = vec!["z2m:a".into(), "z2m:b".into(), "z2m:c".into()];
+        let members = ids(&["z2m:c", "z2m:a", "z2m:b"]);
+        let alike: Vec<(usize, Vec<Setting>)> =
+            (0..3).map(|i| (i, vec![Setting::On(true)])).collect();
+        assert_eq!(
+            through_group(&bulbs, Some((&members, true)), &alike),
+            Ok(vec![Setting::On(true)])
+        );
+    }
+
+    #[test]
+    fn without_its_group_the_fixture_orders_bulb_by_bulb() {
+        let bulbs: Vec<String> = vec!["z2m:a".into(), "z2m:b".into()];
+        let alike: Vec<(usize, Vec<Setting>)> = (0..2)
+            .map(|i| (i, vec![Setting::Brightness(40.0)]))
+            .collect();
+        // Missing, or not answering.
+        assert_eq!(through_group(&bulbs, None, &alike), Err(NoGroup::Absent));
+        let members = ids(&["z2m:a", "z2m:b"]);
+        assert_eq!(
+            through_group(&bulbs, Some((&members, false)), &alike),
+            Err(NoGroup::Absent)
+        );
+        // A bulb too many (another room's), or one missing.
+        let more = ids(&["z2m:a", "z2m:b", "z2m:x"]);
+        assert_eq!(
+            through_group(&bulbs, Some((&more, true)), &alike),
+            Err(NoGroup::Members)
+        );
+        let fewer = ids(&["z2m:a"]);
+        assert_eq!(
+            through_group(&bulbs, Some((&fewer, true)), &alike),
+            Err(NoGroup::Members)
+        );
+        // Only the bulbs that answer, or not all given the same.
+        assert_eq!(
+            through_group(&bulbs, Some((&members, true)), &alike[..1]),
+            Err(NoGroup::Partial)
+        );
+        let unlike = vec![
+            (0, vec![Setting::Brightness(40.0)]),
+            (1, vec![Setting::On(true), Setting::Brightness(40.0)]),
+        ];
+        assert_eq!(
+            through_group(&bulbs, Some((&members, true)), &unlike),
+            Err(NoGroup::Partial)
+        );
+    }
+
     #[test]
     fn checks_the_declaration() {
         let parse = |text: &str| {
@@ -1033,6 +1220,20 @@ mod tests {
         );
         assert!(
             parse("[[fixture]]\nid = \"x\"\nname = \"X\"\npower = \"tuya:r/switch_1\"\n").is_ok()
+        );
+        let grouped = format!("{ok}group = \"z2m:group-1\"\n");
+        parse(&grouped).unwrap();
+        assert!(
+            parse(&grouped.replace("z2m:group-1", "z2m:group/1")).is_err(),
+            "a group is a device id"
+        );
+        assert!(
+            parse(&grouped.replace("z2m:group-1", "hue:a")).is_err(),
+            "a bulb is not the group"
+        );
+        assert!(
+            parse("[[fixture]]\nid = \"x\"\nname = \"X\"\npower = \"tuya:r/switch_1\"\ngroup = \"z2m:group-1\"\n").is_err(),
+            "a group needs bulbs"
         );
     }
 }

@@ -3,10 +3,13 @@
 //! Subscribes to `{base}/#`, maps `bridge/devices` to Moli devices, state
 //! messages to values and availability messages to online flags, and turns
 //! commands into `{friendly_name}/set` publications. Colour lamps also get
-//! a flame the driver plays itself ([`flame`]).
+//! a flame the driver plays itself ([`flame`]). Groups (`bridge/groups`)
+//! become devices `z2m:group-<id>` that take one order for all their
+//! members ([`groups`]).
 
 mod catalog;
 mod flame;
+mod groups;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -109,6 +112,8 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     let (client, mut events) = AsyncClient::new(options, 64);
     let base = config.base_topic.trim_end_matches('/');
     let mut catalog = Catalog::default();
+    // The groups (`bridge/groups`), rebuilt whenever groups or devices change.
+    let mut groups = Groups::default();
     // Devices already queued for a read during this run, and the queue
     // itself: reads are paced so they never crowd the MQTT channel or the
     // Zigbee network (and commands always find room).
@@ -135,7 +140,8 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                     ctx.ready();
                 }
                 Event::Incoming(Packet::Publish(publish)) => {
-                    let reloaded = on_publish(ctx, config, base, &mut catalog, &mut flames, &publish);
+                    let reloaded =
+                        on_publish(ctx, config, base, &mut catalog, &mut groups, &mut flames, &publish);
                     if reloaded {
                         queue_reads(base, &catalog, &mut read_done, &mut reads);
                         resume_flames(ctx, &catalog, &mut flames);
@@ -155,7 +161,9 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             },
             command = ctx.next_command() => match command {
                 Some(command) if !connected => command.reply(Err(UNREACHABLE.into())),
-                Some(command) => on_command(ctx, &client, base, &catalog, &mut flames, command),
+                Some(command) => {
+                    on_command(ctx, &client, base, &catalog, &groups, &mut flames, command);
+                }
                 None => return Ok(()),
             },
         }
@@ -168,6 +176,7 @@ fn on_publish(
     config: &Config,
     base: &str,
     catalog: &mut Catalog,
+    groups: &mut Groups,
     flames: &mut Flames,
     publish: &Publish,
 ) -> bool {
@@ -185,7 +194,8 @@ fn on_publish(
             &config.impulse_points,
         ) {
             Ok(fresh) => {
-                apply_catalog(ctx, catalog, fresh);
+                apply_catalog(ctx, catalog, groups, fresh);
+                refresh_groups(ctx, catalog, groups);
                 true
             }
             Err(e) => {
@@ -193,6 +203,11 @@ fn on_publish(
                 false
             }
         };
+    }
+    if rest == "bridge/groups" {
+        groups.raw = Some(publish.payload.to_vec());
+        refresh_groups(ctx, catalog, groups);
+        return false;
     }
     if rest.starts_with("bridge/") || is_request(rest) {
         return false;
@@ -209,6 +224,14 @@ fn on_publish(
         return false;
     }
     let Some(entry) = catalog.by_name(rest) else {
+        // A group's own state (Zigbee2MQTT computes it from its orders).
+        if let Some(group) = groups.list.iter().find(|g| g.name == rest)
+            && let Ok(serde_json::Value::Object(payload)) = serde_json::from_slice(&publish.payload)
+        {
+            for (key, value) in group.decode(&payload) {
+                ctx.set_state(&group.device.id, &key, value);
+            }
+        }
         return false;
     };
     if let Ok(serde_json::Value::Object(payload)) = serde_json::from_slice(&publish.payload) {
@@ -307,8 +330,13 @@ fn parse_online(payload: &[u8]) -> bool {
     ) == "online"
 }
 
-fn apply_catalog(ctx: &DriverCtx, current: &mut Catalog, fresh: Catalog) {
-    let keep: Vec<DeviceId> = fresh.entries().map(|e| e.device.id.clone()).collect();
+fn apply_catalog(ctx: &DriverCtx, current: &mut Catalog, groups: &Groups, fresh: Catalog) {
+    // The groups are kept here; `refresh_groups` follows with the new catalog.
+    let keep: Vec<DeviceId> = fresh
+        .entries()
+        .map(|e| e.device.id.clone())
+        .chain(groups.list.iter().map(|g| g.device.id.clone()))
+        .collect();
     for id in ctx.devices() {
         if !keep.contains(&id) {
             ctx.remove_device(&id);
@@ -319,6 +347,45 @@ fn apply_catalog(ctx: &DriverCtx, current: &mut Catalog, fresh: Catalog) {
     }
     tracing::info!(devices = fresh.len(), "zigbee catalog loaded");
     *current = fresh;
+}
+
+/// The groups of the bridge: the last `bridge/groups` payload, and the groups
+/// it gives with the devices known.
+#[derive(Default)]
+struct Groups {
+    raw: Option<Vec<u8>>,
+    list: Vec<groups::Group>,
+}
+
+/// Rebuilds the groups (devices `z2m:group-<id>`) from the last
+/// `bridge/groups`, against the devices known now.
+fn refresh_groups(ctx: &DriverCtx, catalog: &Catalog, groups: &mut Groups) {
+    let Some(raw) = &groups.raw else {
+        return;
+    };
+    if catalog.is_empty() {
+        return;
+    }
+    let fresh = match groups::from_bridge_groups(ctx.instance(), raw, catalog) {
+        Ok(fresh) => fresh,
+        Err(e) => {
+            tracing::warn!(error = %e, "invalid bridge/groups payload");
+            return;
+        }
+    };
+    for old in &groups.list {
+        if !fresh.iter().any(|g| g.device.id == old.device.id) {
+            ctx.remove_device(&old.device.id);
+        }
+    }
+    for group in &fresh {
+        ctx.upsert_device(group.device.clone());
+        ctx.set_availability(&group.device.id, true);
+    }
+    if !fresh.is_empty() {
+        tracing::info!(groups = fresh.len(), "zigbee groups loaded");
+    }
+    groups.list = fresh;
 }
 
 /// The lamps playing the flame: the flame, and when its next fade is due.
@@ -461,10 +528,25 @@ fn on_command(
     client: &AsyncClient,
     base: &str,
     catalog: &Catalog,
+    groups: &Groups,
     flames: &mut Flames,
     command: CommandRequest,
 ) {
     let Some(entry) = catalog.by_id(&command.device.id) else {
+        // A group: one order, carried to all its members by the network.
+        if let Some(group) = groups
+            .list
+            .iter()
+            .find(|g| g.device.id == command.device.id)
+        {
+            let payload = group.encode(&command.key, &command.value).to_string();
+            let topic = format!("{base}/{}/set", group.name);
+            tracing::debug!(%topic, %payload, "publish group command");
+            let result = client
+                .try_publish(topic, QoS::AtLeastOnce, false, payload)
+                .map_err(|e| format!("mqtt publish failed: {e}"));
+            return command.reply(result);
+        }
         command.reply(Err("device no longer known to zigbee2mqtt".into()));
         return;
     };
@@ -544,6 +626,7 @@ mod tests {
             Box::pin(async move {
                 let config = toml_like("{}");
                 let (mut catalog, mut flames) = (Catalog::default(), Flames::new());
+                let mut groups = Groups::default();
                 ctx.ready();
                 for publish in &self.0 {
                     on_publish(
@@ -551,6 +634,7 @@ mod tests {
                         &config,
                         "zigbee2mqtt",
                         &mut catalog,
+                        &mut groups,
                         &mut flames,
                         publish,
                     );
@@ -617,6 +701,59 @@ mod tests {
         }
         cancel.cancel();
         out
+    }
+
+    /// `bridge/groups` before or after `bridge/devices`: the kitchen spots'
+    /// group becomes a device with its members, and its own state is read.
+    #[tokio::test]
+    async fn a_group_becomes_a_device_whatever_the_order() {
+        for groups_first in [true, false] {
+            let hub = moli_runtime::Hub::new(moli_runtime::HubOptions::default()).unwrap();
+            let devices = message(
+                "bridge/devices",
+                include_str!("../../../integrations/z2m/fixtures/bridge_devices_lights.json"),
+                true,
+            );
+            let groups = message(
+                "bridge/groups",
+                include_str!("../../../integrations/z2m/fixtures/bridge_groups.json"),
+                true,
+            );
+            let mut all = if groups_first {
+                vec![groups, devices]
+            } else {
+                vec![devices, groups]
+            };
+            all.push(message(
+                "Spots cuisine",
+                r#"{"state":"ON","brightness":127}"#,
+                false,
+            ));
+            let cancel = tokio_util::sync::CancellationToken::new();
+            moli_runtime::spawn_driver(
+                &hub,
+                "z2m".into(),
+                std::sync::Arc::new(Replay(all)),
+                cancel.clone(),
+            );
+            let id = DeviceId::from("z2m:group-1");
+            let mut view = None;
+            for _ in 0..30 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                view = hub.device(&id).filter(|v| v.state.contains_key("state"));
+                if view.is_some() {
+                    break;
+                }
+            }
+            let view = view.expect("the group's device, with its state");
+            assert_eq!(view.device.members.len(), 3, "groups first: {groups_first}");
+            assert_eq!(view.state["state"].value, Value::Bool(true));
+            assert!(
+                hub.device(&DeviceId::from("z2m:group-4")).is_none(),
+                "a path is no group"
+            );
+            cancel.cancel();
+        }
     }
 
     /// Two identical presses in a row are two presses (#198). Real frames of an
