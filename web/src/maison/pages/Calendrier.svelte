@@ -782,7 +782,18 @@
     cursor: pointer;
   }
 
-  .ev.over {
+  /* Over: faded, but opaque, so overlapping ones do not show through. */
+  .ev.over,
+  .ev.pill.over {
+    background: color-mix(in srgb, var(--c) 11%, var(--surface));
+    color: var(--ink-3);
+  }
+
+  .ev.over .hour {
+    color: var(--ink-3);
+  }
+
+  .ev.over .who {
     opacity: 0.5;
   }
 
