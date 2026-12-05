@@ -34,7 +34,9 @@ pub struct Config {
     #[serde(default)]
     pub username: Option<String>,
     /// Name of the environment variable holding the password (never the
-    /// password itself).
+    /// password itself). Without it, the vault's `password` for this
+    /// instance, if any: nothing secret in the environment, where a
+    /// deployment tool printing the compose configuration would show it.
     #[serde(default)]
     pub password_env: Option<String>,
     #[serde(default)]
@@ -78,6 +80,18 @@ impl Driver for Z2m {
     }
 }
 
+/// The vault's name for the MQTT password (`moli-os secrets set <instance> password`).
+const PASSWORD: &str = "password";
+
+/// The MQTT password: the variable `password_env` names, else the vault's
+/// (`vault` is only asked then), else none.
+fn password(config: &Config, vault: impl FnOnce() -> Option<String>) -> anyhow::Result<String> {
+    match &config.password_env {
+        Some(var) => std::env::var(var).with_context(|| format!("env var {var} not set")),
+        None => Ok(vault().unwrap_or_default()),
+    }
+}
+
 async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     let client_id = config
         .client_id
@@ -88,10 +102,7 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     // `bridge/devices` grows with the network; the default 10 KiB is too small.
     options.set_max_packet_size(4 * 1024 * 1024, 256 * 1024);
     if let Some(username) = &config.username {
-        let password = match &config.password_env {
-            Some(var) => std::env::var(var).with_context(|| format!("env var {var} not set"))?,
-            None => String::new(),
-        };
+        let password = password(config, || ctx.secret(PASSWORD))?;
         options.set_credentials(username, password);
     }
 
@@ -476,6 +487,22 @@ fn on_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_password_comes_from_the_variable_else_the_vault() {
+        let config = |env: Option<&str>| -> Config {
+            serde_json::from_value(serde_json::json!({ "password_env": env })).unwrap()
+        };
+        // No variable named: the vault's, or none.
+        assert_eq!(
+            password(&config(None), || Some("coffre".into())).unwrap(),
+            "coffre"
+        );
+        assert_eq!(password(&config(None), || None).unwrap(), "");
+        // A variable named but missing is an error, never the vault behind it.
+        let missing = config(Some("MOLI_Z2M_TEST_ABSENT"));
+        assert!(password(&missing, || Some("coffre".into())).is_err());
+    }
 
     #[test]
     fn availability_formats() {
