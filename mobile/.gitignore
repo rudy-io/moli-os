@@ -8,3 +8,10 @@ dist/
 house.json
 # Android's Firebase file for notifications (one per publisher).
 google-services.json
+# Signing keys and their passwords (eas credentials), and Play's service account.
+credentials.json
+*.jks
+*.keystore
+*.pepk
+*.zip
+play-service-account*.json

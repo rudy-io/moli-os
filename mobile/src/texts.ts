@@ -33,7 +33,13 @@ const fr = {
   locationTitle: "Moli et ta position",
   locationText:
     "Pour savoir quand tu arrives à la maison ou que tu en pars, même appli fermée, Moli a besoin de ta position. Elle n'est envoyée qu'à ton Moli, chez toi. Choisis « Toujours » à la deuxième question.",
+  locationTextPlay:
+    "Moli utilise ta position quand l'appli est ouverte, pour savoir si tu es à la maison. Elle n'est envoyée qu'à ton Moli, chez toi.",
   later: "Plus tard",
+  alertTitle: "Moli s'ouvre quand l'alarme sonne",
+  alertText:
+    "Quand l'alarme se déclenche, Moli peut s'ouvrir toute seule, même téléphone verrouillé, comme un appel. Android demande ton accord : active « Notifications plein écran » pour Moli.",
+  alertAllow: "Autoriser",
   continue: "Continuer",
   phone: "Téléphone",
   fingerprintKeep: "Retenir le code de la maison",
@@ -50,6 +56,8 @@ const fr = {
     "Android demande d'autoriser Moli à installer ses propres mises à jour. Active « Autoriser cette source », puis reviens dans Moli.",
   updateDownloading: "Téléchargement de la mise à jour…",
   updateFailed: "La mise à jour n'a pas pu s'installer. Réessaie plus tard.",
+  updatePlayText: "Une nouvelle version de l'appli est disponible sur Google Play. La mettre à jour maintenant ?",
+  updatePlayInstall: "Mettre à jour",
   googleFailed: "La connexion avec Google n'a pas abouti. Réessaie, ou choisis le code par e-mail.",
 };
 
@@ -83,7 +91,13 @@ const en: typeof fr = {
   locationTitle: "Moli and your location",
   locationText:
     "To know when you arrive home or leave, even with the app closed, Moli needs your location. It is only sent to your own Moli, at home. Choose “Always” at the second question.",
+  locationTextPlay:
+    "Moli uses your location while the app is open, to know whether you are home. It is only sent to your own Moli, at home.",
   later: "Later",
+  alertTitle: "Moli opens when the alarm goes off",
+  alertText:
+    "When the alarm goes off, Moli can open by itself, even on a locked phone, like a call. Android asks for your consent: turn on « Full screen notifications » for Moli.",
+  alertAllow: "Allow",
   continue: "Continue",
   phone: "Phone",
   fingerprintKeep: "Remember the house code",
@@ -100,6 +114,8 @@ const en: typeof fr = {
     "Android asks to let Moli install its own updates. Turn on “Allow from this source”, then come back to Moli.",
   updateDownloading: "Downloading the update…",
   updateFailed: "The update could not be installed. Try again later.",
+  updatePlayText: "A new version of the app is available on Google Play. Update it now?",
+  updatePlayInstall: "Update",
   googleFailed: "Signing in with Google did not work. Try again, or choose the e-mail code.",
 };
 
