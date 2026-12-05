@@ -23,6 +23,7 @@ import { declineOffer, fingerprintReady, forgetPin, keepPin, offerDeclined, pinK
 import { t } from "./src/texts";
 import { Welcome } from "./src/Welcome";
 import { useWall, WALL_WATCH, wallAvailable, type WallState } from "./src/wall";
+import { bleAvailable, useBle, type BleEvent } from "./src/ble";
 import { MoliApp } from "./modules/moli-app";
 import { useUpdates } from "./src/update";
 import { googleSignIn, handoffAvailable, isGoogleSignIn } from "./src/handoff";
@@ -204,6 +205,14 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
     );
   }, []);
   const wall = useWall(tellWall);
+  // The phone's Bluetooth relayed for Matter pairing (src/ble.ts): each step
+  // of the device told to the page as a `moli-native-ble` event.
+  const tellBle = useCallback((event: BleEvent) => {
+    webRef.current?.injectJavaScript(
+      `window.dispatchEvent(new CustomEvent('moli-native-ble', { detail: ${JSON.stringify(event)} })); true;`,
+    );
+  }, []);
+  const ble = useBle(tellBle);
   // The app's own updates, from the house (src/update.ts).
   const updates = useUpdates(base);
   // Known only to the bridge injected in the main frame: on Android every
@@ -234,7 +243,8 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
       `rememberPin: function (pin) { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'pin-remember', pin: String(pin), k: ${JSON.stringify(nonce)} })); }, ` +
       `offerPin: function (pin) { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'pin-offer', pin: String(pin), k: ${JSON.stringify(nonce)} })); }, ` +
       `forgetPin: function () { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'pin-forget', k: ${JSON.stringify(nonce)} })); }, ` +
-      `wall: ${wallAvailable}, ` +
+      `wall: ${wallAvailable}, ble: ${bleAvailable}, ` +
+      `bleSend: function (type, extra) { window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, extra || {}, { type: 'ble-' + type, k: ${JSON.stringify(nonce)} }))); }, ` +
       `appVersion: ${JSON.stringify(appVersion())}, appUpdate: null, ` +
       `updateApp: function () { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'app-update', k: ${JSON.stringify(nonce)} })); }, ` +
       `wallSend: function (type, extra) { window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, extra || {}, { type: 'wall-' + type, k: ${JSON.stringify(nonce)} }))); } }; true;`,
@@ -435,6 +445,17 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
       if (fromHouse && (msg as { k?: unknown }).k === nonce) await wall.onMessage(msg as Parameters<typeof wall.onMessage>[0]);
       return;
     }
+    // Bluetooth for Matter pairing: only the house's own pages may use it.
+    if (msg.type?.startsWith("ble-")) {
+      let fromHouse = false;
+      try {
+        fromHouse = new URL(e.nativeEvent.url).host === new URL(base).host;
+      } catch {
+        fromHouse = false;
+      }
+      if (fromHouse && (msg as { k?: unknown }).k === nonce) await ble.onMessage(msg as Parameters<typeof ble.onMessage>[0]);
+      return;
+    }
     if (msg.type === "theme" && typeof (msg as { bg?: unknown }).bg === "string") {
       const bg = (msg as { bg: string }).bg;
       const rgb = bg.match(/\d+(\.\d+)?/g)?.slice(0, 3).map(Number) ?? [22, 21, 18];
@@ -496,7 +517,7 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
       // Not signed in yet, or refused: try again on the next page.
       pairingAsked.current = false;
     }
-  }, [base, askLeave, wall.onMessage, nonce]);
+  }, [base, askLeave, wall.onMessage, ble.onMessage, nonce]);
 
   const startLocation = useCallback(async () => {
     setAskLocation(false);
