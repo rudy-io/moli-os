@@ -1,6 +1,6 @@
 <script>
-  import { home, hub, value, since } from '../lib/home.svelte.js';
-  import { isAlarm } from '../lib/alarm.js';
+  import { home, hub, value } from '../lib/home.svelte.js';
+  import { isAlarm, goingsOff } from '../lib/alarm.js';
   import { wallSend } from '../lib/native-wall.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
@@ -26,8 +26,15 @@
   const state = $derived(alarm ? value(alarm.id, 'state') : null);
   const mode = $derived(alarm ? value(alarm.id, 'mode') : null);
   const cause = $derived(alarm ? value(alarm.id, 'cause') : null);
-  // When the alarm went off: one popup per time, not again once closed.
-  const went = $derived(alarm && state === 'triggered' ? since(alarm.id, 'state') : null);
+  // Which going-off this is: one popup per passage to `triggered`, not again
+  // once closed. Not the state's timestamp: it moves on each time the driver
+  // reads the same value again, and the closed popup would open again.
+  const countGoingOff = goingsOff();
+  const goneOff = $derived(countGoingOff(state));
+  const went = $derived.by(() => {
+    const n = goneOff; // read always: the count must see every state
+    return state === 'triggered' ? n : null;
+  });
 
   const AUTO_CLOSE_MS = 60_000;
   const AWAKE_EVERY_MS = 30_000;
