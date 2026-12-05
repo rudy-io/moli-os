@@ -1,0 +1,19 @@
+# Moli au mur : réglages de l'écran. Pris en compte au prochain démarrage
+# (luminosité : dans les 5 minutes).
+
+# L'adresse de Moli sur le réseau de la maison. install.sh l'écrit.
+MOLI_URL=http://moli.local:8790
+
+# Le navigateur (chromium, ou chromium-browser sur les anciennes versions). install.sh l'écrit.
+BROWSER=chromium
+
+# Sens de l'écran : normal, 90, 180 ou 270 (portrait : 90 ou 270).
+ROTATION=normal
+
+# Luminosité de l'écran (0 à 100), réglée par le câble HDMI (DDC/CI). L'écran ne s'éteint
+# jamais : un écran éteint ne se rallume pas toujours au toucher.
+DAY_BRIGHTNESS=80
+NIGHT_BRIGHTNESS=5
+# Heures du jour, au format HH:MM, le début avant la fin.
+DAY_START=07:00
+NIGHT_START=22:00

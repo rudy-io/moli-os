@@ -1,0 +1,25 @@
+#!/bin/sh
+# Règle la luminosité de l'écran selon l'heure (/etc/moli-mur.conf), par DDC/CI.
+# Lancé toutes les 5 minutes par moli-mur-light.timer ; n'écrit à l'écran que si la valeur
+# change. Un écran qui ne parle pas DDC/CI : le journal le dit, rien d'autre ne bouge.
+set -eu
+# shellcheck source=moli-mur.conf.example
+. /etc/moli-mur.conf
+
+now=$(date +%H%M)
+day=$(printf '%s' "${DAY_START:-07:00}" | tr -d :)
+night=$(printf '%s' "${NIGHT_START:-22:00}" | tr -d :)
+if [ "$now" -ge "$day" ] && [ "$now" -lt "$night" ]; then
+  want=${DAY_BRIGHTNESS:-80}
+else
+  want=${NIGHT_BRIGHTNESS:-5}
+fi
+
+last=/run/moli-mur-light
+[ "$(cat "$last" 2>/dev/null)" = "$want" ] && exit 0
+if ddcutil --noverify setvcp 10 "$want"; then
+  echo "$want" >"$last"
+  echo "luminosité : $want"
+else
+  echo "l'écran ne répond pas en DDC/CI (luminosité laissée telle quelle)" >&2
+fi
