@@ -818,8 +818,10 @@
   }
 
   /* The calendar fills a wall screen, whatever its width. */
+  /* The calendar fills the screen: no room kept below for scrolling. */
   .content.wide {
     max-width: none;
+    padding-bottom: 24px;
   }
 
   .content {

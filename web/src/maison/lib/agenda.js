@@ -155,3 +155,62 @@ export function readHiddenCalendars(saved) {
     return new Set();
   }
 }
+
+/** Minutes since midnight of `HH:MM`. */
+export const minutes = (hour) => Number(hour.slice(0, 2)) * 60 + Number(hour.slice(3, 5));
+
+/** A day's timed events as `{ ...event, from, to }` in minutes: from its
+ *  start that day (midnight when it began before) to its end that day
+ *  (midnight when it goes on); at least half an hour, to stay readable. */
+export function timed(list) {
+  return list
+    .filter((e) => !e.all_day)
+    .map((e) => {
+      const from = e.hour ? minutes(e.hour) : 0;
+      const end = e.endHour ? minutes(e.endHour) : 24 * 60;
+      return { ...e, from, to: Math.min(24 * 60, Math.max(end, from + 30)) };
+    });
+}
+
+/** Events that overlap put side by side: each gets `lane` (0, 1…) and
+ *  `lanes`, how many lanes its group of overlapping events needs. */
+export function lanes(list) {
+  const out = [];
+  let group = [];
+  let ends = [];
+  let groupEnd = -1;
+  const close = () => {
+    for (const e of group) e.lanes = ends.length;
+    group = [];
+    ends = [];
+    groupEnd = -1;
+  };
+  for (const e of [...list].sort((a, b) => a.from - b.from || b.to - a.to)) {
+    if (group.length && e.from >= groupEnd) close();
+    let lane = ends.findIndex((end) => end <= e.from);
+    if (lane < 0) {
+      lane = ends.length;
+      ends.push(e.to);
+    } else {
+      ends[lane] = e.to;
+    }
+    const placed = { ...e, lane, lanes: 1 };
+    group.push(placed);
+    out.push(placed);
+    groupEnd = Math.max(groupEnd, e.to);
+  }
+  close();
+  return out;
+}
+
+/** The hours a day's timeline shows: 8:00 to 20:00, widened to what it
+ *  holds, in whole hours. */
+export function hoursShown(list) {
+  let first = 8 * 60;
+  let last = 20 * 60;
+  for (const e of list) {
+    first = Math.min(first, Math.floor(e.from / 60) * 60);
+    last = Math.max(last, Math.ceil(e.to / 60) * 60);
+  }
+  return { first, last: Math.min(last, 24 * 60) };
+}

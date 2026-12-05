@@ -76,3 +76,21 @@ test('the hidden calendars read whatever was saved', () => {
   assert.deepEqual([...readHiddenCalendars('pas du json')], []);
   assert.deepEqual([...readHiddenCalendars(null)], []);
 });
+
+test('the day\'s timeline: overlapping events side by side, hours widened to fit', async () => {
+  const { timed, lanes, hoursShown } = await import('./agenda.js');
+  const list = timed([
+    { name: 'A', all_day: false, hour: '09:00', endHour: '10:00' },
+    { name: 'B', all_day: false, hour: '09:30', endHour: '11:00' },
+    { name: 'C', all_day: false, hour: '10:00', endHour: '10:15' },
+    { name: 'D', all_day: false, hour: '12:00', endHour: '13:00' },
+    { name: 'Nuit', all_day: false, hour: null, endHour: '02:00' },
+    { name: 'Jour', all_day: true },
+  ]);
+  assert.deepEqual(list.map((e) => [e.name, e.from, e.to]), [['A', 540, 600], ['B', 570, 660], ['C', 600, 630], ['D', 720, 780], ['Nuit', 0, 120]]);
+  const laid = Object.fromEntries(lanes(list).map((e) => [e.name, [e.lane, e.lanes]]));
+  // C starts when A ends: it takes A's lane back.
+  assert.deepEqual(laid, { Nuit: [0, 1], A: [0, 2], B: [1, 2], C: [0, 2], D: [0, 1] });
+  assert.deepEqual(hoursShown(list), { first: 0, last: 1200 });
+  assert.deepEqual(hoursShown(timed([{ all_day: false, hour: '21:30', endHour: '23:10' }])), { first: 480, last: 1440 });
+});
