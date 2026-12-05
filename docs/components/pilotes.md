@@ -2117,6 +2117,22 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
   `src/model.rs` (fixtures fictives de `integrations/engie/fixtures/`), `src/lib.rs` (heures de
   départ, jours et mois dans le fuseau du compte).
 
+## `victron` : Victron Energy, par le MQTT local d'un GX (`crates/moli-victron`)
+
+- **Couvre** : un appareil par service du GX (Cerbo GX, Venus OS) : batterie, régulateur
+  solaire, onduleur-chargeur, borne EVCS, compteur réseau, onduleur PV, système, réglages ESS.
+- **Protocole** : le broker MQTT du GX (« MQTT on LAN »), `N/<portail>/…` en lecture,
+  keepalive toutes les 30 s, écritures sur `W/…` relues une par une. Le GX qui revient après
+  une coupure rend ses appareils disponibles.
+- **Écritures** (toutes `control` : l'ordre d'un agent attend un humain ; le tableau de bord et
+  un automatisme validé écrivent tout de suite ; `[[guard.code_each_time]]` pour le code à chaque
+  fois) : borne (charge autorisée, mode, courant 6 à 32 A par ampère, jamais au-dessus de son
+  `MaxCurrent`) ; charge minimale de l'ESS (10 à 100 %, par 5). Mode de l'onduleur en lecture
+  seule. Jamais une protection.
+- **Réseau** : MQTT en clair, sans mot de passe ni TLS ; instances numériques, 64 appareils au
+  plus ; `portal_id` en lettres et chiffres.
+- **Configuration** et détails : `integrations/victron/README.md`.
+
 ## `vicare` : pompes à chaleur et chaudières Viessmann (`crates/moli-vicare`)
 
 - **Couvre** : un appareil Viessmann relié par sa passerelle Wi-Fi (Vitoconnect) : la PAC
