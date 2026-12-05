@@ -216,7 +216,12 @@ pub(crate) fn session_from(status: u16, body: &[u8], now: u64) -> Result<Session
     } else {
         &json
     };
-    if matches!(status, 401 | 403) || json["error"] == "invalid_grant" {
+    // Refused (a 4xx: the grant, the client, the request): only a new
+    // sign-in helps, asking again would be refused forever. Too many
+    // requests (429), a timeout (408) or the server down (5xx) pass: tried
+    // again later, the session kept.
+    let refused = (400..500).contains(&status) && !matches!(status, 408 | 429);
+    if refused || json["error"] == "invalid_grant" {
         return Err(Failure::Refused);
     }
     if !(200..300).contains(&status) {
@@ -327,6 +332,13 @@ mod tests {
             Err(Failure::Refused)
         ));
         assert!(matches!(session_from(500, b"", 0), Err(Failure::Other(_))));
+        // Any other refusal asks for a sign-in; a busy server does not.
+        assert!(matches!(
+            session_from(400, br#"{"error":"invalid_request"}"#, 0),
+            Err(Failure::Refused)
+        ));
+        assert!(matches!(session_from(429, b"", 0), Err(Failure::Other(_))));
+        assert!(matches!(session_from(503, b"", 0), Err(Failure::Other(_))));
         assert_eq!(
             format!("{:?}", session_from(200, plain, 0).unwrap()),
             "Session { refresh: true, expires: 3600, .. }"

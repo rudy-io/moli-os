@@ -310,10 +310,12 @@ async fn sign_in(ctx: &mut DriverCtx, account: &DeviceId) -> anyhow::Result<Opti
         };
         match pending.session(&code).await {
             Ok(session) => {
-                let Ok(text) = serde_json::to_string(&session) else {
-                    continue;
+                let filed = match serde_json::to_string(&session) {
+                    Ok(text) => ctx.store_secret(SESSION, &text).await.map_err(|e| e.to_string()),
+                    Err(e) => Err(e.to_string()),
                 };
-                if let Err(e) = ctx.store_secret(SESSION, &text).await {
+                // Never an order left without an answer.
+                if let Err(e) = filed {
                     command.reply(Err(moli_i18n::tr!("pilotes.navimow.coffre", why = e)));
                     continue;
                 }

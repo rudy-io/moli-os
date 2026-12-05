@@ -20,6 +20,12 @@
 - **Lu toutes les 30 s** (`poll_secs`), et 4 s après un ordre. Le MQTT temps réel de Navimow n'est pas
   encore utilisé (l'intégration officielle retombe elle aussi sur cette relève quand il se tait).
 - Pas de position ni de zones : l'API publique ne les donne pas pour les modèles sans LiDAR (i105).
+- **Liste des tondeuses lue à la connexion** : une tondeuse ajoutée au compte apparaît au prochain
+  redémarrage de Moli (ou du pilote).
+- **Jeton** : renouvelé seul avant son échéance. Un refus de Navimow (`invalid_grant`, ou toute
+  réponse 4xx hors 408 et 429) demande une nouvelle connexion depuis Système ; un serveur occupé ou
+  en panne (429, 5xx, injoignable) est réessayé après 30 s, l'écart doublé chaque fois jusqu'à 15 min,
+  sans perdre la session.
 - `fixtures/` : réponses reconstituées d'après le SDK officiel et le schéma de Google, comparées à un vrai
   compte (i105, novembre 2026) : même forme.
 - Essayé sur une i105 depuis le 20 novembre 2026 : connexion, jeton renouvelé seul pendant plus de deux

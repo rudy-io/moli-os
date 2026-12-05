@@ -2,8 +2,9 @@
 id = "navimow"
 name = "Segway Navimow : tondeuses robots (état, batterie, tondre, pause, retour à la base)"
 brands = ["Segway", "Navimow"]
-# Built from the official Home Assistant integration's API; a real account not yet read: see the README.
-models = ["Navimow i105 (attendu)"]
+# Built from the official Home Assistant integration's API; tried on a real account (i105) since
+# 2026-11-20: see the README.
+models = ["Navimow i105"]
 transport = "https"
 driver = "navimow"
 crate = "moli-navimow"
