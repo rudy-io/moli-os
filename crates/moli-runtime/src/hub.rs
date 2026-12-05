@@ -554,7 +554,7 @@ struct Journal {
 /// identity) is never written down: the order itself is.
 fn journaled(point: &PointId, value: Value) -> Value {
     match point.split() {
-        Some((_, "sign_in")) => Value::Null,
+        Some((_, SIGN_IN)) => Value::Null,
         _ => value,
     }
 }
