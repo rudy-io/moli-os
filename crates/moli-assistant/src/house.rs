@@ -349,6 +349,9 @@ fn static_points_of(view: &DeviceView) -> Vec<String> {
                 Kind::Text if p.access.write && *p.label != *p.key => {
                     let _ = write!(text, " «{}»", one_line(&p.label));
                 }
+                _ if order(p) => {
+                    let _ = write!(text, " «{}»", one_line(&p.label));
+                }
                 _ => {
                     if let Some(unit) = &unit {
                         let _ = write!(text, " {unit}");
@@ -382,6 +385,17 @@ pub(crate) fn resolve_point(written: &str, devices: &[DeviceView]) -> PointId {
 }
 
 const MAX_POINTS: usize = 8;
+
+/// An order to a machine (`Semantic::Control`, on/off): its key alone does not
+/// say what it does in the house's words. A mower's `dock` is « Retour à la
+/// base »: without it, « rentre à la station » became `mow=false`, the mower
+/// stopped where it was (2026-12-04).
+fn order(p: &moli_core::PointSpec) -> bool {
+    p.access.write
+        && p.semantic == moli_core::Semantic::Control
+        && matches!(p.kind, Kind::Binary)
+        && *p.label != *p.key
+}
 const MAX_CHOICES: usize = 30;
 
 /// Values the model never reads, whatever the device: where someone is to
@@ -556,6 +570,9 @@ fn points_of(view: &DeviceView, reader: Reader) -> Vec<String> {
                     Kind::Text if *p.label != *p.key => {
                         let _ = write!(text, " «{}»", p.label);
                     }
+                    _ if order(p) => {
+                        let _ = write!(text, " «{}»", one_line(&p.label));
+                    }
                     _ => {}
                 }
             }
@@ -708,6 +725,32 @@ mod tests {
             unit,
             semantic: moli_core::Semantic::Other,
         }
+    }
+
+    #[test]
+    fn an_order_to_a_machine_says_what_it_does() {
+        let order = |key: &str, label: &str| moli_core::PointSpec {
+            label: label.into(),
+            semantic: moli_core::Semantic::Control,
+            ..spec(key, Kind::Binary, true, None)
+        };
+        let mower = named(
+            "navimow:m",
+            "Tondeuse",
+            "Salon",
+            vec![
+                order("mow", "Tondre"),
+                order("dock", "Retour à la base"),
+                spec("state", Kind::Binary, true, None),
+            ],
+        );
+        let line = static_points_of(&mower).join(", ");
+        assert_eq!(line, "mow✎ «Tondre», dock✎ «Retour à la base», state✎");
+        let line = points_of(&mower, Reader::Chat).join(", ");
+        assert!(
+            line.starts_with("mow✎=? «Tondre», dock✎=? «Retour à la base», state✎=?"),
+            "{line}"
+        );
     }
 
     fn named(id: &str, name: &str, room: &str, points: Vec<moli_core::PointSpec>) -> DeviceView {
