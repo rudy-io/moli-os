@@ -545,9 +545,13 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
             source={{ uri: base }}
             style={styles.web}
             applicationNameForUserAgent="MoliNative"
-            // A tablet Moli runs: its page can be inspected over adb (a link
-            // that died with no trace, 2026-11-25). Never on a phone.
-            webviewDebuggingEnabled={MoliApp?.isOwner?.() ?? false}
+            // The page inspected over adb: in development, or on a wall tablet
+            // of a build that asked for it (MOLI_WEBVIEW_DEBUG=1, app.config.js).
+            // Never on a phone; off by default (a cable gets the session).
+            webviewDebuggingEnabled={
+              __DEV__ ||
+              (Constants.expoConfig?.extra?.webviewDebug === true && (MoliApp?.isOwner?.() ?? false))
+            }
             injectedJavaScriptBeforeContentLoaded={bridge}
             injectedJavaScript={THEME_WATCH + WALL_WATCH}
             allowsBackForwardNavigationGestures

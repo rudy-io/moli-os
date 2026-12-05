@@ -27,7 +27,7 @@ export function appVersion(): string {
     const v = MoliApp?.versionName();
     if (v) return v;
   } catch {}
-  return Constants.expoConfig?.version ?? "";
+  return Constants.expoConfig?.android?.version ?? Constants.expoConfig?.version ?? "";
 }
 
 /** Play's screen for the update; false when nothing is there. */

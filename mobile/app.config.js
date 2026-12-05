@@ -53,7 +53,6 @@ module.exports = ({ config }) => {
   const google = process.env.GOOGLE_SERVICES_JSON ?? (fs.existsSync(local) ? local : null);
   return {
     ...config,
-    version: `1.0.${code}`,
     ...(house.owner && { owner: house.owner }),
     ...(play && { plugins: playPlugins(config.plugins ?? []) }),
     ios: {
@@ -64,6 +63,8 @@ module.exports = ({ config }) => {
     android: {
       ...config.android,
       versionCode: code,
+      // Android only: iOS keeps its own version.
+      version: `1.0.${code}`,
       ...(play && {
         permissions: (config.android?.permissions ?? []).filter((p) => !PLAY_BLOCKED.includes(p)),
         blockedPermissions: PLAY_BLOCKED,
@@ -81,6 +82,10 @@ module.exports = ({ config }) => {
       // sign-in page in front of the house).
       allowedSuffixes: house.allowedSuffixes ?? [],
       variant: play ? "play" : "direct",
+      // MOLI_WEBVIEW_DEBUG=1: a wall tablet's page can be inspected over adb.
+      // Off by default: whoever plugs a laptop into the tablet would get its
+      // session, and the house with it.
+      webviewDebug: process.env.MOLI_WEBVIEW_DEBUG === "1",
       ...(house.easProjectId && { eas: { projectId: house.easProjectId } }),
     },
   };

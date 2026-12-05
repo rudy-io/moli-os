@@ -36,8 +36,7 @@
       },
       "env": {
         "MOLI_VARIANT": "play"
-      },
-      "environment": "preview"
+      }
     }
   },
   "submit": {
