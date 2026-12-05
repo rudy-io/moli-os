@@ -239,6 +239,7 @@
   "commun.piece.label_eteindre": "{name}: all off",
   "commun.piece.regler": "Adjust",
   "commun.piece.regler_nom": "Adjust {name}",
+  "commun.piece.intensite_de": "{name} light levels",
   "commun.piece.coupee": "No power",
   "commun.piece.injoignable": "Unreachable",
   "commun.piece.lecture_en_cours": "Playing",
