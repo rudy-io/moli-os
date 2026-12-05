@@ -30,6 +30,7 @@ before(async () => {
   components.NasCard = (await vite.ssrLoadModule('/src/maison/ui/infra/NasCard.svelte')).default;
   components.Pieces = (await vite.ssrLoadModule('/src/maison/pages/Pieces.svelte')).default;
   components.Salon = (await vite.ssrLoadModule('/src/maison/pages/Salon.svelte')).default;
+  components.Accueil = (await vite.ssrLoadModule('/src/maison/pages/Accueil.svelte')).default;
   components.SecurityPanel = (await vite.ssrLoadModule('/src/maison/ui/SecurityPanel.svelte')).default;
   components.Dehors = (await vite.ssrLoadModule('/src/maison/pages/Dehors.svelte')).default;
   components.Chauffage = (await vite.ssrLoadModule('/src/maison/pages/Chauffage.svelte')).default;
@@ -1352,6 +1353,45 @@ test('the living room drives an Android TV: apps come from the TV, Molotov inclu
   assert.doesNotMatch(html, />Arte</, 'not a favourite yet');
   assert.match(html, /Voir toutes les applis/, 'every listed app is one click away');
   assert.match(html, /Molotov/, 'the app on screen is named from the list');
+});
+
+test('the Accueil’s remote card says what the TV shows, its picture in the screen', () => {
+  const id = 'cast:tv-salon';
+  const tv = (state) => ({
+    [id]: {
+      id, native_name: 'TV', model: 'Chromecast', label: { room: 'Salon' }, online: true, members: [],
+      points: [
+        point('power', { type: 'binary' }, false, 'on_off'),
+        point('media_title', { type: 'text' }, false),
+        point('media_app', { type: 'text' }, false),
+        point('media_image', { type: 'text' }, false),
+        point('media_state', { type: 'text' }, false),
+      ],
+      state: Object.fromEntries(Object.entries(state).map(([k, v]) => [k, { value: v }])),
+    },
+  });
+  home.home.config = { salon: { tv: id } };
+  const present = home.home.present;
+  home.home.present = ['salon'];
+  hub.devices = tv({ power: true, media_title: 'Stranger Things', media_app: 'Netflix', media_image: 'https://images.example/poster.jpg', media_state: 'playing' });
+  let html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /Netflix · Stranger Things/);
+  assert.match(html, /<img src="https:\/\/images\.example\/poster\.jpg"[^>]*referrerpolicy="no-referrer"/);
+  assert.doesNotMatch(html, /La télé est allumée/);
+  // Paused: said, and the picture dims.
+  hub.devices = tv({ power: true, media_title: 'Stranger Things', media_app: 'Netflix', media_state: 'paused' });
+  html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /Netflix · Stranger Things · en pause/);
+  assert.match(html, /class="screen[^"]*paused/);
+  // Nothing said of what it shows: as before.
+  hub.devices = tv({ power: true });
+  assert.match(render(components.Accueil, { props: {} }).body, /La télé est allumée/);
+  // Off: no picture, whatever Cast last said.
+  hub.devices = tv({ power: false, media_title: 'Stranger Things', media_image: 'https://images.example/poster.jpg' });
+  html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /La télé est en veille/);
+  assert.doesNotMatch(html, /poster\.jpg/);
+  home.home.present = present;
 });
 
 test('a plug that measures its draw says it on its pad, only while on', () => {
