@@ -463,8 +463,14 @@ mod tests {
         assert!(templated("alexa:salon/announce", &words));
         assert!(templated("alexa:salon/say", &words));
         // Moli's AI text never becomes an assistant's order, nor a mode.
-        assert!(!templated("alexa:salon/command", &serde_json::json!("{{texte}}")));
-        assert!(!templated("alarme:maison/mode", &serde_json::json!("{{texte}}")));
+        assert!(!templated(
+            "alexa:salon/command",
+            &serde_json::json!("{{texte}}")
+        ));
+        assert!(!templated(
+            "alarme:maison/mode",
+            &serde_json::json!("{{texte}}")
+        ));
         assert!(!templated("alexa:salon/say", &serde_json::json!("Bonjour")));
         // Known before it runs: a constant, or a `{{` left as written.
         assert_eq!(known_value("alexa:salon/say", &words), None);
