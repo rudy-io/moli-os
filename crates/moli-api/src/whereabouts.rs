@@ -135,10 +135,25 @@ impl Whereabouts {
             .filter(|d| d.kind == "phones")
             .map(|d| d.instance.as_str().to_owned())
             .collect();
+        // The phones still paired, by their device. Not « online »: the
+        // driver stopping or restarting puts every phone offline for a while.
+        let paired: Option<HashSet<moli_core::DeviceId>> = self.phones.as_ref().map(|gate| {
+            let list = gate.list();
+            snapshot
+                .drivers
+                .iter()
+                .filter(|d| d.kind == "phones")
+                .flat_map(|d| {
+                    list.iter()
+                        .map(|p| moli_core::DeviceId::new(&d.instance, &p.id))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        });
         for view in snapshot.devices {
-            // A phone removed (or the driver's own leftovers): its last
-            // word is no one's whereabouts any more.
-            if !instances.contains(view.device.instance.as_str()) || view.online == Some(false) {
+            if !instances.contains(view.device.instance.as_str())
+                || !still_paired(&view.device.id, paired.as_ref())
+            {
                 continue;
             }
             let Some(person) = view.state.get("person").and_then(|s| match &s.value {
@@ -349,6 +364,15 @@ fn opt_num(v: Option<f64>) -> Value {
     v.map_or(Value::Null, Value::Float)
 }
 
+/// A phone removed (its device left in the hub, offline): its last word is
+/// no one's whereabouts any more. Without the pairing side, every phone.
+fn still_paired(
+    device: &moli_core::DeviceId,
+    paired: Option<&HashSet<moli_core::DeviceId>>,
+) -> bool {
+    paired.is_none_or(|p| p.contains(device))
+}
+
 impl Whereabouts {
     /// The « since » the hub kept for this person, if it was for `zone`.
     fn kept_since(&self, id: &moli_core::DeviceId, zone: Option<&str>) -> Option<u64> {
@@ -491,6 +515,18 @@ mod tests {
             radius,
             icon: None,
         }
+    }
+
+    #[test]
+    fn a_removed_phone_no_longer_counts_a_stopped_driver_s_do() {
+        let instance = moli_core::InstanceId::from("telephones");
+        let kept = moli_core::DeviceId::new(&instance, "p1");
+        let removed = moli_core::DeviceId::new(&instance, "p2");
+        let paired: HashSet<_> = [kept.clone()].into_iter().collect();
+        // Online or not (the driver restarting): still paired, still counts.
+        assert!(still_paired(&kept, Some(&paired)));
+        assert!(!still_paired(&removed, Some(&paired)));
+        assert!(still_paired(&removed, None));
     }
 
     #[test]
