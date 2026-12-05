@@ -554,9 +554,8 @@ pub fn split_topic<'a>(portal: &str, topic: &'a str) -> Option<(&'a str, &'a str
         .strip_prefix('/')?;
     let (service, rest) = rest.split_once('/')?;
     let (instance, path) = rest.split_once('/')?;
-    let numeric = !instance.is_empty()
-        && instance.len() <= 6
-        && instance.bytes().all(|b| b.is_ascii_digit());
+    let numeric =
+        !instance.is_empty() && instance.len() <= 6 && instance.bytes().all(|b| b.is_ascii_digit());
     (!service.is_empty() && numeric && !path.is_empty()).then_some((service, instance, path))
 }
 
@@ -964,7 +963,10 @@ mod tests {
         assert_eq!(split_topic(PORTAL, "W/aabbccddee01/battery/512/Soc"), None);
         // Instances are numbers: a made-up one never becomes a device.
         assert_eq!(split_topic(PORTAL, "N/aabbccddee01/battery/x1/Soc"), None);
-        assert_eq!(split_topic(PORTAL, "N/aabbccddee01/battery/1234567/Soc"), None);
+        assert_eq!(
+            split_topic(PORTAL, "N/aabbccddee01/battery/1234567/Soc"),
+            None
+        );
     }
 
     #[test]
