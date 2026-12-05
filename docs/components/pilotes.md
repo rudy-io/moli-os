@@ -2105,9 +2105,13 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 - **Protocole** : le broker MQTT du GX (« MQTT on LAN »), `N/<portail>/…` en lecture,
   keepalive toutes les 30 s, écritures sur `W/…` relues une par une. Le GX qui revient après
   une coupure rend ses appareils disponibles.
-- **Écritures** (toutes `control` : un agent, l'assistant ou un automatisme attend un humain) :
-  mode de l'onduleur ; borne (charge autorisée, mode, courant 6 à 32 A) ; charge minimale de
-  l'ESS (10 à 100 %). Jamais une protection.
+- **Écritures** (toutes `control` : l'ordre d'un agent attend un humain ; le tableau de bord et
+  un automatisme validé écrivent tout de suite ; `[[guard.code_each_time]]` pour le code à chaque
+  fois) : borne (charge autorisée, mode, courant 6 à 32 A par ampère, jamais au-dessus de son
+  `MaxCurrent`) ; charge minimale de l'ESS (10 à 100 %, par 5). Mode de l'onduleur en lecture
+  seule. Jamais une protection.
+- **Réseau** : MQTT en clair, sans mot de passe ni TLS ; instances numériques, 64 appareils au
+  plus ; `portal_id` en lettres et chiffres.
 - **Configuration** et détails : `integrations/victron/README.md`.
 
 ## `vicare` : pompes à chaleur et chaudières Viessmann (`crates/moli-vicare`)

@@ -280,6 +280,8 @@
   "pilotes.victron.mode_borne": "Mode de la borne",
   "pilotes.victron.charge_autorisee": "Charge autorisée",
   "pilotes.victron.courant_consigne": "Courant de charge",
+  "pilotes.victron.courant_max": "Courant maximal de la borne",
+  "pilotes.victron.au_dessus_du_max": "au-dessus du courant que la borne permet ({max} A)",
   "pilotes.victron.energie": "Énergie",
   "pilotes.victron.energie_session": "Énergie de la session",
   "pilotes.victron.duree_charge": "Durée de charge",

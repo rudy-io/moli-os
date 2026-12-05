@@ -7,9 +7,15 @@
 //!
 //! One Moli device per GX service seen (`battery/512`, `solarcharger/289`,
 //! `vebus/288`, `evcharger/40`…), with the reviewed points of [`TABLE`].
-//! Only the few settings listed there are writable, each with its bounds,
-//! and all of them as machine commands (`Semantic::Control`): an order from
-//! an agent, the assistant or an automation waits for a human.
+//! Only the few settings listed there are writable, each with its bounds
+//! and step, and all of them as machine commands (`Semantic::Control`): an
+//! agent's order (the assistant, MCP) waits for a human; the dashboard and
+//! an approved automation write at once, unless `[[guard.code_each_time]]`
+//! names the point.
+//!
+//! Plain MQTT, as the GX offers it on the local network: no password, no
+//! TLS. At most [`MAX_DEVICES`] devices, numeric instances only: a broker
+//! that makes up topics cannot fill the house with devices.
 //!
 //! Topic paths, units and state codes from the documented Venus OS D-Bus
 //! paths and from victron_mqtt (Apache-2.0, see `integrations/victron`).
@@ -31,7 +37,7 @@ pub struct Config {
     pub port: u16,
     /// The installation's portal id (VRM id, the GX's serial). Without it,
     /// the first one the broker announces (`N/+/system/0/Serial`).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "portal_id")]
     pub portal_id: Option<String>,
     /// Seconds between keepalives (Venus OS stops publishing after 60 s
     /// without one).
@@ -41,6 +47,27 @@ pub struct Config {
 
 fn default_port() -> u16 {
     1883
+}
+
+/// At most this many devices (services seen on the GX); a real one has a
+/// handful.
+pub const MAX_DEVICES: usize = 64;
+
+/// A portal id goes into topics: letters and digits only (never `/`, `+`,
+/// `#`, which would subscribe or write elsewhere).
+#[must_use]
+pub fn valid_portal(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 32 && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn portal_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let id: Option<String> = Option::deserialize(d)?;
+    match id {
+        Some(id) if !valid_portal(&id) => Err(serde::de::Error::custom(
+            "portal_id: letters and digits only (the GX's VRM id)",
+        )),
+        other => Ok(other),
+    }
 }
 
 fn default_keepalive() -> u64 {
@@ -301,13 +328,15 @@ pub const TABLE: &[Topic] = &[
         "pilotes.victron.etat",
         Read::Code(VEBUS_STATE),
     ),
-    writable(
+    // Read only: `off` or `charger_only` cuts the AC output, on an
+    // off-grid site perhaps Moli's own machine; not written until tried on
+    // a real installation.
+    topic(
         "vebus",
         "Mode",
         "mode",
         "pilotes.victron.mode_onduleur",
         Read::Code(VEBUS_MODE),
-        ANY,
     ),
     topic(
         "vebus",
@@ -358,6 +387,14 @@ pub const TABLE: &[Topic] = &[
             max: 32.0,
             step: 1.0,
         },
+    ),
+    // What the station allows (its circuit): `set_current` never above it.
+    topic(
+        "evcharger",
+        "MaxCurrent",
+        "max_current",
+        "pilotes.victron.courant_max",
+        num(UnitKind::Ampere, 0),
     ),
     topic(
         "evcharger",
@@ -517,8 +554,10 @@ pub fn split_topic<'a>(portal: &str, topic: &'a str) -> Option<(&'a str, &'a str
         .strip_prefix('/')?;
     let (service, rest) = rest.split_once('/')?;
     let (instance, path) = rest.split_once('/')?;
-    (!service.is_empty() && !instance.is_empty() && !path.is_empty())
-        .then_some((service, instance, path))
+    let numeric = !instance.is_empty()
+        && instance.len() <= 6
+        && instance.bytes().all(|b| b.is_ascii_digit());
+    (!service.is_empty() && numeric && !path.is_empty()).then_some((service, instance, path))
 }
 
 /// The reviewed topic for this service and path.
@@ -584,7 +623,9 @@ pub fn encode(topic: &Topic, value: &Value) -> Result<String, String> {
         },
         (Read::Number { .. }, Value::Float(_) | Value::Int(_)) => {
             let v = value.as_f64().unwrap_or(f64::NAN);
-            if !(v.is_finite() && bounds.min <= v && v <= bounds.max) {
+            let steps = (v - bounds.min) / bounds.step;
+            let on_step = bounds.step <= 0.0 || (steps - steps.round()).abs() < 1e-6;
+            if !(v.is_finite() && bounds.min <= v && v <= bounds.max && on_step) {
                 return Err(moli_i18n::tr!(
                     "pilotes.victron.valeur_refusee",
                     point = topic.key
@@ -620,7 +661,7 @@ fn point(topic: &Topic) -> PointSpec {
         ),
         Read::OnOff => (Kind::Binary, None),
     };
-    // Every write is a machine command: never run unattended.
+    // Every write is a machine command: an agent's waits for a human.
     let semantic = if topic.write.is_some() {
         Semantic::Control
     } else {
@@ -726,6 +767,9 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     // (service, instance) by Moli device, to route commands.
     let mut known: BTreeMap<(String, String), Known> = BTreeMap::new();
     let mut routes: HashMap<DeviceId, (String, String)> = HashMap::new();
+    // What each station allows (`MaxCurrent`), by (service, instance).
+    let mut max_current: HashMap<(String, String), f64> = HashMap::new();
+    let mut full_said = false;
     let mut connected = false;
     let mut first_keepalive = true;
     let every = Duration::from_secs(config.keepalive_secs.clamp(5, 55));
@@ -739,7 +783,8 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                 let target = routes.get(&command.device.id).cloned();
                 match (connected, portal.as_deref(), target) {
                     (true, Some(p), Some((service, instance))) => {
-                        write(&client, p, &service, &instance, command);
+                        let max = max_current.get(&(service.clone(), instance.clone())).copied();
+                        write(&client, p, &service, &instance, max, command);
                     }
                     _ => command.reply(Err(moli_i18n::tr!("pilotes.victron.gx_injoignable"))),
                 }
@@ -790,6 +835,13 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                     let Some(p) = portal.as_deref() else { continue };
                     let Some((service, instance, path)) = split_topic(p, &publish.topic) else { continue };
                     let entry = (service.to_owned(), instance.to_owned());
+                    if !known.contains_key(&entry) && known.len() >= MAX_DEVICES {
+                        if !full_said {
+                            full_said = true;
+                            tracing::warn!(instance = %ctx.instance(), "victron: more than {MAX_DEVICES} devices, the others left out");
+                        }
+                        continue;
+                    }
                     if path == "ProductName" || path == "CustomName" {
                         let name = decode_text(&publish.payload);
                         let k = known.entry(entry.clone()).or_default();
@@ -815,6 +867,12 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                         // Back after a cut (the network, the box restarting):
                         // without this, it stayed « unavailable » with fresh values.
                         ctx.set_availability(&id, true);
+                    }
+                    if topic.key == "max_current" {
+                        match value.as_f64() {
+                            Some(max) => max_current.insert(entry, max),
+                            None => max_current.remove(&entry),
+                        };
                     }
                     ctx.set_state(&id, topic.key, value);
                 }
@@ -851,6 +909,7 @@ fn write(
     portal: &str,
     service: &str,
     instance: &str,
+    max_current: Option<f64>,
     command: CommandRequest,
 ) {
     if command.abandoned() {
@@ -861,6 +920,7 @@ fn write(
         .iter()
         .find(|t| t.service == service && t.key == &*command.key)
         .ok_or_else(|| moli_i18n::tr!("pilotes.victron.ne_se_regle_pas", point = command.key))
+        .and_then(|topic| within_station(topic, &command.value, max_current).map(|()| topic))
         .and_then(|topic| encode(topic, &command.value).map(|body| (topic, body)))
         .and_then(|(topic, body)| {
             client
@@ -873,6 +933,18 @@ fn write(
                 .map_err(|e| e.to_string())
         });
     command.reply(result);
+}
+
+/// A current never above what the station allows (`MaxCurrent`, its
+/// circuit: 16 A on some), when it says.
+fn within_station(topic: &Topic, value: &Value, max: Option<f64>) -> Result<(), String> {
+    match (topic.key, value.as_f64(), max) {
+        ("set_current", Some(v), Some(max)) if v > max => Err(moli_i18n::tr!(
+            "pilotes.victron.au_dessus_du_max",
+            max = max
+        )),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -890,6 +962,20 @@ mod tests {
         assert_eq!(split_topic(PORTAL, "N/aabbccddee02/battery/512/Soc"), None);
         assert_eq!(split_topic(PORTAL, "N/aabbccddee01/battery"), None);
         assert_eq!(split_topic(PORTAL, "W/aabbccddee01/battery/512/Soc"), None);
+        // Instances are numbers: a made-up one never becomes a device.
+        assert_eq!(split_topic(PORTAL, "N/aabbccddee01/battery/x1/Soc"), None);
+        assert_eq!(split_topic(PORTAL, "N/aabbccddee01/battery/1234567/Soc"), None);
+    }
+
+    #[test]
+    fn a_portal_id_is_letters_and_digits() {
+        assert!(valid_portal("aabbccddee01"));
+        for bad in ["", "a/b", "+", "#", "aa bb"] {
+            assert!(!valid_portal(bad), "{bad}");
+        }
+        let config: Result<Config, _> =
+            serde_json::from_value(serde_json::json!({"host": "gx", "portal_id": "+"}));
+        assert!(config.is_err());
     }
 
     #[test]
@@ -941,12 +1027,25 @@ mod tests {
             encode(enabled, &Value::Bool(false)).unwrap(),
             r#"{"value":0}"#
         );
+        assert!(
+            encode(current, &Value::Float(6.5)).is_err(),
+            "by whole amperes"
+        );
+        // The station's own limit (a 16 A circuit).
+        assert!(within_station(current, &Value::Float(20.0), Some(16.0)).is_err());
+        assert!(within_station(current, &Value::Float(16.0), Some(16.0)).is_ok());
+        assert!(within_station(current, &Value::Float(20.0), None).is_ok());
         let mode = find("vebus", "Mode").unwrap();
+        assert!(
+            encode(mode, &Value::Text("charger_only".into())).is_err(),
+            "the inverter's mode is read only"
+        );
+        let ev_mode = find("evcharger", "Mode").unwrap();
         assert_eq!(
-            encode(mode, &Value::Text("charger_only".into())).unwrap(),
+            encode(ev_mode, &Value::Text("auto".into())).unwrap(),
             r#"{"value":1}"#
         );
-        assert!(encode(mode, &Value::Text("turbo".into())).is_err());
+        assert!(encode(ev_mode, &Value::Text("turbo".into())).is_err());
         let soc = find("battery", "Soc").unwrap();
         assert!(
             encode(soc, &Value::Float(50.0)).is_err(),
@@ -957,6 +1056,8 @@ mod tests {
             encode(min, &Value::Float(5.0)).is_err(),
             "below 10 % protects nothing"
         );
+        assert!(encode(min, &Value::Float(52.0)).is_err(), "by 5 %");
+        assert!(encode(min, &Value::Float(55.0)).is_ok());
     }
 
     #[test]

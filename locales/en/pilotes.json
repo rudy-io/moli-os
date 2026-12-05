@@ -280,6 +280,8 @@
   "pilotes.victron.mode_borne": "Charger mode",
   "pilotes.victron.charge_autorisee": "Charging allowed",
   "pilotes.victron.courant_consigne": "Charging current",
+  "pilotes.victron.courant_max": "Station's maximum current",
+  "pilotes.victron.au_dessus_du_max": "above the current the station allows ({max} A)",
   "pilotes.victron.energie": "Energy",
   "pilotes.victron.energie_session": "Session energy",
   "pilotes.victron.duree_charge": "Charging time",

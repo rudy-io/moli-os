@@ -9,6 +9,7 @@ N/aabbccddee01/evcharger/40/Ac/Energy/Forward {"value":2545.57}
 N/aabbccddee01/evcharger/40/Ac/Power {"value":0.0}
 N/aabbccddee01/evcharger/40/ChargingTime {"value":28.0}
 N/aabbccddee01/evcharger/40/Current {"value":0.0}
+N/aabbccddee01/evcharger/40/MaxCurrent {"value":32.0}
 N/aabbccddee01/evcharger/40/Mode {"value":1}
 N/aabbccddee01/evcharger/40/Session/Energy {"value":0.01}
 N/aabbccddee01/evcharger/40/SetCurrent {"value":6.0}
