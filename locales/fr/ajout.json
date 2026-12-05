@@ -129,5 +129,12 @@
   "ajout.matter.erreur.server": "Réponse inattendue de Moli.",
   "ajout.matter.erreur.auth": "Le code de la maison est nécessaire : déverrouillez Moli, puis recommencez.",
   "ajout.matter.erreur.bluetooth_connect": "L’appareil a été choisi, mais la connexion Bluetooth a échoué. Rapproche-le, puis réessaie.",
-  "ajout.matter.detail": "Détail :"
+  "ajout.matter.detail": "Détail :",
+  "ajout.matter.erreur.bluetooth_disabled": "Ce navigateur a le Bluetooth web désactivé.",
+  "ajout.matter.navigateur.brave": "Sur Brave : ouvre brave://flags/#brave-web-bluetooth-api, mets « Enabled », puis relance Brave.",
+  "ajout.matter.navigateur.brave_avant": "Sur Brave, le Bluetooth web est coupé par défaut : active d’abord brave://flags/#brave-web-bluetooth-api (« Enabled »), puis relance Brave.",
+  "ajout.matter.navigateur.opera": "Opera ne permet pas de l’activer : ouvre cette page dans Chrome ou Edge.",
+  "ajout.matter.navigateur.linux": "Sous Linux : ouvre chrome://flags/#enable-experimental-web-platform-features, mets « Enabled », puis relance le navigateur.",
+  "ajout.matter.navigateur.autre": "Vérifie que ce site a le droit d’utiliser le Bluetooth (icône à gauche de l’adresse, puis Paramètres du site). Sur un ordinateur géré par une entreprise, une règle peut le bloquer : prends alors Chrome sur un téléphone Android.",
+  "ajout.matter.sans_bluetooth_ios": "Sur iPhone et iPad, aucun navigateur n’a le Bluetooth web : utilise un téléphone Android ou un ordinateur avec Chrome ou Edge."
 }

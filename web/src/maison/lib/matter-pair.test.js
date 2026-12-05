@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advertFilter, appLink, bluetoothHere, browserChoose, codeOf, datasetOf, discriminatorOf, fromBase64, pair, toBase64 } from './matter-pair.js';
+import { advertFilter, appLink, bluetoothHere, browserChoose, browserOf, codeOf, datasetOf, discriminatorOf, fromBase64, pair, toBase64 } from './matter-pair.js';
 
 const json = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
 const ID = '0123456789abcdef0123456789abcdef';
@@ -150,4 +150,17 @@ test('the app relays Bluetooth through its bridge', async () => {
   assert.deepEqual(sent.map(([type]) => type), ['connect', 'write', 'listen', 'close']);
   assert.deepEqual(sent[1][1], { data: 'AQI=' });
   assert.equal(listeners.size, 0);
+});
+
+test('a browser with Bluetooth turned off is told how to turn it on', async () => {
+  const chooseLink = async () => { const e = new Error('Web Bluetooth API globally disabled.'); e.name = 'NotFoundError'; throw e; };
+  const result = await pair({ code: '34970112332', via: 'bluetooth' }, { fetcher: async () => json({}), chooseLink });
+  assert.equal(result.error, 'bluetooth_disabled');
+  const chrome = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
+  assert.equal(browserOf({ userAgent: chrome }), 'other');
+  assert.equal(browserOf({ userAgent: chrome, brave: {} }), 'brave');
+  assert.equal(browserOf({ userAgent: `${chrome} OPR/86.0` }), 'opera');
+  assert.equal(browserOf({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' }), 'linux');
+  assert.equal(browserOf({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 CriOS/131.0 Mobile/15E148 Safari/604.1' }), 'ios');
+  assert.equal(browserOf({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0' }), 'firefox');
 });

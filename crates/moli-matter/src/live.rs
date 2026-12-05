@@ -252,10 +252,12 @@ fn parse_dataset(text: &str) -> Option<ThreadDataset> {
     }
     let bytes = text
         .as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[high, low]| {
             let digit = |c: u8| char::from(c).to_digit(16);
-            u8::try_from(digit(pair[0])? * 16 + digit(pair[1])?).ok()
+            u8::try_from(digit(high)? * 16 + digit(low)?).ok()
         })
         .collect::<Option<Vec<u8>>>()?;
     ThreadDataset::new(bytes).ok()

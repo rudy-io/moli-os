@@ -905,6 +905,7 @@ mod tests {
             pairing_address: address.then(|| "[fd00::1]:5540".parse().unwrap()),
             pairing_idle_ms: idle,
             pairing_active_ms: active,
+            otbr: None,
         };
         assert_eq!(config(false, None, None).pairing_pace().unwrap(), None);
         assert_eq!(config(true, None, None).pairing_pace().unwrap(), None);

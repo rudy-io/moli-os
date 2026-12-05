@@ -2,7 +2,7 @@
   import { onDestroy, tick } from 'svelte';
   import { t } from '../../lib/i18n.svelte.js';
   import { hub } from '../../lib/hub.svelte.js';
-  import { appLink, bluetoothHere, browserChoose, codeOf, datasetOf, pair } from '../lib/matter-pair.js';
+  import { appLink, bluetoothHere, browserChoose, browserOf, codeOf, datasetOf, pair } from '../lib/matter-pair.js';
   import Icon from '../ui/Icon.svelte';
 
   // A Matter device, from its code, with no restart and nothing typed in a
@@ -22,6 +22,7 @@
   let alive = true;
 
   const bluetooth = bluetoothHere();
+  const browser = browserOf();
   const busy = $derived(stage !== null);
   const noBluetooth = $derived(via === 'bluetooth' && !bluetooth);
 
@@ -126,7 +127,8 @@
           <label class="choice"><input type="radio" bind:group={via} value="bluetooth" /><span><strong>{t('ajout.matter.via.bluetooth')}</strong><br />{t('ajout.matter.via.bluetooth_aide')}</span></label>
           <label class="choice"><input type="radio" bind:group={via} value="network" /><span><strong>{t('ajout.matter.via.network')}</strong><br />{t('ajout.matter.via.network_aide')}</span></label>
         </fieldset>
-        {#if noBluetooth}<p class="notice" role="status">{t('ajout.matter.sans_bluetooth')}</p>{/if}
+        {#if noBluetooth}<p class="notice" role="status">{t(browser === 'ios' ? 'ajout.matter.sans_bluetooth_ios' : 'ajout.matter.sans_bluetooth')}</p>
+        {:else if via === 'bluetooth' && bluetooth === 'browser' && browser === 'brave'}<p class="notice" role="status">{t('ajout.matter.navigateur.brave_avant')}</p>{/if}
 
         {#if asksDataset && via === 'bluetooth'}
           <label>{t('ajout.matter.dataset.champ')}<textarea bind:value={dataset} rows="3" autocomplete="off" spellcheck="false" aria-invalid={failure === 'invalid_dataset'} aria-describedby="matter-dataset-help"></textarea></label>
@@ -138,7 +140,7 @@
       <p class="reassurance"><Icon name="lock" size={15} />{t('ajout.matter.rassurance')}</p>
     {/if}
 
-    {#if failure}<div class="error" role="alert"><p>{failureText(failure)}</p>{#if detail}<p class="detail">{t('ajout.matter.detail')} <code>{detail}</code></p>{/if}</div>{/if}
+    {#if failure}<div class="error" role="alert"><p>{failureText(failure)}</p>{#if failure === 'bluetooth_disabled'}<p>{t(`ajout.matter.navigateur.${['brave', 'opera', 'linux'].includes(browser) ? browser : 'autre'}`)}</p>{/if}{#if detail}<p class="detail">{t('ajout.matter.detail')} <code>{detail}</code></p>{/if}</div>{/if}
   </section>
 
   <details class="help"><summary>{t('ajout.matter.aide.titre')}</summary>

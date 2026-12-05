@@ -129,5 +129,12 @@
   "ajout.matter.erreur.server": "Unexpected answer from Moli.",
   "ajout.matter.erreur.auth": "The house code is needed: unlock Moli, then start again.",
   "ajout.matter.erreur.bluetooth_connect": "The device was picked, but the Bluetooth connection failed. Bring it closer, then try again.",
-  "ajout.matter.detail": "Detail:"
+  "ajout.matter.detail": "Detail:",
+  "ajout.matter.erreur.bluetooth_disabled": "This browser has Web Bluetooth turned off.",
+  "ajout.matter.navigateur.brave": "On Brave: open brave://flags/#brave-web-bluetooth-api, set it to “Enabled”, then restart Brave.",
+  "ajout.matter.navigateur.brave_avant": "On Brave, Web Bluetooth is off by default: first enable brave://flags/#brave-web-bluetooth-api (“Enabled”), then restart Brave.",
+  "ajout.matter.navigateur.opera": "Opera cannot turn it on: open this page in Chrome or Edge.",
+  "ajout.matter.navigateur.linux": "On Linux: open chrome://flags/#enable-experimental-web-platform-features, set it to “Enabled”, then restart the browser.",
+  "ajout.matter.navigateur.autre": "Check that this site may use Bluetooth (icon left of the address, then Site settings). On a company-managed computer, a policy may block it: use Chrome on an Android phone instead.",
+  "ajout.matter.sans_bluetooth_ios": "On iPhone and iPad, no browser has Web Bluetooth: use an Android phone, or a computer with Chrome or Edge."
 }

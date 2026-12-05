@@ -24,7 +24,7 @@ export const C2 = '18ee2ef5-263d-4559-959f-4f9c429f9d12';
 const ERRORS = new Set([
   'invalid_code', 'busy', 'no_thread_network', 'invalid_dataset', 'unavailable', 'no_matter', 'invalid_via',
   'code_refused', 'device_not_certified', 'bluetooth_lost', 'network_join', 'not_found', 'timeout',
-  'wrong_device', 'no_device', 'bluetooth_connect', 'failed', 'no_bluetooth', 'no_pairing',
+  'wrong_device', 'no_device', 'bluetooth_connect', 'bluetooth_disabled', 'failed', 'no_bluetooth', 'no_pairing',
 ]);
 
 const BASE38 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-.';
@@ -106,6 +106,29 @@ export function bluetoothHere(win = globalThis.window, nav = globalThis.navigato
   if (win?.MoliNative?.ble === true && typeof win.MoliNative.bleSend === 'function') return 'app';
   if (nav?.bluetooth && typeof nav.bluetooth.requestDevice === 'function' && win?.isSecureContext !== false) return 'browser';
   return null;
+}
+
+/**
+ * Which browser this is, for the one step that differs: turning Web
+ * Bluetooth on. `ios` (every iOS browser is Safari inside: no Web
+ * Bluetooth), `brave` (off by default), `opera` (cannot be turned on),
+ * `linux` (Chrome behind a flag), `firefox`, `safari` (none), or `other`.
+ */
+export function browserOf(nav = globalThis.navigator) {
+  const ua = String(nav?.userAgent ?? '');
+  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && nav?.maxTouchPoints > 1)) return 'ios';
+  if (nav?.brave) return 'brave';
+  if (/\bOPR\/|\bOPX\//.test(ua)) return 'opera';
+  if (/Firefox\//.test(ua)) return 'firefox';
+  if (/Linux/.test(ua) && !/Android|CrOS/.test(ua)) return 'linux';
+  if (/Safari\//.test(ua) && !/Chrome\/|Chromium\//.test(ua)) return 'safari';
+  return 'other';
+}
+
+/** Whether a chooser error says the browser itself has Bluetooth off
+ *  (Brave's default, Opera, a flag, a site setting or a company policy). */
+export function disabledHere(error) {
+  return /disabled|blocked/i.test(String(error?.message ?? ''));
 }
 
 /** The scan filter that keeps only the device of the code (Web Bluetooth
@@ -248,7 +271,9 @@ export async function pair(
     try {
       connect = await chooseLink(discriminatorOf(typed));
     } catch (e) {
-      return { ok: false, error: signal?.aborted || e?.message === 'cancelled' ? 'cancelled' : 'no_device', detail: detailOf(e) };
+      const error = signal?.aborted || e?.message === 'cancelled' ? 'cancelled'
+        : disabledHere(e) ? 'bluetooth_disabled' : 'no_device';
+      return { ok: false, error, detail: detailOf(e) };
     }
   }
   onStage('starting');
