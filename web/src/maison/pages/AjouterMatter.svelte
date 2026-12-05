@@ -2,7 +2,7 @@
   import { onDestroy, tick } from 'svelte';
   import { t } from '../../lib/i18n.svelte.js';
   import { hub } from '../../lib/hub.svelte.js';
-  import { appLink, bluetoothHere, browserLink, codeOf, datasetOf, pair } from '../lib/matter-pair.js';
+  import { appLink, bluetoothHere, browserChoose, codeOf, datasetOf, pair } from '../lib/matter-pair.js';
   import Icon from '../ui/Icon.svelte';
 
   // A Matter device, from its code, with no restart and nothing typed in a
@@ -16,6 +16,7 @@
   let stage = $state(null);
   let done = $state(false);
   let failure = $state(null);
+  let detail = $state(null);
   let heading = $state(null);
   let running = null;
   let alive = true;
@@ -42,13 +43,16 @@
     if (noBluetooth) { failure = 'no_bluetooth'; return; }
     if (!hub.connected) { failure = 'connection'; return; }
     failure = null;
+    detail = null;
     running = new AbortController();
-    const openLink = via === 'bluetooth'
-      ? (target, report) => (bluetooth === 'app' ? appLink(target, report) : browserLink(target, report))
-      : null;
+    // The browser's chooser opens first, inside this click: Chrome refuses
+    // one opened after waiting for Moli.
+    const chooseLink = via !== 'bluetooth' ? null
+      : bluetooth === 'app' ? async (target) => (report) => appLink(target, report)
+      : (target) => browserChoose(target);
     const result = await pair(
       { code: typed, via, threadDataset },
-      { openLink, onStage: (s) => { if (alive) stage = s; }, signal: running.signal },
+      { chooseLink, onStage: (s) => { if (alive) stage = s; }, signal: running.signal },
     );
     running = null;
     if (!alive) return;
@@ -62,7 +66,7 @@
       return;
     }
     if (result.error === 'no_thread_network' || result.error === 'invalid_dataset') asksDataset = true;
-    if (result.error !== 'cancelled') failure = result.error;
+    if (result.error !== 'cancelled') { failure = result.error; detail = result.detail ?? null; }
   }
 
   function stop() {
@@ -72,6 +76,7 @@
   function again() {
     done = false;
     failure = null;
+    detail = null;
     focus();
   }
 
@@ -133,7 +138,7 @@
       <p class="reassurance"><Icon name="lock" size={15} />{t('ajout.matter.rassurance')}</p>
     {/if}
 
-    {#if failure}<div class="error" role="alert"><p>{failureText(failure)}</p></div>{/if}
+    {#if failure}<div class="error" role="alert"><p>{failureText(failure)}</p>{#if detail}<p class="detail">{t('ajout.matter.detail')} <code>{detail}</code></p>{/if}</div>{/if}
   </section>
 
   <details class="help"><summary>{t('ajout.matter.aide.titre')}</summary>
@@ -178,6 +183,7 @@
   .notice, .error { padding:12px 14px; background:var(--surface-2); border-radius:var(--r-sm); border:1px solid var(--line); margin-top:16px; font-size:.875rem; }
   .error { color:var(--alert); }
   .error p { margin:0; color:inherit; font-size:.875rem; }
+  .error .detail { margin-top:8px; color:var(--ink-2); font-size:.8125rem; overflow-wrap:anywhere; }
   .reassurance { display:flex; align-items:center; justify-content:center; gap:7px; font-size:.8125rem; margin:18px 0 0; text-align:center; }
   .confirmed { text-align:center; }
   summary { cursor:pointer; min-height:44px; display:list-item; padding:12px 0; font-size:.875rem; font-weight:600; color:var(--ink-2); }

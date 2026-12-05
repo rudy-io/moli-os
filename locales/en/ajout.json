@@ -120,12 +120,14 @@
   "ajout.matter.erreur.not_found": "Moli cannot find the device on the network. Check its sharing is still open.",
   "ajout.matter.erreur.timeout": "The device stopped answering. Start again close to it.",
   "ajout.matter.erreur.wrong_device": "This is not the device of this code. Pick the other one.",
-  "ajout.matter.erreur.no_device": "No device picked, or none in pairing mode within reach.",
+  "ajout.matter.erreur.no_device": "No device found or picked. Check that the device is in pairing mode, close by, and not connected to another phone. On Android, Chrome also needs location turned on and the “Nearby devices” permission.",
   "ajout.matter.erreur.failed": "The device was not added. Check on the device that it was not added before starting again.",
   "ajout.matter.erreur.no_bluetooth": "No Bluetooth here: open this page in the Moli app on Android, or in Chrome or Edge over https.",
   "ajout.matter.erreur.no_pairing": "This pairing was abandoned. Start again.",
   "ajout.matter.erreur.network": "Moli cannot be reached right now.",
   "ajout.matter.erreur.connection": "Moli cannot be reached right now.",
   "ajout.matter.erreur.server": "Unexpected answer from Moli.",
-  "ajout.matter.erreur.auth": "The house code is needed: unlock Moli, then start again."
+  "ajout.matter.erreur.auth": "The house code is needed: unlock Moli, then start again.",
+  "ajout.matter.erreur.bluetooth_connect": "The device was picked, but the Bluetooth connection failed. Bring it closer, then try again.",
+  "ajout.matter.detail": "Detail:"
 }

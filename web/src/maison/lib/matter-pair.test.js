@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advertFilter, appLink, bluetoothHere, codeOf, datasetOf, fromBase64, pair, toBase64 } from './matter-pair.js';
+import { advertFilter, appLink, bluetoothHere, browserChoose, codeOf, datasetOf, discriminatorOf, fromBase64, pair, toBase64 } from './matter-pair.js';
 
 const json = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
 const ID = '0123456789abcdef0123456789abcdef';
@@ -9,6 +9,35 @@ test('codes are read as people type or scan them', () => {
   assert.equal(codeOf(' 3497-011-2332 '), '34970112332');
   assert.equal(codeOf('MT:Y.K9042C00KA0648G00'), 'MT:Y.K9042C00KA0648G00');
   for (const bad of ['', '1234', 'MT:', 'mt:Y.K9042C00KA0648G00', '3497011233x']) assert.equal(codeOf(bad), null, bad);
+});
+
+test('the discriminator is read from the code itself', () => {
+  assert.deepEqual(discriminatorOf('3497-011-2332'), { discriminator: 0xf00, short: true });
+  assert.deepEqual(discriminatorOf('MT:Y.K9042C00KA0648G00'), { discriminator: 3840, short: false });
+  assert.equal(discriminatorOf('nope'), null);
+});
+
+test('the chooser opens before anything is awaited, and falls back to every device', async () => {
+  const asked = [];
+  const nav = { bluetooth: { requestDevice: async (options) => {
+    asked.push(options);
+    if (options.filters) { const e = new Error('A filter must restrict the devices in some way.'); e.name = 'TypeError'; throw e; }
+    return { id: 'x' };
+  } } };
+  const pending = browserChoose({ discriminator: 0xf00, short: true }, nav);
+  assert.equal(asked.length, 1, 'requestDevice called synchronously, inside the click');
+  assert.equal(typeof (await pending), 'function');
+  assert.equal(asked[1].acceptAllDevices, true);
+  assert.deepEqual(asked[1].optionalServices, [0xfff6]);
+});
+
+test('a chooser closed with nothing found says so, with the browser’s words', async () => {
+  let started = false;
+  const fetcher = async () => { started = true; return json({}); };
+  const chooseLink = async () => { const e = new Error('User cancelled the requestDevice() chooser.'); e.name = 'NotFoundError'; throw e; };
+  const result = await pair({ code: '34970112332', via: 'bluetooth' }, { fetcher, chooseLink });
+  assert.deepEqual(result, { ok: false, error: 'no_device', detail: 'NotFoundError: User cancelled the requestDevice() chooser.' });
+  assert.equal(started, false, 'Moli is not started before a device is picked');
 });
 
 test('a dataset is hex, as the border router prints it', () => {
@@ -67,17 +96,17 @@ test('a new Thread device: the page writes, listens and reports, in order', asyn
   };
   const written = [];
   let closed = false;
-  const openLink = async ({ discriminator, short }, report) => {
+  const chooseLink = async ({ discriminator, short }) => {
     assert.equal(discriminator, 0xf00);
-    assert.equal(short, false);
-    return {
+    assert.equal(short, true);
+    return async (report) => ({
       advert: null,
       write: async (bytes) => { written.push([...bytes]); },
       listen: async () => { report({ type: 'indication', data: 'ZWwE9AAG' }); },
       close: () => { closed = true; },
-    };
+    });
   };
-  const result = await pair({ code: '34970112332', via: 'bluetooth' }, { fetcher, openLink });
+  const result = await pair({ code: '34970112332', via: 'bluetooth' }, { fetcher, chooseLink });
   assert.deepEqual(result, { ok: true });
   assert.deepEqual(written, [[0x65, 0x6c, 0x04], [1, 2]]);
   assert.deepEqual(reports.map((r) => r.type), ['connected', 'written', 'indication', 'listening', 'written']);
@@ -91,7 +120,7 @@ test('a refusal is worded, never retried', async () => {
     rounds++;
     return json({ events: [] });
   };
-  const result = await pair({ code: '34970112332', via: 'bluetooth' }, { fetcher, openLink: async () => ({}) });
+  const result = await pair({ code: '34970112332', via: 'bluetooth' }, { fetcher, chooseLink: async () => async () => ({}) });
   assert.deepEqual(result, { ok: false, error: 'no_thread_network', status: 422 });
   assert.equal(rounds, 0);
 });
