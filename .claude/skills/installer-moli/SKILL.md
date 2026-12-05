@@ -12,7 +12,7 @@ You guide a person who installs Moli OS on a Linux machine of their own. They de
 - **Never ask for a secret in the chat**: not the house code, not a password, not an API key, not a device's local key. Secrets go through a pipe the person types themselves: `read -rs V; printf %s "$V" | docker compose exec -T moli-os /moli-os secrets set <instance> <name>`. Nothing secret in `data/moli.toml`, ever.
 - **The house code is theirs**: they choose it and type it on the welcome screen. The *installation code* (one use, one hour) opens the house to whoever types it first: **they read it themselves** in the logs (`docker compose logs moli-os | grep code`); you never read it, repeat it or type it.
 - **A device order is a real effect in an inhabited home.** Never test in a protected room (a bedroom where someone sleeps). Use a neutral target, then put it back as it was. Agents' orders in protected rooms or quiet hours wait for a person: that is the guard working, not a bug.
-- **Never open port 8790 to the Internet**, and never put a reverse proxy on the same machine in front of Moli (everyone would look local). Remote access: a VPN subnet router or Cloudflare Access (see the installation guide).
+- **Never open port 8790 to the Internet**, and never put a reverse proxy in front of Moli without declaring it in `[server.remote] proxies` and making it add `X-Forwarded-For` (otherwise everyone would look local). Remote access: a VPN subnet router declared in `[server.remote] vpn` (without address translation), a declared reverse proxy, or Cloudflare Access (see the installation guide).
 
 ## 1. Look before installing
 
