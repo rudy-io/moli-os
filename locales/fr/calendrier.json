@@ -16,9 +16,5 @@
   "calendrier.journee": "Toute la journée",
   "calendrier.jusqu_a": "jusqu'à {h}",
   "calendrier.du_au": "du {du} au {au}",
-  "calendrier.evenements_one": "{count} événement",
-  "calendrier.evenements_other": "{count} événements",
-  "calendrier.rien": "Rien de prévu",
-  "calendrier.semaine_prochaine": "Semaine prochaine",
   "calendrier.de_a": "{de} à {a}"
 }

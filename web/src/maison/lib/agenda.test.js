@@ -29,7 +29,7 @@ test('days move across months and years', () => {
 
 test('each view asks for its days', () => {
   assert.deepEqual(span('jour', '2026-12-04'), { from: '2026-12-04', days: 1 });
-  assert.deepEqual(span('semaine', '2026-12-04'), { from: '2026-12-04', days: 7 });
+  assert.deepEqual(span('semaine', '2026-12-04'), { from: '2026-11-30', days: 7 });
   // December 2026: from Monday 30 November, five weeks to Sunday 3 January.
   assert.deepEqual(span('mois', '2026-12-17'), { from: '2026-11-30', days: 35 });
   // February 2027 starts on a Monday: four weeks.

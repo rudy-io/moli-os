@@ -46,8 +46,8 @@ export function addMonths(day, n) {
 }
 
 /** What to ask for a view around `anchor`: the first day and the number
- *  of days. A week is seven days from the anchor (today on the wall: what
- *  is coming, not what is past); a month is whole weeks, Monday first. */
+ *  of days. A week is the anchor's, Monday first (where today stands in
+ *  it shows); a month is whole weeks, Monday first. */
 export function span(view, anchor) {
   if (view === 'jour') return { from: anchor, days: 1 };
   if (view === 'mois') {
@@ -57,7 +57,7 @@ export function span(view, anchor) {
     const weeks = Math.ceil((daysBetween(from, last) + 1) / 7);
     return { from, days: weeks * 7 };
   }
-  return { from: anchor, days: 7 };
+  return { from: monday(anchor), days: 7 };
 }
 
 /** Whole days from `a` to `b`. */

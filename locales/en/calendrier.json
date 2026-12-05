@@ -16,9 +16,5 @@
   "calendrier.journee": "All day",
   "calendrier.jusqu_a": "until {h}",
   "calendrier.du_au": "from {du} to {au}",
-  "calendrier.evenements_one": "{count} event",
-  "calendrier.evenements_other": "{count} events",
-  "calendrier.rien": "Nothing planned",
-  "calendrier.semaine_prochaine": "Next week",
   "calendrier.de_a": "{de} to {a}"
 }

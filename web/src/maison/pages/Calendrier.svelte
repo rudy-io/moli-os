@@ -5,19 +5,19 @@
   import { weatherOf } from '../lib/icons.js';
   import { sky, watchSky, days as forecastDays } from '../lib/sky.svelte.js';
   import { calendarPresent } from '../lib/calendars.js';
-  import { VIEWS, dayOf, dateOf, addDays, span, step, legend, byDay, holidaysOf, daysOf, waiting, readHiddenCalendars, firstOfMonth, timed, lanes, hoursShown } from '../lib/agenda.js';
+  import { VIEWS, dayOf, dateOf, addDays, monday, span, step, legend, byDay, holidaysOf, daysOf, waiting, readHiddenCalendars, firstOfMonth, timed, lanes, hoursShown } from '../lib/agenda.js';
   import Icon from '../ui/Icon.svelte';
 
   /** « Calendrier »: the family's days, read from across the room (the
-   *  wall's page). It fills the screen, never scrolls: a week is eight
-   *  squares (seven days and the next week), a day is a schedule with a
-   *  column per person, a month is the month. A colour per calendar; a tap
-   *  on an event tells the rest. Read only (`/api/agenda`). */
+   *  wall's page). It fills the screen, never scrolls. The week and the day
+   *  are schedules: each event sits at its hours, a line says where now is
+   *  (a column per day for the week, Monday first; a column per person for
+   *  the day). The month is the month. A colour per calendar; a tap on an
+   *  event tells the rest. Read only (`/api/agenda`). */
   const REFRESH = 5 * 60_000;
   // Left alone this long, the page comes back to today in its usual view.
   const IDLE = 3 * 60_000;
   const MAX_IN_CELL = 3;
-  const MAX_NEXT = 6;
 
   let now = $state(new Date());
   const today = $derived(dayOf(now));
@@ -25,8 +25,10 @@
   const nowText = $derived(`${today}T${pad(now.getHours())}:${pad(now.getMinutes())}`);
   const nowMinutes = $derived(now.getHours() * 60 + now.getMinutes());
 
-  let usual = $state(VIEWS.includes(readPref('maison-calendrier-vue', '')) ? readPref('maison-calendrier-vue', '') : 'semaine');
-  let view = $state(usual);
+  const saved = readPref('maison-calendrier-vue', '');
+  const first = VIEWS.includes(saved) ? saved : 'semaine';
+  let usual = $state(first);
+  let view = $state(first);
   let anchor = $state(dayOf(new Date()));
   let hidden = $state(readHiddenCalendars(readPref('maison-calendrier-masques', null)));
   let data = $state(null);
@@ -34,12 +36,10 @@
   let open = $state(null);
 
   const look = $derived(span(view, anchor));
-  // The week also asks for the next one, for its eighth square.
-  const asking = $derived(view === 'semaine' ? { from: look.from, days: look.days + 7 } : look);
+  const asking = $derived(look);
   const shownDays = $derived(daysOf(look.from, look.days));
-  const nextDays = $derived(view === 'semaine' ? daysOf(addDays(look.from, 7), 7) : []);
   const calendars = $derived(legend(data?.calendars));
-  const perDay = $derived(byDay(data, [...shownDays, ...nextDays], hidden, nowText));
+  const perDay = $derived(byDay(data, shownDays, hidden, nowText));
   const holidays = $derived(holidaysOf(data));
   const missing = $derived(waiting(data?.calendars));
   const unread = $derived((data?.calendars ?? []).filter((c) => !c.read && !(c.online && c.address === false)));
@@ -142,7 +142,7 @@
   const clockText = $derived(now.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' }));
   const dateText = $derived(now.toLocaleDateString(loc, { weekday: 'long', day: 'numeric', month: 'long' }));
   const weekdays = $derived(daysOf('2026-11-30', 7).map((d) => fmt(d, { weekday: 'long' })));
-  const atToday = $derived(view === 'mois' ? firstOfMonth(anchor) === firstOfMonth(today) : anchor === today);
+  const atToday = $derived(view === 'mois' ? firstOfMonth(anchor) === firstOfMonth(today) : view === 'semaine' ? monday(anchor) === monday(today) : anchor === today);
 
   function hours(e) {
     if (e.hour && e.endHour && e.endHour !== e.hour) return t('calendrier.de_a', { de: e.hour, a: e.endHour });
@@ -164,25 +164,37 @@
   }
 
   const initial = (name) => (name ?? '?').trim().charAt(0).toUpperCase();
-  const count = (n) => (n ? t('calendrier.evenements', { count: n }) : t('calendrier.rien'));
 
-  // The next week, in one square: its events in order, a few of them.
-  const nextList = $derived(
-    nextDays.flatMap((day) => (perDay.get(day) ?? []).filter((e) => !e.continues).map((e) => ({ ...e, day }))),
-  );
-
-  // The day: the day events along the top, then one column per calendar
-  // with a timed event, on a timeline.
-  const dayList = $derived(view === 'jour' ? (perDay.get(anchor) ?? []) : []);
-  const dayBand = $derived(dayList.filter((e) => e.all_day));
-  const dayTimed = $derived(timed(dayList));
-  const range = $derived(hoursShown(dayTimed));
-  const dayColumns = $derived(
-    calendars
+  // The schedule's columns: the week's days, or the day's people. Along
+  // the top, what lasts all day (or goes on from the day before, so a
+  // late evening does not stretch the next day back to midnight); below,
+  // the timed events at their hours, side by side when they overlap.
+  const band = (list) => list.filter((e) => e.all_day || e.continues);
+  const placed = (list) => lanes(timed(list.filter((e) => !e.continues)));
+  const columns = $derived.by(() => {
+    if (view === 'semaine') {
+      return shownDays.map((day) => {
+        const list = perDay.get(day) ?? [];
+        return { key: day, day, today: day === today, past: day < today, band: band(list), events: placed(list) };
+      });
+    }
+    if (view !== 'jour') return [];
+    const list = perDay.get(anchor) ?? [];
+    return calendars
       .filter((c) => !hidden.has(c.key))
-      .map((c) => ({ ...c, events: lanes(dayTimed.filter((e) => `${e.instance}:${e.calendar}` === c.key)) }))
-      .filter((c) => c.events.length),
-  );
+      .map((c) => {
+        const own = list.filter((e) => `${e.instance}:${e.calendar}` === c.key);
+        return { ...c, today: anchor === today, past: anchor < today, band: band(own), events: placed(own) };
+      })
+      .filter((c) => c.band.length || c.events.length);
+  });
+  // Overlapping events step to the right and partly cover each other
+  // (the later one on top), wider than an equal share: a name stays
+  // readable even when four things happen at once.
+  const widthOf = (e) => (e.lanes === 1 ? 1 : Math.min(1.7 / e.lanes, 1 - e.lane / e.lanes));
+  const range = $derived(hoursShown(columns.flatMap((c) => c.events)));
+  const banded = $derived(columns.some((c) => c.band.length));
+  const nowShown = $derived(columns.some((c) => c.today) && nowMinutes >= range.first && nowMinutes <= range.last);
   const at = (m) => `${((m - range.first) / (range.last - range.first)) * 100}%`;
   const hourMarks = $derived(Array.from({ length: (range.last - range.first) / 60 + 1 }, (_, i) => range.first + i * 60));
 
@@ -208,6 +220,7 @@
         {/each}
       </div>
       <span class="period">{title}</span>
+      {#if view === 'jour' && holidays.get(anchor)}<span class="hol">{holidays.get(anchor)}</span>{/if}
       <div class="arrows">
         <button class="round" onclick={() => (anchor = step(view, anchor, -1))} aria-label={t('calendrier.avant')}><Icon name="chevron-left" size={26} /></button>
         <button class="go-today" onclick={() => (anchor = today)} disabled={atToday}>{t('calendrier.aujourdhui')}</button>
@@ -243,121 +256,86 @@
       <Icon name="calendar" size={32} />
       <p>{t('calendrier.aucun')}</p>
     </section>
-  {:else if view === 'semaine'}
-    <section class="board week">
-      {#each shownDays as day (day)}
-        {@const list = perDay.get(day) ?? []}
-        {@const f = forecast.get(day)}
-        <div class="square" class:today={day === today}>
-          <div class="head">
-            <div class="title">
-              <span class="dname">{short(day)}</span>
-              <b class="dnum num">{Number(day.slice(8))}</b>
-            </div>
-            {#if f}
-              {@const sk = weatherOf(f.code, true)}
-              <span class="fc" title={sk.label}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={sk.icon} /></svg>
-                <span class="num">{num(f.max)}°</span>
-              </span>
-            {/if}
-            <span class="count">{holidays.get(day) ?? count(list.length)}</span>
-          </div>
-          <ul class="events">
-            {#each list as e (e.key)}
-              <li>
-                <button class="ev" class:allday={e.allDay} class:over={e.over} style:--c={e.color} onclick={() => (open = e)}>
-                  <span class="txt">
-                    <span class="name">{e.name}</span>
-                    <span class="hour num">{hours(e)}</span>
-                  </span>
-                  <span class="who" aria-hidden="true">{initial(e.calendarName)}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        </div>
-      {/each}
-      <div class="square next">
-        <div class="head">
-          <div class="title"><b class="dname-next">{t('calendrier.semaine_prochaine')}</b></div>
-          <span class="count">{t('calendrier.du_au', { du: fmt(nextDays[0], { day: 'numeric', month: 'short' }), au: fmt(nextDays[6], { day: 'numeric', month: 'short' }) })}</span>
-        </div>
-        <ul class="soon">
-          {#each nextList.slice(0, MAX_NEXT) as e (`${e.key}:${e.day}`)}
-            <li>
-              <button style:--c={e.color} onclick={() => (open = e)}>
-                <span class="sday">{short(e.day)} {Number(e.day.slice(8))}</span>
-                <i class="dot"></i>
-                <span class="sname">{e.name}</span>
-              </button>
-            </li>
-          {:else}
-            <li class="muted">{t('calendrier.rien')}</li>
-          {/each}
-          {#if nextList.length > MAX_NEXT}<li class="more">{t('calendrier.et_n', { n: nextList.length - MAX_NEXT })}</li>{/if}
-        </ul>
-      </div>
-    </section>
-  {:else if view === 'jour'}
-    {@const f = forecast.get(anchor)}
-    <section class="board day">
-      <div class="dayhead">
-        <div class="title">
-          <span class="dname">{fmt(anchor, { weekday: 'long' })}</span>
-          <b class="dnum num" class:circle={anchor === today}>{Number(anchor.slice(8))}</b>
-        </div>
-        {#if holidays.get(anchor)}<span class="hol">{holidays.get(anchor)}</span>{/if}
-        {#each dayBand as e (e.key)}
-          <button class="ev band" style:--c={e.color} onclick={() => (open = e)}>
-            <span class="who" aria-hidden="true">{initial(e.calendarName)}</span>
-            <span class="name">{e.name}</span>
-          </button>
-        {/each}
-        {#if f}
-          {@const sk = weatherOf(f.code, true)}
-          <span class="fc big" title={sk.label}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={sk.icon} /></svg>
-            <span class="num">{num(f.max)}°<small>{num(f.min)}°</small></span>
-          </span>
-        {/if}
-      </div>
-      {#if dayColumns.length}
-        <div class="cols" style:--n={dayColumns.length}>
+  {:else if view !== 'mois'}
+    <section class="board schedule" class:week={view === 'semaine'}>
+      {#if columns.length}
+        <div class="cols" class:banded style:--n={columns.length}>
           <div class="colhead gutter"></div>
-          {#each dayColumns as c (c.key)}
-            <div class="colhead" style:--c={c.color}><span class="who">{initial(c.name)}</span>{c.name}</div>
+          {#each columns as c (c.key)}
+            <div class="colhead" class:today={c.today} class:past={view === 'semaine' && c.past}>
+              {#if view === 'semaine'}
+                {@const f = forecast.get(c.day)}
+                <span class="title">
+                  <span class="dname">{short(c.day)}</span>
+                  <b class="dnum num">{Number(c.day.slice(8))}</b>
+                </span>
+                {#if f}
+                  {@const sk = weatherOf(f.code, true)}
+                  <span class="fc" title={sk.label}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={sk.icon} /></svg>
+                    <span class="num">{num(f.max)}°</span>
+                  </span>
+                {/if}
+                {#if holidays.get(c.day)}<span class="hol">{holidays.get(c.day)}</span>{/if}
+              {:else}
+                <span class="person" style:--c={c.color}><span class="who">{initial(c.name)}</span>{c.name}</span>
+              {/if}
+            </div>
           {/each}
+          {#if banded}
+            <div class="bandcell gutter"></div>
+            {#each columns as c (c.key)}
+              <div class="bandcell" class:past={view === 'semaine' && c.past}>
+                {#each c.band as e (e.key)}
+                  <button class="ev pill" class:over={e.over} style:--c={e.color} onclick={() => (open = e)}>
+                    <span class="name">{e.name}</span>
+                    {#if e.continues && e.endHour}<span class="hour num">{hours(e)}</span>{/if}
+                  </button>
+                {/each}
+              </div>
+            {/each}
+          {/if}
           <div class="timeline">
             {#each hourMarks as m (m)}
               <div class="mark" style:top={at(m)}><span class="num">{pad(m / 60)}:00</span></div>
             {/each}
-            {#if anchor === today && nowMinutes >= range.first && nowMinutes <= range.last}
-              <div class="nowline" style:top={at(nowMinutes)}></div>
-            {/if}
             <div class="lanes">
-              {#each dayColumns as c (c.key)}
-                <div class="col">
+              {#each columns as c (c.key)}
+                <div class="col" class:past={view === 'semaine' && c.past} class:today={c.today}>
+                  {#if c.today && nowShown}
+                    <div class="nowshade" style:height={at(nowMinutes)}></div>
+                  {/if}
                   {#each c.events as e (e.key)}
                     <button
                       class="ev slot"
                       class:over={e.over}
                       class:short={e.to - e.from < 75}
+                      class:tight={view === 'semaine' && e.lanes > 2}
+                      class:marked={view === 'semaine' && e.lanes === 1}
                       style:--c={e.color}
                       style:top={at(e.from)}
                       style:height={`calc(${at(e.to)} - ${at(e.from)} - 3px)`}
                       style:left={`calc(${(e.lane / e.lanes) * 100}% + 3px)`}
-                      style:width={`calc(${100 / e.lanes}% - 6px)`}
+                      style:width={`calc(${widthOf(e) * 100}% - 6px)`}
                       onclick={() => (open = e)}
                     >
                       <span class="name">{e.name}</span>
                       <span class="hour num">{hours(e)}</span>
-                      {#if e.location}<span class="place">{e.location}</span>{/if}
+                      {#if e.location && view === 'jour'}<span class="place">{e.location}</span>{/if}
+                      {#if view === 'semaine' && e.lanes === 1}<span class="who tiny" aria-hidden="true">{initial(e.calendarName)}</span>{/if}
                     </button>
                   {/each}
+                  {#if c.today && nowShown}
+                    <div class="nowmark" style:top={at(nowMinutes)}></div>
+                  {/if}
                 </div>
               {/each}
             </div>
+            {#if nowShown}
+              <div class="nowline" style:top={at(nowMinutes)}>
+                <span class="num">{pad(now.getHours())}:{pad(now.getMinutes())}</span>
+              </div>
+            {/if}
           </div>
         </div>
       {:else}
@@ -667,39 +645,49 @@
     font-size: 18px;
   }
 
-  .week {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    grid-template-rows: repeat(2, minmax(0, 1fr));
-    gap: 1px;
-    background: var(--line);
-  }
-
-  .square {
+  /* ---- the schedule: the week's days or the day's people, hour by hour ---- */
+  .schedule {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    min-height: 0;
-    padding: 16px 14px 12px;
-    background: var(--surface);
   }
 
-  .head {
+  .cols {
+    --gutter: 64px;
+    flex: 1;
+    min-height: 0;
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: var(--gutter) repeat(var(--n), minmax(0, 1fr));
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .cols.banded {
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  .colhead {
+    display: flex;
     align-items: center;
-    row-gap: 2px;
-    padding: 0 4px;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    min-width: 0;
+    padding: 12px 12px 10px;
+    border-left: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .colhead.gutter,
+  .bandcell.gutter {
+    border-left: 0;
   }
 
   .title {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .dname {
-    font-size: clamp(22px, 1.6vw, 28px);
+    font-size: clamp(19px, 1.4vw, 24px);
     font-weight: 650;
   }
 
@@ -708,82 +696,85 @@
     place-items: center;
     min-width: 1.6em;
     height: 1.6em;
-    font-size: clamp(22px, 1.6vw, 28px);
+    font-size: clamp(19px, 1.4vw, 24px);
     font-weight: 700;
     line-height: 1;
   }
 
-  .today .dnum,
-  .dnum.circle {
+  .colhead.today .dnum {
     border-radius: 999px;
     background: var(--alert);
     color: #fff;
   }
 
-  .today .dname {
+  .colhead.today .dname {
     color: var(--alert);
   }
 
-  .dname-next {
-    font-size: clamp(22px, 1.6vw, 28px);
-    font-weight: 650;
-    line-height: 1.6;
-  }
-
-  .count {
-    grid-column: 1;
-    font-size: 15px;
-    font-weight: 550;
+  .colhead.past {
     color: var(--ink-3);
   }
 
   .fc {
-    grid-row: span 2;
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 17px;
+    margin-left: auto;
+    font-size: 16px;
     font-weight: 650;
     color: var(--ink-2);
   }
 
   .fc svg {
-    width: 30px;
-    height: 30px;
+    width: 26px;
+    height: 26px;
     fill: var(--ink-3);
   }
 
-  .fc small {
-    margin-left: 6px;
-    font-weight: 500;
-    color: var(--ink-3);
+  .hol {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--warm-soft);
+    color: var(--warm-ink);
+    font-size: 14px;
+    font-weight: 650;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
   }
 
-  /* A day's events: as many as fit, the rest a swipe away. */
-  .events,
-  .soon {
+  .person {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    font-size: 19px;
+    font-weight: 650;
+  }
+
+  /* What lasts all day, along the top of its column. */
+  .bandcell {
     display: flex;
     flex-direction: column;
-    gap: 7px;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    list-style: none;
+    gap: 4px;
+    min-width: 0;
+    max-height: 92px;
+    padding: 6px;
     overflow-y: auto;
     scrollbar-width: none;
-    /* A full square fades out at its foot: there is more, a swipe away. */
-    padding-bottom: 18px;
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+    border-left: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .past {
+    background: color-mix(in srgb, var(--ink) 3%, var(--surface));
   }
 
   .ev {
     display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
     border: 0;
-    padding: 9px 10px 9px 13px;
-    border-radius: var(--r-sm);
+    border-radius: 10px;
     background: color-mix(in srgb, var(--c) 24%, var(--surface));
     color: var(--ink);
     text-align: left;
@@ -791,157 +782,45 @@
     cursor: pointer;
   }
 
-  .ev.allday {
-    background: color-mix(in srgb, var(--c) 42%, var(--surface));
-  }
-
   .ev.over {
     opacity: 0.5;
   }
 
-  .txt {
-    display: grid;
-    flex: 1;
-    min-width: 0;
-    gap: 1px;
-  }
-
   .ev .name {
-    font-size: 17px;
+    font-size: 16px;
     font-weight: 650;
-    line-height: 1.25;
-    overflow-wrap: anywhere;
+    line-height: 1.2;
+    overflow-wrap: break-word;
+    hyphens: auto;
   }
 
   .ev .hour {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 500;
     color: var(--ink-2);
   }
 
-  .next {
-    background: color-mix(in srgb, var(--ink) 3%, var(--surface));
-  }
-
-  .soon button {
-    display: flex;
+  .ev.pill {
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     width: 100%;
-    border: 0;
-    padding: 6px 4px;
-    background: none;
-    color: var(--ink);
-    text-align: left;
-    font: inherit;
-    cursor: pointer;
+    padding: 4px 10px;
+    background: color-mix(in srgb, var(--c) 42%, var(--surface));
   }
 
-  .sday {
-    flex: none;
-    width: 4.2em;
-    font-size: 15px;
-    font-weight: 650;
-    color: var(--ink-2);
-  }
-
-  .sday::first-letter {
-    text-transform: uppercase;
-  }
-
-  .dot {
-    flex: none;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--c);
-  }
-
-  .sname {
+  .ev.pill .name {
+    flex: 1;
     min-width: 0;
-    font-size: 16px;
-    font-weight: 600;
+    font-size: 15px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .soon .muted,
-  .more {
-    padding: 6px 4px;
-    font-size: 15px;
-    color: var(--ink-3);
-  }
-
-  .hol {
-    padding: 4px 12px;
-    border-radius: 999px;
-    background: var(--warm-soft);
-    color: var(--warm-ink);
-    font-size: 15px;
-    font-weight: 650;
-  }
-
-  /* ---- the day: a schedule, a column per person ---- */
-  .day {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .dayhead {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px 14px;
-    padding: 16px 20px;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .dayhead .dname,
-  .dayhead .dnum {
-    font-size: clamp(26px, 2vw, 34px);
-  }
-
-  .ev.band {
-    width: auto;
-    padding: 6px 16px 6px 6px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--c) 42%, var(--surface));
-  }
-
-  .fc.big {
-    margin-left: auto;
-    font-size: 20px;
-  }
-
-  .fc.big svg {
-    width: 36px;
-    height: 36px;
-  }
-
-  .cols {
-    --gutter: 72px;
-    flex: 1;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: var(--gutter) repeat(var(--n), minmax(0, 1fr));
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .colhead {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 10px;
-    font-size: 19px;
-    font-weight: 650;
-    border-bottom: 1px solid var(--line);
-  }
-
   .timeline {
     grid-column: 1 / -1;
     position: relative;
-    margin: 14px 0 16px;
+    margin: 12px 0 14px;
   }
 
   .mark {
@@ -954,33 +833,13 @@
 
   .mark span {
     position: absolute;
-    left: 10px;
+    left: 8px;
     top: -10px;
     padding-right: 6px;
     background: var(--surface);
     font-size: 14px;
     font-weight: 550;
     color: var(--ink-3);
-  }
-
-  .nowline {
-    position: absolute;
-    left: calc(var(--gutter) - 6px);
-    right: 0;
-    z-index: 2;
-    height: 0;
-    border-top: 2px solid var(--alert);
-  }
-
-  .nowline::before {
-    content: '';
-    position: absolute;
-    left: -6px;
-    top: -7px;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--alert);
   }
 
   .lanes {
@@ -995,24 +854,110 @@
     border-left: 1px solid var(--line);
   }
 
+  /* Where we are: today's hours gone by, lightly shaded; a red line now,
+     across the whole week, stronger in today's column. */
+  .nowshade {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    background: color-mix(in srgb, var(--ink) 4%, transparent);
+    pointer-events: none;
+  }
+
+  .nowline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 2;
+    height: 0;
+    border-top: 1px solid color-mix(in srgb, var(--alert) 45%, transparent);
+    pointer-events: none;
+  }
+
+  .nowline span {
+    position: absolute;
+    left: 4px;
+    top: -12px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--alert);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .nowmark {
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 3;
+    height: 0;
+    border-top: 3px solid var(--alert);
+    pointer-events: none;
+  }
+
+  .nowmark::before {
+    content: '';
+    position: absolute;
+    left: -7px;
+    top: -8px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--alert);
+  }
+
   .ev.slot {
     position: absolute;
-    display: flex;
+    /* A thin edge of the board around each: overlapping ones stay apart. */
+    box-shadow: 0 0 0 1.5px var(--surface);
     flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
     gap: 1px;
-    padding: 6px 10px;
+    padding: 5px 8px;
     overflow: hidden;
-    min-height: 26px;
+    min-height: 24px;
+  }
+
+  .slot .who.tiny {
+    position: absolute;
+    right: 5px;
+    top: 5px;
+    width: 22px;
+    height: 22px;
+    font-size: 12px;
+  }
+
+  .slot.marked .name {
+    padding-right: 22px;
+  }
+
+  /* Three or more side by side in a week's column: smaller words. */
+  .slot.tight {
+    padding: 4px 6px;
+  }
+
+  .slot.tight .name {
+    font-size: 14px;
+    overflow-wrap: normal;
+    hyphens: manual;
+  }
+
+  .slot.tight .hour {
+    display: none;
+  }
+
+  .slot .place {
+    font-size: 14px;
+    color: var(--ink-2);
   }
 
   /* An hour or less: the name and the hours on one line. */
   .ev.slot.short {
     flex-direction: row;
     align-items: center;
-    gap: 10px;
-    padding: 2px 10px;
+    gap: 8px;
+    padding: 2px 8px;
   }
 
   .slot.short .name {
@@ -1030,9 +975,17 @@
     display: none;
   }
 
-  .slot .place {
-    font-size: 14px;
-    color: var(--ink-2);
+  /* In a week's narrow column, a short event keeps its name only. */
+  .week .slot.short .hour {
+    display: none;
+  }
+
+  .slot.short .who.tiny {
+    top: 50%;
+    transform: translateY(-50%);
+    width: 18px;
+    height: 18px;
+    font-size: 11px;
   }
 
   .nothing {
@@ -1223,15 +1176,7 @@
     cursor: pointer;
   }
 
-  /* A tablet held upright: the week on two columns. */
-  @media (max-width: 1100px) {
-    .week {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-template-rows: repeat(4, minmax(0, 1fr));
-    }
-  }
-
-  /* A phone: the page scrolls, the week is a list of days. */
+  /* A phone: the page scrolls. */
   @media (max-width: 820px) {
     .cal {
       height: auto;
@@ -1246,17 +1191,17 @@
       text-align: left;
     }
 
-    .week {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: none;
-    }
-
-    .events {
-      overflow: visible;
+    /* The schedule keeps its hours: it scrolls sideways. */
+    .schedule {
+      overflow-x: auto;
     }
 
     .cols {
       min-height: 900px;
+    }
+
+    .week .cols {
+      min-width: 900px;
     }
 
     .month {
