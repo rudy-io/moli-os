@@ -132,6 +132,8 @@ jamais à une adresse venue de la page.
 
 L'écran qui relaie le Bluetooth (navigateur ou appli) ne voit que des octets BTP : PASE,
 l'attestation, l'installation du fabric, l'envoi du réseau Thread et CASE restent dans Moli.
+Dans l'appli Android, le pont Bluetooth ne répond qu'à la page de la maison, avec le même
+contrôle d'hôte et de nonce que les autres messages.
 
 Preuves : les lignes `matter/pairings` de `crates/moli-api/tests/routes.txt` ;
 `the_code_never_shows_in_debug` et `reports_are_bounded_bytes` dans
