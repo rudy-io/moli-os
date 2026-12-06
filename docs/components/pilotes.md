@@ -1386,6 +1386,7 @@ kind = "frigate"
 # review = { host = "nvr.example", port = 8971, user = "moli" }  # le passé (frise, événements, clips, zones)
 # plate_wait_s = 15                     # délai de lecture d'une plaque avant « voiture inconnue »
 # plate_tolerance = 0                  # erreurs de lecture admises face à une plaque connue (0 : la même)
+# h264 = { url = "http://nvr.example:5011", cameras = ["jardin"] }  # enregistrements H.265 convertis
 ```
 
 - **Voitures et plaques** (Frigate avec `lpr`) : `last_car` (texte, par caméra) est le nom de la
@@ -1401,6 +1402,18 @@ kind = "frigate"
   de dos, compte aussi, plus tard). Une voiture garée (`stationary`) ne compte pas ; une voiture
   arrivée en roulant et arrêtée avant la lecture (camion au portail) compte quand même, 10 s. Les
   zones connues, `car_unknown` vaut 0 (un capteur sans valeur passe pour muet dans l'alarme).
+
+- **H.264** (facultatif, `h264`, avec `review`) : pour une caméra qui enregistre en H.265, que
+  certains navigateurs ne lisent pas. La page le teste (`canPlayType` de `hvc1`/`hev1`) et demande l'enregistrement avec `h264=true` ;
+  pour une caméra de `cameras`, Moli le prend alors au convertisseur (`GET /<caméra>/<début>/<fin>.mp4`,
+  MP4 fragmenté au fil de l'encodage : pas de longueur, pas d'avance dans le clip), sinon à Frigate
+  comme avant ; s'il est occupé ou en échec, l'enregistrement tel quel. Le convertisseur est dans
+  `integrations/frigate/h264/` (`converter.py`, un exemple de service compose) : à côté de Frigate,
+  dans son image, VAAPI sinon processeur (`nice`, deux fils), deux conversions à la fois, une heure
+  de vidéo au plus, 30 min de conversion au plus, un lecteur muet 30 s lâché. Il lit toutes les
+  caméras de Frigate : il ne répond qu'avec le **jeton** partagé (`H264_TOKEN` de son côté,
+  `moli-os secrets set <instance> h264_token` de celui de Moli ; sans jeton, il ne démarre pas et
+  Moli ne l'appelle pas). HTTP en clair : son port sur l'adresse du réseau de la maison seulement.
 
 - **go2rtc** (facultatif) : un go2rtc qui lit les mêmes caméras (celui de Frigate quand son port
   est ouvert, ou un autre). Images par `GET /api/frame.jpeg?src=<flux>` ; **direct** WebRTC joué

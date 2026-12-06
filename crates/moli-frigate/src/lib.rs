@@ -71,6 +71,20 @@ pub struct Config {
     /// tolerance for its matches). A plate is not who drives.
     #[serde(default)]
     pub plate_tolerance: Option<usize>,
+    /// A converter next to Frigate turning recordings into H.264, for the
+    /// browsers that cannot play H.265, and the cameras recording in H.265.
+    #[serde(default)]
+    pub h264: Option<H264Config>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct H264Config {
+    /// `http://host:port` (plain HTTP, on the home network). The token it
+    /// asks for is in the vault (`h264_token`).
+    pub url: String,
+    /// The Frigate cameras whose recordings go through it.
+    pub cameras: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -99,6 +113,30 @@ fn default_review_user() -> String {
 /// The vault's names for the review API.
 const PASSWORD: &str = "password";
 const CERTIFICATE: &str = "certificate";
+/// The vault's name for the token shared with the H.264 converter.
+const H264_TOKEN: &str = "h264_token";
+
+/// The H.264 converter for this camera, when `h264` names it and the vault
+/// has the token shared with it.
+fn converter(ctx: &DriverCtx, config: &Config, camera: &str) -> Option<review::Converter> {
+    let h264 = config
+        .h264
+        .as_ref()
+        .filter(|c| c.cameras.iter().any(|n| n == camera))?;
+    let Some(at) = moli_net::upnp::Location::parse(&h264.url) else {
+        tracing::warn!(instance = %ctx.instance(), %camera, "frigate h264: url is not http://host:port, the converter is not used");
+        return None;
+    };
+    let Some(token) = ctx.secret(H264_TOKEN) else {
+        tracing::warn!(instance = %ctx.instance(), %camera, "frigate h264: no token in the vault (moli-os secrets set <instance> h264_token)");
+        return None;
+    };
+    Some(review::Converter {
+        host: at.host,
+        port: at.port,
+        token,
+    })
+}
 
 /// Frigate's API for the past, as the start found it.
 enum Review {
@@ -1074,6 +1112,7 @@ fn provide_media(
             std::sync::Arc::new(review::Camera {
                 api: std::sync::Arc::clone(api),
                 name: camera.to_owned(),
+                h264: converter(ctx, config, camera),
             }),
         );
         let seen = std::sync::Arc::new(review::Seen {
