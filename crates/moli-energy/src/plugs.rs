@@ -21,14 +21,16 @@ pub fn meters(config: &Config, devices: &[(&Device, &Label)]) -> Vec<MeterConfig
         return Vec::new();
     }
     let read = declared(config);
-    let ids: HashSet<&str> = config.meters.iter().map(|m| m.id.as_str()).collect();
+    // Ids already taken, by a declared meter or one added here: a second
+    // meter under the same id would stop the energy module from starting.
+    let mut taken: HashSet<String> = config.meters.iter().map(|m| m.id.clone()).collect();
     let mut found: Vec<MeterConfig> = devices
         .iter()
         .filter(|(d, _)| !read.contains(d.id.as_str()))
         .filter_map(|(d, label)| {
             let key = power_of(d)?;
             let id = id_of(d.id.as_str());
-            if ids.contains(id.as_str()) {
+            if !taken.insert(id.clone()) {
                 return None;
             }
             let name = label
@@ -44,30 +46,36 @@ pub fn meters(config: &Config, devices: &[(&Device, &Label)]) -> Vec<MeterConfig
 }
 
 /// The storage key of a plug's meter: never changes while its device id
-/// does not (`tuya:bf00…` → `auto-tuya-bf00…`).
+/// does not, and two device ids never share one. Letters and digits stay,
+/// `:` becomes `-`, any other byte is written `_` and its two hex digits
+/// (`tuya:bf00…` → `auto-tuya-bf00…`, `foo:bar-baz` → `auto-foo-bar_2dbaz`,
+/// `foo-bar:baz` → `auto-foo_2dbar-baz`).
 #[must_use]
 pub fn id_of(device: &str) -> String {
-    let safe: String = device
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '-'
+    use std::fmt::Write as _;
+    let mut id = String::from("auto-");
+    for b in device.bytes() {
+        match b {
+            b':' => id.push('-'),
+            b if b.is_ascii_alphanumeric() => id.push(char::from(b)),
+            b => {
+                let _ = write!(id, "_{b:02x}");
             }
-        })
-        .collect();
-    format!("auto-{safe}")
+        }
+    }
+    id
 }
 
 /// The devices any part of `[energy]` reads: meters (their point, power,
-/// price and the devices they feed), the live gauge, the battery.
+/// price, `share.while` and the devices they feed), the live gauge, the
+/// battery.
 fn declared(config: &Config) -> HashSet<String> {
     let mut points: Vec<&str> = Vec::new();
     for m in &config.meters {
         points.push(&m.point);
         points.extend(m.power.as_deref());
         points.extend(m.price_point.as_deref());
+        points.extend(m.share.as_ref().map(|s| s.when.as_str()));
     }
     points.extend(config.live.as_ref().map(|l| l.power.as_str()));
     if let Some(b) = &config.battery {
@@ -116,6 +124,7 @@ fn meter(id: String, name: &str, point: String) -> MeterConfig {
         feeds: Vec::new(),
         estimate: false,
         history: false,
+        share: None,
     }
 }
 
@@ -252,6 +261,21 @@ role = "circuit"
 power = "shelly:em2/power"
 feeds = ["airzone:salon"]
 
+[[meter]]
+id = "bureau"
+name = "Bureau"
+point = "tuya:bf00000000000000ankwn/cur_power"
+role = "appliance"
+integrate = true
+
+[[meter]]
+id = "imprimante"
+name = "Imprimante"
+point = "tuya:bf00000000000000ankwn/cur_power"
+role = "appliance"
+integrate = true
+share = { of = "bureau", while = "klipper:k2/printing" }
+
 [live]
 power = "z2m:linky/apparent_power"
 max = 9000
@@ -265,6 +289,7 @@ max = 9000
             device("shelly:em2", vec![switch(), watts("power")]),
             device("airzone:salon", vec![switch(), watts("power")]),
             device("z2m:linky", vec![switch(), watts("power")]),
+            device("klipper:k2", vec![switch(), watts("power")]),
             device(
                 "tuya:bf000000000000000new",
                 vec![switch(), watts("cur_power")],
@@ -309,7 +334,61 @@ role = "appliance"
                 device("meross:1.2.x", vec![switch(), watts("power")]),
             ],
         );
-        assert_eq!(c.meters[0].id, "auto-meross-1-2-x");
+        assert_eq!(c.meters[0].id, "auto-meross-1_2e2_2ex");
         c.check().unwrap();
+    }
+
+    #[test]
+    fn two_devices_never_share_an_id() {
+        let plug = |id: &str| device(id, vec![switch(), watts("power")]);
+        let devices = [
+            plug("foo:bar-baz"),
+            plug("foo-bar:baz"),
+            plug("meross:a.b"),
+            plug("meross:a-b"),
+            plug("meross:a_b"),
+            plug("z2m:prise:1"),
+            plug("z2m:prise-1"),
+        ];
+        let mut c = config("");
+        c.meters = found(&c, &devices);
+        assert_eq!(
+            c.meters.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            [
+                "auto-foo-bar_2dbaz",
+                "auto-foo_2dbar-baz",
+                "auto-meross-a_2db",
+                "auto-meross-a_2eb",
+                "auto-meross-a_5fb",
+                "auto-z2m-prise-1",
+                "auto-z2m-prise_2d1",
+            ]
+        );
+        c.check().unwrap();
+    }
+
+    #[test]
+    fn the_same_device_twice_or_a_declared_id_adds_one_meter_at_most() {
+        let plug = |id: &str| device(id, vec![switch(), watts("power")]);
+        // The id another device would get, taken by a declared meter.
+        let c = config(
+            r#"
+[[meter]]
+id = "auto-shelly-plug"
+name = "Prise"
+point = "shelly:other/energy"
+role = "circuit"
+"#,
+        );
+        let mut all = c.clone();
+        all.meters.extend(found(
+            &c,
+            &[plug("shelly:plug"), plug("tuya:x"), plug("tuya:x")],
+        ));
+        assert_eq!(
+            all.meters.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["auto-shelly-plug", "auto-tuya-x"]
+        );
+        all.check().unwrap();
     }
 }

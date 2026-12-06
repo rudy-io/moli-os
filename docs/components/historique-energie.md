@@ -65,7 +65,9 @@ Les compteurs cumulés deviennent des **kWh et des euros heure par heure**, gard
     dans `[energy]` pour s'en tenir aux compteurs écrits) : au démarrage, chaque appareil qui
     se commande (un `on_off` écrivable) et donne **une seule** puissance en W devient un
     `appliance` en `integrate`, d'id `auto-<id de l'appareil>` (`tuya:bf00…` →
-    `auto-tuya-bf00…`), au nom de son étiquette. Lu dans l'inventaire gardé du lancement
+    `auto-tuya-bf00…` ; lettres et chiffres gardés, `:` devient `-`, tout autre caractère
+    s'écrit `_` et son code hexadécimal, `foo:bar-baz` → `auto-foo-bar_2dbaz` : deux appareils
+    n'ont jamais le même id), au nom de son étiquette. Lu dans l'inventaire gardé du lancement
     précédent (`Hub::known_devices`), pour les instances configurées : une prise appairée
     depuis apparaît au démarrage suivant. Jamais ajoutée au total ni retranchée du reste :
     aucun chiffre de la maison ne change, une ligne s'ajoute (en ligne à part quand aucun
