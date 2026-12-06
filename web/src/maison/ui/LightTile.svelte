@@ -56,10 +56,11 @@
     }
   }
 
-  // A fixture's bulbs one by one (a colour each), its relay left out.
+  // A fixture's bulbs one by one (a colour each), its relay and its bridge
+  // group (a member that has members itself) left out.
   const bulbs = $derived(
     dimmer && isFixture(d)
-      ? (d.members ?? []).filter((m) => device(m)?.points.some((p) => ['brightness', 'color', 'color_temp'].includes(p.key)))
+      ? (d.members ?? []).filter((m) => !device(m)?.members?.length && device(m)?.points.some((p) => ['brightness', 'color', 'color_temp'].includes(p.key)))
       : [],
   );
   let apart = $state(false);

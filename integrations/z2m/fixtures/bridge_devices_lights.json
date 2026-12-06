@@ -1,0 +1,277 @@
+[
+ {
+  "ieee_address": "0x00124b00000000f0",
+  "type": "Coordinator",
+  "friendly_name": "Coordinator",
+  "disabled": false,
+  "supported": true,
+  "definition": null
+ },
+ {
+  "ieee_address": "0x00124b00000001a1",
+  "type": "Router",
+  "friendly_name": "Spot 1",
+  "disabled": false,
+  "supported": true,
+  "manufacturer": "_TZ3210_mja6r5ix",
+  "model_id": "TS0505B",
+  "definition": {
+   "model": "TS0505B_1_1",
+   "vendor": "Tuya",
+   "description": "Zigbee RGB+CCT light",
+   "exposes": [
+    {
+     "type": "light",
+     "features": [
+      {
+       "access": 7,
+       "description": "On/off state of this light",
+       "label": "State",
+       "name": "state",
+       "property": "state",
+       "type": "binary",
+       "value_off": "OFF",
+       "value_on": "ON",
+       "value_toggle": "TOGGLE"
+      },
+      {
+       "access": 7,
+       "description": "Brightness of this light",
+       "label": "Brightness",
+       "name": "brightness",
+       "property": "brightness",
+       "type": "numeric",
+       "value_max": 254,
+       "value_min": 0
+      },
+      {
+       "access": 7,
+       "description": "Color temperature of this light",
+       "label": "Color temp",
+       "name": "color_temp",
+       "property": "color_temp",
+       "type": "numeric",
+       "unit": "mired",
+       "value_max": 500,
+       "value_min": 153
+      },
+      {
+       "access": 7,
+       "description": "Color of this light in the CIE 1931 color space (x/y)",
+       "features": [
+        {
+         "access": 7,
+         "label": "X",
+         "name": "x",
+         "property": "x",
+         "type": "numeric"
+        },
+        {
+         "access": 7,
+         "label": "Y",
+         "name": "y",
+         "property": "y",
+         "type": "numeric"
+        }
+       ],
+       "label": "Color (X/Y)",
+       "name": "color_xy",
+       "property": "color",
+       "type": "composite"
+      }
+     ]
+    },
+    {
+     "access": 1,
+     "category": "diagnostic",
+     "description": "Link quality (signal strength)",
+     "label": "Linkquality",
+     "name": "linkquality",
+     "property": "linkquality",
+     "type": "numeric",
+     "unit": "lqi",
+     "value_max": 255,
+     "value_min": 0
+    }
+   ]
+  }
+ },
+ {
+  "ieee_address": "0x00124b00000001a2",
+  "type": "Router",
+  "friendly_name": "Spot 2",
+  "disabled": false,
+  "supported": true,
+  "manufacturer": "_TZ3210_mja6r5ix",
+  "model_id": "TS0505B",
+  "definition": {
+   "model": "TS0505B_1_1",
+   "vendor": "Tuya",
+   "description": "Zigbee RGB+CCT light",
+   "exposes": [
+    {
+     "type": "light",
+     "features": [
+      {
+       "access": 7,
+       "description": "On/off state of this light",
+       "label": "State",
+       "name": "state",
+       "property": "state",
+       "type": "binary",
+       "value_off": "OFF",
+       "value_on": "ON",
+       "value_toggle": "TOGGLE"
+      },
+      {
+       "access": 7,
+       "description": "Brightness of this light",
+       "label": "Brightness",
+       "name": "brightness",
+       "property": "brightness",
+       "type": "numeric",
+       "value_max": 254,
+       "value_min": 0
+      },
+      {
+       "access": 7,
+       "description": "Color temperature of this light",
+       "label": "Color temp",
+       "name": "color_temp",
+       "property": "color_temp",
+       "type": "numeric",
+       "unit": "mired",
+       "value_max": 500,
+       "value_min": 153
+      },
+      {
+       "access": 7,
+       "description": "Color of this light in the CIE 1931 color space (x/y)",
+       "features": [
+        {
+         "access": 7,
+         "label": "X",
+         "name": "x",
+         "property": "x",
+         "type": "numeric"
+        },
+        {
+         "access": 7,
+         "label": "Y",
+         "name": "y",
+         "property": "y",
+         "type": "numeric"
+        }
+       ],
+       "label": "Color (X/Y)",
+       "name": "color_xy",
+       "property": "color",
+       "type": "composite"
+      }
+     ]
+    },
+    {
+     "access": 1,
+     "category": "diagnostic",
+     "description": "Link quality (signal strength)",
+     "label": "Linkquality",
+     "name": "linkquality",
+     "property": "linkquality",
+     "type": "numeric",
+     "unit": "lqi",
+     "value_max": 255,
+     "value_min": 0
+    }
+   ]
+  }
+ },
+ {
+  "ieee_address": "0x00124b00000001a3",
+  "type": "Router",
+  "friendly_name": "Spot 3",
+  "disabled": false,
+  "supported": true,
+  "manufacturer": "_TZ3210_mja6r5ix",
+  "model_id": "TS0505B",
+  "definition": {
+   "model": "TS0505B_1_1",
+   "vendor": "Tuya",
+   "description": "Zigbee RGB+CCT light",
+   "exposes": [
+    {
+     "type": "light",
+     "features": [
+      {
+       "access": 7,
+       "description": "On/off state of this light",
+       "label": "State",
+       "name": "state",
+       "property": "state",
+       "type": "binary",
+       "value_off": "OFF",
+       "value_on": "ON",
+       "value_toggle": "TOGGLE"
+      },
+      {
+       "access": 7,
+       "description": "Brightness of this light",
+       "label": "Brightness",
+       "name": "brightness",
+       "property": "brightness",
+       "type": "numeric",
+       "value_max": 254,
+       "value_min": 0
+      },
+      {
+       "access": 7,
+       "description": "Color temperature of this light",
+       "label": "Color temp",
+       "name": "color_temp",
+       "property": "color_temp",
+       "type": "numeric",
+       "unit": "mired",
+       "value_max": 500,
+       "value_min": 153
+      },
+      {
+       "access": 7,
+       "description": "Color of this light in the CIE 1931 color space (x/y)",
+       "features": [
+        {
+         "access": 7,
+         "label": "X",
+         "name": "x",
+         "property": "x",
+         "type": "numeric"
+        },
+        {
+         "access": 7,
+         "label": "Y",
+         "name": "y",
+         "property": "y",
+         "type": "numeric"
+        }
+       ],
+       "label": "Color (X/Y)",
+       "name": "color_xy",
+       "property": "color",
+       "type": "composite"
+      }
+     ]
+    },
+    {
+     "access": 1,
+     "category": "diagnostic",
+     "description": "Link quality (signal strength)",
+     "label": "Linkquality",
+     "name": "linkquality",
+     "property": "linkquality",
+     "type": "numeric",
+     "unit": "lqi",
+     "value_max": 255,
+     "value_min": 0
+    }
+   ]
+  }
+ }
+]
