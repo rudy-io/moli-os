@@ -453,8 +453,8 @@ base_topic = "zigbee2mqtt"
 
 # Native Matter: production attestation roots, fabric keys only in the encrypted vault.
 # Devices are added from the interface (Système → Ajouter un appareil → Matter), by their
-# code, with no restart: a new Thread device over the Bluetooth of the phone (Moli app) or
-# browser that shows the page, given the Thread network of the border router below.
+# code, with no restart: a new Thread device over the Bluetooth of the browser (Chrome/Edge
+# over https) that shows the page, given the Thread network of the border router below.
 # See integrations/matter/README.md and thread.md.
 # Optional driver.options.udp_port = 5541 for a fixed UDP listener and scoped host firewall rule.
 # [[driver]]

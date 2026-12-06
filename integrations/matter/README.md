@@ -6,7 +6,7 @@
 or Python service. The standard build has no BlueZ/BLE dependency. Devices are added **from the
 interface, by their code, without a restart** (System → Add a device → A Matter device?): a device
 already on the network (shared from another app) over IP, and a **new Thread device over the
-Bluetooth of the screen** showing the page (Moli app on Android, or Chrome/Edge over https), which
+Bluetooth of the screen** showing the page (Chrome/Edge over https, on a computer or an Android phone), which
 only relays bytes while Moli runs the protocol and gives the device the border router's Thread
 network; see [thread.md](thread.md).
 Physical validation covers OnOff on the Hue bridge, and read-only electrical
@@ -54,7 +54,13 @@ For a new Thread device, the screen that started the pairing relays the Bluetoot
 and indications, as base64) and Moli runs BTP (the vendored sans-IO `matter-ble` engine), PASE,
 attestation, NOC installation, Thread provisioning, then CASE over IP through the border router
 (`MatterController::commission_over_link`). The Thread dataset comes from the border router's REST
-API (`otbr` option) or, once pasted in the page, from the vault (`thread_dataset`).
+API (`otbr` option) or, once pasted in the page, from the vault (`thread_dataset`); no route ever
+sends it back, and it is never logged. Only the `otbr` address of the configuration is queried,
+never one coming from the page.
+
+Validated on hardware: a new IKEA GRILLPLATS (Thread, firmware 1.4.6) added this way with Chrome,
+then Brave, on Android. **Not yet validated on hardware: “already in another app”** (sharing over
+the network); it is covered by tests only. The Moli Android app does not relay Bluetooth yet.
 
 ```toml
 otbr = "192.168.1.x"                  # OpenThread border router API, port 8081 by default

@@ -7,8 +7,10 @@ redémarrer, sans chip-tool et sans rien taper dans un terminal :
 **Système → Ajouter un appareil → Un appareil Matter ?**, le code de l’appareil
 (les 11 chiffres ou le texte `MT:…` du QR code), « Neuf (Thread) ».
 
-- **Le Bluetooth est celui de l’écran** qui affiche la page : l’appli Moli sur
-  Android, ou Chrome/Edge sur un ordinateur (adresse en `https`, ou `localhost`).
+- **Le Bluetooth est celui de l’écran** qui affiche la page : Chrome ou Edge,
+  sur un ordinateur ou un téléphone Android (adresse en `https`, ou `localhost`).
+  Brave le coupe par défaut (`brave://flags/#brave-web-bluetooth-api`) ; aucun
+  navigateur iOS ne l’a. L’appli Moli Android ne sert pas encore de relais.
   Le serveur n’a besoin d’aucun adaptateur Bluetooth. Cet écran ne fait que
   relayer des octets : Moli fait BTP, PASE, la vérification du certificat,
   l’installation du fabric et l’envoi du réseau Thread. La clé du réseau et
@@ -46,10 +48,10 @@ qui marche, avec sa route IPv6 et le mDNS jusqu’à Moli
 ([guide OpenThread](https://openthread.io/guides/border-router)). Sur Proxmox,
 le passage de la radio, le multicast et le routage IPv6 se vérifient hors de Moli.
 
-Validation : la chaîne Bluetooth relayée est couverte par des tests (moteur BTP
-de la pile, relais de Moli, client de la page) ; l’appairage d’un appareil
-Thread réel par ce chemin reste à valider sur matériel
-([matrice communautaire](COMMUNITY-TESTS.md)).
+Validation : une prise IKEA GRILLPLATS neuve (Thread, firmware 1.4.6) a été
+ajoutée par ce chemin avec Chrome, puis Brave, sur Android. **« Déjà dans une
+autre application » n’a pas encore abouti sur du vrai matériel** : couvert par
+des tests seulement ([matrice communautaire](COMMUNITY-TESTS.md)).
 
 ## EN
 
@@ -58,8 +60,10 @@ restart, without chip-tool and without typing anything in a terminal:
 **System → Add a device → A Matter device?**, the device’s code (its 11 digits
 or the `MT:…` text of its QR code), “New (Thread)”.
 
-- **Bluetooth comes from the screen** showing the page: the Moli app on Android,
-  or Chrome/Edge on a computer (over `https`, or `localhost`). The server needs
+- **Bluetooth comes from the screen** showing the page: Chrome or Edge, on a
+  computer or an Android phone (over `https`, or `localhost`). Brave turns it
+  off by default (`brave://flags/#brave-web-bluetooth-api`); no iOS browser has
+  it. The Moli Android app does not relay it yet. The server needs
   no Bluetooth adapter. That screen only relays bytes: Moli runs BTP, PASE,
   attestation, fabric installation and Thread provisioning. The network key and
   the fabric keys never leave Moli in clear.
@@ -78,6 +82,7 @@ added from the same page (“Already in another app”) with the sharing code th
 app shows, over IP through the border router (`pairing_address` and its pace if
 its commissionable record does not cross the router; see [README.md](README.md)).
 
-Moli does not create, configure or flash a border router. The relayed Bluetooth
-path is covered by tests (BTP engine, Moli’s relay, page client); pairing a real
-Thread device through it remains to be validated on hardware.
+Moli does not create, configure or flash a border router. Validated on
+hardware: a new IKEA GRILLPLATS (Thread, firmware 1.4.6) added this way with
+Chrome, then Brave, on Android. **“Already in another app” has not yet
+succeeded on real hardware**: covered by tests only.
