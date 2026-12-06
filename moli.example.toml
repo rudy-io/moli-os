@@ -451,8 +451,11 @@ base_topic = "zigbee2mqtt"
 # kind = "drive"        # drive : retrait en magasin, comparé ; online : livré, rattaché à un produit
 # site = "https://www.exemple.fr"
 
-# Native Matter: production attestation roots, pairing code only in encrypted vault.
-# See integrations/matter/README.md (IP / multi-admin; no Bluetooth commissioning).
+# Native Matter: production attestation roots, fabric keys only in the encrypted vault.
+# Devices are added from the interface (Système → Ajouter un appareil → Matter), by their
+# code, with no restart: a new Thread device over the Bluetooth of the browser (Chrome/Edge
+# over https) that shows the page, given the Thread network of the border router below.
+# See integrations/matter/README.md and thread.md.
 # Optional driver.options.udp_port = 5541 for a fixed UDP listener and scoped host firewall rule.
 # [[driver]]
 # id = "matter"
@@ -460,3 +463,4 @@ base_topic = "zigbee2mqtt"
 # [driver.options]
 # paa_roots = "/run/matter-trust/paa"
 # cd_roots = "/run/matter-trust/cd"
+# otbr = "192.168.1.x"   # OpenThread border router REST API (port 8081 by default): its active dataset

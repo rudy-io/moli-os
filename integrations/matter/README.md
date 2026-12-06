@@ -3,11 +3,12 @@
 [Guide de revue et matrice de validation / Maintainer handoff](REVIEW.md).
 
 **Matter IP testé sur pont Hue / Hue IP validation: [hardware report](HARDWARE.md).** Native Rust controller; no Matter Server
-or Python service. The standard build has no BlueZ/BLE dependency and supports devices
-already on an IP network, including Thread devices reachable through an existing border
-router. Bluetooth commissioning is not part of this contribution: the vendored stack is
-trimmed to what Moli builds and tests, so a Thread device is onboarded with its own app or
-another controller first and then driven over IP; see [thread.md](thread.md).
+or Python service. The standard build has no BlueZ/BLE dependency. Devices are added **from the
+interface, by their code, without a restart** (System → Add a device → A Matter device?): a device
+already on the network (shared from another app) over IP, and a **new Thread device over the
+Bluetooth of the screen** showing the page (Chrome/Edge over https, on a computer or an Android phone), which
+only relays bytes while Moli runs the protocol and gives the device the border router's Thread
+network; see [thread.md](thread.md).
 Physical validation covers OnOff on the Hue bridge, and read-only electrical
 measurement on one IKEA GRILLPLATS plug ([report](HARDWARE.md)): covers, lock and
 thermostat ran on the virtual accessory, not on hardware.
@@ -39,14 +40,36 @@ Both directories must contain production attestation roots accepted by
 read-only in containers. Example/test roots are never selected automatically.
 IPv6 and mDNS multicast must reach the device (normally host networking).
 
-Open a commissioning window from the device's existing controller (multi-admin/share
-Matter device). Feed the resulting manual or QR pairing code through stdin using
-`moli-os secrets set matter pairing_code`, then restart Moli. Never put the code in TOML,
-shell arguments, logs, tickets or API requests. Initial devices must already be on-network;
-use the manufacturer's controller for initial Wi-Fi/Thread setup. The pairing code is
-read once per driver run and consumed **before** network commissioning. A supervisor
-restart therefore cannot silently repeat a partially completed pairing. On failure,
-inspect the device's fabric membership before explicitly supplying a new code.
+### Adding a device
+
+From the interface: **System → Add a device → A Matter device?** Type the code (11 digits, or the
+`MT:…` text of the QR code) and say whether the device is new (Thread, over Bluetooth) or already in
+another app (open its sharing there: « Turn on pairing mode », « Share »). The code goes to the
+running driver in memory (`POST /api/integrations/matter/pairings`, people at home only, see
+`docs/components/api.md`): it is never written, never logged, and used once. The new node is
+watched at once; nothing restarts. One pairing at a time; nothing is retried by itself. On a failure
+whose outcome is unknown, inspect the device's fabric membership before trying again.
+
+For a new Thread device, the screen that started the pairing relays the Bluetooth link (GATT writes
+and indications, as base64) and Moli runs BTP (the vendored sans-IO `matter-ble` engine), PASE,
+attestation, NOC installation, Thread provisioning, then CASE over IP through the border router
+(`MatterController::commission_over_link`). The Thread dataset comes from the border router's REST
+API (`otbr` option) or, once pasted in the page, from the vault (`thread_dataset`); no route ever
+sends it back, and it is never logged. Only the `otbr` address of the configuration is queried,
+never one coming from the page.
+
+Validated on hardware (2026-12-05): a new IKEA GRILLPLATS (Thread, firmware 1.4.6) added this way
+with Chrome, then Brave, on Android. **Not yet validated on hardware: “already in another app”** (sharing over
+the network); it is covered by tests only. The Moli Android app does not relay Bluetooth yet.
+
+```toml
+otbr = "192.168.1.x"                  # OpenThread border router API, port 8081 by default
+```
+
+The older path remains for scripted installs: feed a code through stdin with
+`moli-os secrets set matter pairing_code` and restart; it is read once per driver run and consumed
+**before** network commissioning, so a supervisor restart cannot silently repeat it. Never put a
+code in TOML, shell arguments, logs or tickets.
 
 **A device that never shows up for pairing.** Some Thread devices, shared from another
 controller, open their commissioning window but their commissionable record (`_matterc._udp`
@@ -56,7 +79,7 @@ where it listens — its operational address (`_matter._tcp` AAAA record, port 5
 for a sleepy device, its pace (`SII`/`SAI` from the same record, in ms):
 
 ```toml
-pairing_address = "[fd00::1]:5540"   # tried instead of mDNS while a pairing_code waits
+pairing_address = "[fd00::1]:5540"   # tried instead of mDNS for a device shared from another app
 pairing_idle_ms = 5000                # SII; both or neither, and only with an address
 pairing_active_ms = 2200              # SAI
 ```
@@ -100,18 +123,21 @@ after ten seconds, and rebuild after lag. Commands require a known online capabi
 Invokes, explicitly timed lock operations and attribute writes carry that deadline
 through queueing, reconnect and retransmissions; acknowledgements must be unambiguous
 and match the expected path.
-No optimistic state update is published. Restart after adding a node to enumerate it.
-No new HTTP endpoint is introduced.
+No optimistic state update is published. A node paired from the interface is enumerated at
+once, without a restart.
 After queueing an order, a deadline, controller shutdown or unusable acknowledgement
 is reported as an unknown outcome and is never automatically replayed; inspect the
 observed state before submitting another command. An explicit Matter status refusal
 is definitive and also does not trigger follow-up retries.
 
-FR : configurer explicitement les racines d'attestation de production, ouvrir le partage
-Matter depuis le contrôleur existant, saisir le code via l'entrée standard de `secrets set`,
-puis redémarrer. Le coffre chiffré conserve le tissu Matter ; un essai réel sur pont Hue (OnOff uniquement) est documenté dans `HARDWARE.md` — stores, serrure et thermostat n’ont tourné que sur l’accessoire virtuel — et les radios Thread/BLE restent non validées. Cette contribution ne contient aucun
-chemin Bluetooth : le commissionnement se fait avec l'application du fabricant ou un autre
-contrôleur, puis Moli pilote l'appareil en IP à travers le routeur de bordure existant.
+FR : configurer explicitement les racines d'attestation de production, puis ajouter les appareils
+depuis l'interface (Système → Ajouter un appareil → Matter), par leur code, sans redémarrer : un
+appareil déjà dans une autre application par son code de partage, en IP ; un appareil Thread neuf
+par le Bluetooth du téléphone (appli Moli) ou du navigateur qui affiche la page, qui ne fait que
+relayer. Moli lui donne le réseau Thread du routeur de bordure (`otbr`). Le code n'est jamais écrit.
+Le coffre chiffré conserve le tissu Matter ; un essai réel sur pont Hue (OnOff uniquement) est
+documenté dans `HARDWARE.md` — stores, serrure et thermostat n’ont tourné que sur l’accessoire
+virtuel — et l'appairage Thread par Bluetooth relayé reste à valider sur matériel.
 
 Pour compléter les essais réels sans confondre résultats simulés et matériels,
 utiliser la [matrice de validation communautaire](COMMUNITY-TESTS.md). Le seul

@@ -1,5 +1,7 @@
 //! Native IP Matter controller. Fabric private keys live only in the encrypted vault.
+mod btp;
 mod features;
+mod live;
 mod pairing;
 mod store;
 use matter_codec::Tag;
@@ -38,6 +40,11 @@ pub struct Config {
     pub pairing_idle_ms: Option<u64>,
     #[serde(default)]
     pub pairing_active_ms: Option<u64>,
+    /// The OpenThread border router's REST API (`192.168.1.x`, `otbr.local:8081`):
+    /// where a new Thread device paired from the interface gets the house's
+    /// Thread network (its active dataset), read at each pairing.
+    #[serde(default)]
+    pub otbr: Option<String>,
 }
 
 impl Config {
@@ -77,6 +84,8 @@ impl Driver for Matter {
         Box::pin(self.run(ctx))
     }
 }
+/// Nodes watched at most (one worker each).
+const MAX_NODES: usize = 64;
 fn failure() -> anyhow::Error {
     anyhow::anyhow!(moli_i18n::tr!("pilotes.matter.failed"))
 }
@@ -616,7 +625,37 @@ async fn ensure_fabric(controller: &MatterController) -> anyhow::Result<()> {
     Ok(())
 }
 impl Matter {
-    async fn run(&self, ctx: &mut DriverCtx) -> anyhow::Result<()> {
+    /// Registers the interface's way in ([`live::Service`]); its requests come
+    /// out of the returned receiver. Keep the service alive while running.
+    fn pairing(
+        &self,
+        ctx: &DriverCtx,
+        pace: Option<(Duration, Duration)>,
+    ) -> anyhow::Result<(
+        Arc<dyn moli_runtime::pairing::Pairing>,
+        mpsc::Receiver<live::Job>,
+    )> {
+        let otbr = match self.config.otbr.as_deref() {
+            Some(text) => Some(
+                live::border_router(text)
+                    .ok_or_else(|| anyhow::anyhow!(moli_i18n::tr!("pilotes.matter.otbr")))?,
+            ),
+            None => None,
+        };
+        let direct = live::Direct {
+            address: self.config.pairing_address,
+            pace,
+        };
+        let secrets = ctx.durable_secrets().ok_or_else(failure)?;
+        let (jobs, requests) = mpsc::channel(1);
+        let pairing: Arc<dyn moli_runtime::pairing::Pairing> =
+            Arc::new(live::Service::new(jobs, otbr, secrets, direct));
+        ctx.provide_pairing(&pairing);
+        Ok((pairing, requests))
+    }
+
+    /// The controller on its vault-kept fabric, with its attestation roots.
+    async fn controller(&self, ctx: &DriverCtx) -> anyhow::Result<MatterController> {
         let secrets = ctx.durable_secrets().ok_or_else(failure)?;
         let config = self.config.clone();
         let trust = tokio::task::spawn_blocking(move || {
@@ -636,16 +675,29 @@ impl Matter {
             .await
             .map_err(|_| failure())?;
         ensure_fabric(&controller).await?;
+        Ok(controller)
+    }
+
+    async fn run(&self, ctx: &mut DriverCtx) -> anyhow::Result<()> {
+        let controller = self.controller(ctx).await?;
         let pace = self.config.pairing_pace()?;
         pairing::pair(&controller, ctx, self.config.pairing_address, pace).await?;
         let nodes = controller.nodes().await.map_err(|_| failure())?;
-        anyhow::ensure!(nodes.len() <= 64, moli_i18n::tr!("pilotes.matter.failed"));
+        anyhow::ensure!(
+            nodes.len() <= MAX_NODES,
+            moli_i18n::tr!("pilotes.matter.failed")
+        );
+        // Pairing from the interface: the code reaches this running loop in
+        // memory, and the new node is watched at once (no restart).
+        let (_pairing, mut jobs) = self.pairing(ctx, pace)?;
+        let mut pairings = JoinSet::new();
         let (tx, mut rx) = mpsc::channel(128);
         let mut workers = JoinSet::new();
+        let mut watched = BTreeSet::new();
         for n in &nodes {
+            watched.insert(n.node_id);
             workers.spawn(watch(controller.node(n.node_id), tx.clone()));
         }
-        drop(tx);
         let mut devices: BTreeMap<DeviceId, (u64, u16, Endpoint)> = BTreeMap::new();
         if nodes.is_empty() {
             ctx.wait_for(moli_i18n::tr!("pilotes.matter.waiting"));
@@ -655,6 +707,18 @@ impl Matter {
         loop {
             tokio::select! {
                 _ = workers.join_next(), if !workers.is_empty() => return Err(failure()),
+                Some(job) = jobs.recv() => {
+                    pairings.spawn(live::pair(controller.clone(), job));
+                },
+                Some(paired) = pairings.join_next(), if !pairings.is_empty() => {
+                    if let Ok(Some(node)) = paired
+                        && watched.len() < MAX_NODES
+                        && watched.insert(node)
+                    {
+                        workers.spawn(watch(controller.node(node), tx.clone()));
+                        ctx.ready();
+                    }
+                },
                 command = ctx.next_command() => {
                     let Some(mut command) = command else { return Ok(()); };
                     let target = devices.get(&command.device.id);
@@ -841,6 +905,7 @@ mod tests {
             pairing_address: address.then(|| "[fd00::1]:5540".parse().unwrap()),
             pairing_idle_ms: idle,
             pairing_active_ms: active,
+            otbr: None,
         };
         assert_eq!(config(false, None, None).pairing_pace().unwrap(), None);
         assert_eq!(config(true, None, None).pairing_pace().unwrap(), None);

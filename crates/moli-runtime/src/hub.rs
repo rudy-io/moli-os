@@ -530,6 +530,9 @@ struct Model {
     printers: HashMap<DeviceId, Arc<dyn crate::media::PrintSink>>,
     lives: HashMap<DeviceId, Arc<dyn crate::media::LiveSource>>,
     reviews: HashMap<DeviceId, Arc<dyn crate::media::ReviewSource>>,
+    /// Drivers that pair new devices on request, held weakly: a stopped
+    /// driver drops its own and disappears from here.
+    pairings: Vec<(InstanceId, std::sync::Weak<dyn crate::pairing::Pairing>)>,
 }
 
 #[derive(Debug)]
@@ -2937,6 +2940,38 @@ impl Hub {
     #[must_use]
     pub fn review_source(&self, device: &DeviceId) -> Option<Arc<dyn crate::media::ReviewSource>> {
         self.read().reviews.get(device).cloned()
+    }
+
+    pub(crate) fn provide_pairing(
+        &self,
+        instance: &InstanceId,
+        pairing: &Arc<dyn crate::pairing::Pairing>,
+    ) {
+        let mut model = self.write();
+        model
+            .pairings
+            .retain(|(id, held)| id != instance && held.strong_count() > 0);
+        model
+            .pairings
+            .push((instance.clone(), Arc::downgrade(pairing)));
+    }
+
+    /// A running driver of `kind` that pairs new devices: the one of
+    /// `instance` when given, otherwise the first one running.
+    #[must_use]
+    pub fn pairing(
+        &self,
+        kind: &str,
+        instance: Option<&InstanceId>,
+    ) -> Option<(InstanceId, Arc<dyn crate::pairing::Pairing>)> {
+        let model = self.read();
+        model.pairings.iter().find_map(|(id, held)| {
+            let running = model.drivers.get(id)?;
+            if running.kind != kind || instance.is_some_and(|wanted| wanted != id) {
+                return None;
+            }
+            Some((id.clone(), held.upgrade()?))
+        })
     }
 
     pub(crate) fn provide_live(
