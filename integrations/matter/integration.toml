@@ -14,8 +14,8 @@ ports = []
 secrets = ["pairing_code", "controller_snapshot", "thread_dataset"]
 vars = []
 options = ["paa_roots", "cd_roots", "udp_port", "otbr"]
-# Ajout depuis l'interface : un appareil Thread neuf par le Bluetooth du navigateur est vérifié
-# sur matériel (IKEA GRILLPLATS). « Déjà dans une autre application » (partage par le réseau)
+# Ajout depuis l'interface : un appareil Thread neuf par le Bluetooth du navigateur ou de l'appli
+# Android est vérifié sur matériel (IKEA GRILLPLATS). « Déjà dans une autre application » (partage par le réseau)
 # n'a pas encore abouti sur du vrai matériel : tests seulement. Voir thread.md.
 [origin]
 reused = "matter-controller (Apache-2.0), native Rust IP controller"
