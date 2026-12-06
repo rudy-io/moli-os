@@ -123,7 +123,10 @@ fn converter(ctx: &DriverCtx, config: &Config, camera: &str) -> Option<review::C
         .h264
         .as_ref()
         .filter(|c| c.cameras.iter().any(|n| n == camera))?;
-    let at = moli_net::upnp::Location::parse(&h264.url)?;
+    let Some(at) = moli_net::upnp::Location::parse(&h264.url) else {
+        tracing::warn!(instance = %ctx.instance(), %camera, "frigate h264: url is not http://host:port, the converter is not used");
+        return None;
+    };
     let Some(token) = ctx.secret(H264_TOKEN) else {
         tracing::warn!(instance = %ctx.instance(), %camera, "frigate h264: no token in the vault (moli-os secrets set <instance> h264_token)");
         return None;

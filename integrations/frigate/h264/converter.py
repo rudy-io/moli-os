@@ -29,6 +29,9 @@ MAX_SPAN = 3600
 MAX_RUN_S = int(os.environ.get("MAX_RUN_S", "1800"))
 # A player that stops reading (paused, gone) for this long is let go.
 IDLE_S = 30
+# No first bytes from ffmpeg by then: stopped. Moli has already served the
+# recording as it is (it waits 20 s), the slot must not wait for nothing.
+FIRST_S = 20
 # Two conversions at once at most: the GPU (or the CPU) also runs the detection.
 SLOTS = threading.BoundedSemaphore(2)
 PATH = re.compile(r"^/([A-Za-z0-9_-]{1,64})/(\d{9,11})/(\d{9,11})\.mp4$")
@@ -105,13 +108,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 proc.wait()
 
     def stream(self, proc, errors):
-        first = proc.stdout.read(64 * 1024)
+        late = threading.Timer(FIRST_S, proc.kill)
+        late.start()
+        try:
+            first = proc.stdout.read(64 * 1024)
+        finally:
+            late.cancel()
         if not first:
             proc.wait()
             errors.seek(0)
             err = errors.read()[-300:].decode(errors="replace")
-            sys.stderr.write(f"failed {self.path}: {err}\n")
-            return self.reply(502, b"cannot convert\n")
+            sys.stderr.write(f"failed {self.path}: {err or 'nothing after %d s' % FIRST_S}\n")
+            try:
+                self.reply(502, b"cannot convert\n")
+            except OSError:
+                self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "video/mp4")
         self.send_header("Cache-Control", "no-store")

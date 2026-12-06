@@ -10,6 +10,11 @@ services:
     container_name: frigate-h264
     restart: unless-stopped
     entrypoint: ["python3", "-I", "/h264/converter.py"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp                                      # ffmpeg's errors while it runs
     environment:
       H264_TOKEN: ${H264_TOKEN:?the token shared with Moli (h264_token)}
     devices:
