@@ -58,8 +58,8 @@ API (`otbr` option) or, once pasted in the page, from the vault (`thread_dataset
 sends it back, and it is never logged. Only the `otbr` address of the configuration is queried,
 never one coming from the page.
 
-Validated on hardware: a new IKEA GRILLPLATS (Thread, firmware 1.4.6) added this way with Chrome,
-then Brave, on Android. **Not yet validated on hardware: “already in another app”** (sharing over
+Validated on hardware (2026-12-05): a new IKEA GRILLPLATS (Thread, firmware 1.4.6) added this way
+with Chrome, then Brave, on Android. **Not yet validated on hardware: “already in another app”** (sharing over
 the network); it is covered by tests only. The Moli Android app does not relay Bluetooth yet.
 
 ```toml
