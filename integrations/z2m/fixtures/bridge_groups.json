@@ -1,0 +1,57 @@
+[
+ {
+  "id": 1,
+  "friendly_name": "Spots cuisine",
+  "description": null,
+  "members": [
+   {
+    "ieee_address": "0x00124b00000001a1",
+    "endpoint": 1
+   },
+   {
+    "ieee_address": "0x00124b00000001a2",
+    "endpoint": 1
+   },
+   {
+    "ieee_address": "0x00124b00000001a3",
+    "endpoint": 1
+   }
+  ],
+  "scenes": []
+ },
+ {
+  "id": 2,
+  "friendly_name": "Vide",
+  "description": null,
+  "members": [],
+  "scenes": []
+ },
+ {
+  "id": 3,
+  "friendly_name": "Inconnu",
+  "description": null,
+  "members": [
+   {
+    "ieee_address": "0x00124b00000001a1",
+    "endpoint": 1
+   },
+   {
+    "ieee_address": "0x00124b0000ffffff",
+    "endpoint": 1
+   }
+  ],
+  "scenes": []
+ },
+ {
+  "id": 4,
+  "friendly_name": "salle/spots",
+  "description": null,
+  "members": [
+   {
+    "ieee_address": "0x00124b00000001a2",
+    "endpoint": 1
+   }
+  ],
+  "scenes": []
+ }
+]
