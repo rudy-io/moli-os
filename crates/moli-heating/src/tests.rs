@@ -1869,6 +1869,80 @@ async fn a_calendar_that_orphans_a_slot_is_refused() {
     cancel.cancel();
 }
 
+/// The day types with Travail alone: dropping the one the weekend plays.
+const TRAVAIL_ONLY: &str = r#"[
+    {"name": "Travail", "slots": [
+        {"time": "00:00", "mode": "Eco"},
+        {"time": "08:00", "mode": "Off"},
+        {"time": "18:00", "mode": "Confort"}
+    ]}
+]"#;
+
+#[tokio::test]
+async fn a_day_type_the_week_plays_is_kept_or_its_name_follows() {
+    let (hub, cancel) = house_with_calendar().await;
+    // A week where the weekend plays Repos.
+    let mixed = r#"{
+        "monday": "Travail", "tuesday": "Travail", "wednesday": "Travail",
+        "thursday": "Travail", "friday": "Travail",
+        "saturday": "Repos", "sunday": "Repos"
+    }"#;
+    order(&hub, "chauffage:maison/week", Value::from(mixed))
+        .await
+        .unwrap();
+    let saturday = "chauffage:parents/weekly_schedule_normal_saturday";
+    // Saturday plays Repos: Eco, Confort, Eco, clamped to the room.
+    until_text(&hub, saturday, "00:00/17 09:00/19 22:00/17").await;
+
+    // Repos dropped while the weekend plays it: refused, the list stands.
+    assert!(
+        order(
+            &hub,
+            "chauffage:maison/day_types",
+            Value::from(TRAVAIL_ONLY)
+        )
+        .await
+        .is_err()
+    );
+    until_text(&hub, "chauffage:maison/day_types", DAY_TYPES_JSON).await;
+
+    // Renamed: kept, and the week's point follows its names.
+    let renamed = DAY_TYPES_JSON.replace("\"Repos\"", "\"Week-end\"");
+    order(
+        &hub,
+        "chauffage:maison/day_types",
+        Value::from(renamed.as_str()),
+    )
+    .await
+    .unwrap();
+    until_text(
+        &hub,
+        "chauffage:maison/week",
+        r#"{"friday":"Travail","monday":"Travail","saturday":"Week-end","sunday":"Week-end","thursday":"Travail","tuesday":"Travail","wednesday":"Travail"}"#,
+    )
+    .await;
+    // The places did not move: Saturday still plays the same day.
+    until_text(&hub, saturday, "00:00/17 09:00/19 22:00/17").await;
+
+    // A type no day plays is dropped freely.
+    order(
+        &hub,
+        "chauffage:maison/week",
+        Value::from(week_json("Travail").as_str()),
+    )
+    .await
+    .unwrap();
+    order(
+        &hub,
+        "chauffage:maison/day_types",
+        Value::from(TRAVAIL_ONLY),
+    )
+    .await
+    .unwrap();
+    until_text(&hub, "chauffage:maison/day_types", TRAVAIL_ONLY).await;
+    cancel.cancel();
+}
+
 #[tokio::test]
 async fn day_types_and_a_week_need_the_modes_first() {
     let (hub, cancel) = stand_ins_running().await;

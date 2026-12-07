@@ -694,7 +694,18 @@ impl Heating {
                 if calendar.modes.is_empty() {
                     return Err("day types need the modes first".into());
                 }
-                calendar.day_types = modes::parse_day_types(value, &calendar.modes)?;
+                let day_types = modes::parse_day_types(value, &calendar.modes)?;
+                // The week points at places, not names: a shorter list
+                // would orphan the days playing the last types. Renaming
+                // keeps the list as long, dropping one the week plays
+                // does not, so that write is refused.
+                let played = calendar.week.iter().map(|p| p + 1).max().unwrap_or(0);
+                if day_types.len() < played {
+                    return Err(format!(
+                        "the week still plays day type number {played}, which this write drops"
+                    ));
+                }
+                calendar.day_types = day_types;
             }
             _ => {
                 if calendar.day_types.is_empty() {

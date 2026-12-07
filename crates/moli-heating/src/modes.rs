@@ -129,9 +129,17 @@ impl Calendar {
         let week = if self.week.len() == DAYS.len() {
             let mut map = serde_json::Map::new();
             for (day, position) in DAYS.iter().zip(&self.week) {
+                // A place the day types do not reach (a hand-edited state
+                // cache): the name stays empty, which the next read refuses,
+                // rather than a panic in the driver.
                 map.insert(
                     (*day).to_string(),
-                    serde_json::Value::String(self.day_types[*position].name.clone()),
+                    serde_json::Value::String(
+                        self.day_types
+                            .get(*position)
+                            .map(|day_type| day_type.name.clone())
+                            .unwrap_or_default(),
+                    ),
                 );
             }
             serde_json::to_string(&serde_json::Value::Object(map)).unwrap_or_default()
