@@ -117,6 +117,29 @@ tests de modes dans `crates/moli-os/src/managed_airzone/tests/modes.rs` ;
 `legacy_restore_clears_newer_airzone_registry_but_preserves_unrelated_omissions` dans
 `crates/moli-os/src/backup.rs`.
 
+### Matter : ajouter un appareil depuis l'interface
+
+Les routes `/api/integrations/matter/pairings` exigent une personne : un agent est refusé, et
+la demande doit venir de l'interface (origine `ui`). Comme tout `/api/integrations`, elles
+restent à la maison ; elles sont classées `humain non` dans l'inventaire. Un seul ajout tourne
+à la fois ; celui que plus personne ne suit est abandonné au bout de 60 s.
+
+Le code d'appairage va en mémoire au pilote qui tourne : il n'est ni écrit au coffre, ni
+journalisé, ni renvoyé. Le réseau Thread (dataset) est un secret : la page peut l'envoyer une
+fois, Moli le garde chiffré au coffre (`thread_dataset`), et aucune route ne le renvoie ni ne
+l'écrit dans un journal. Moli ne lit le réseau Thread qu'à l'adresse `otbr` de la configuration,
+jamais à une adresse venue de la page.
+
+L'écran qui relaie le Bluetooth (navigateur ou appli) ne voit que des octets BTP : PASE,
+l'attestation, l'installation du fabric, l'envoi du réseau Thread et CASE restent dans Moli.
+Dans l'appli Android, le pont Bluetooth ne répond qu'à la page de la maison, avec le même
+contrôle d'hôte et de nonce que les autres messages.
+
+Preuves : les lignes `matter/pairings` de `crates/moli-api/tests/routes.txt` ;
+`the_code_never_shows_in_debug` et `reports_are_bounded_bytes` dans
+`crates/moli-api/src/matter_pairing.rs` ; `one_pairing_at_a_time` et
+`failures_are_worded_without_their_fields` dans `crates/moli-matter/src/live.rs`.
+
 ### Garde : le code à chaque fois, ce que les agents peuvent, les valeurs protégées
 
 Trois règles de `[guard]`, écrites par une personne dans le fichier, jamais par un agent :

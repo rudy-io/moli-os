@@ -18,6 +18,7 @@ mod hub;
 mod journal_log;
 mod labels;
 pub mod media;
+pub mod pairing;
 mod private_state;
 mod private_state_handle;
 mod secrets;

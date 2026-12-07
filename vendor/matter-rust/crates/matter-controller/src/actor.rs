@@ -1218,6 +1218,18 @@ pub(crate) enum Command {
         label: Option<String>,
         reply: oneshot::Sender<Result<crate::NodeInfo, Error>>,
     },
+    /// Commission a device over a caller-supplied [`crate::MessageLink`]
+    /// (Moli adaptation): the BLE flow of [`Command::CommissionBle`] where the
+    /// link, not a local Bluetooth adapter, carries PASE and every
+    /// pre-operational stage. Runs on its own spawned task like
+    /// [`Command::Commission`].
+    CommissionLink {
+        setup_payload: matter_commissioning::SetupPayload,
+        network: matter_commissioning::NetworkCredentials,
+        link: crate::MessageLink,
+        label: Option<String>,
+        reply: oneshot::Sender<Result<crate::NodeInfo, Error>>,
+    },
     /// Persist `vendor_id`/`product_id` (from a post-commission `BasicInformation`
     /// read) onto the commissioned device `node_id`'s entry. Best-effort: a
     /// missing device is a no-op success. Used only by the commission
@@ -2857,6 +2869,17 @@ impl<T: AsyncDatagram, D: Discovery> Actor<T, D> {
                 // sessions' MRP/liveness.
                 self.spawn_commission(setup_payload, label, target, reply);
             }
+            Command::CommissionLink {
+                setup_payload,
+                network,
+                link,
+                label,
+                reply,
+            } => {
+                // Same off-loop pattern as `Command::Commission`; the spawned
+                // task runs the BLE flow over the caller's link.
+                self.spawn_commission_link(setup_payload, network, link, label, reply);
+            }
             #[cfg(feature = "ble")]
             Command::CommissionBle {
                 setup_payload,
@@ -3269,6 +3292,95 @@ impl<T: AsyncDatagram, D: Discovery> Actor<T, D> {
                 admin_vendor_id,
                 now,
                 rng,
+                multicast_if,
+            )
+            .await;
+            let _ = tx
+                .send(CommissionCompletion {
+                    fabric_id,
+                    result,
+                    label,
+                    reply,
+                })
+                .await;
+        });
+    }
+
+    /// Spawn a commission over a caller-supplied link on its own task (Moli
+    /// adaptation), mirroring [`Self::spawn_commission`]: snapshot the same
+    /// fabric inputs, then `tokio::spawn`
+    /// [`crate::link_commission::run_commission_link_task`]. The completion is
+    /// reported over the same [`CommissionCompletion`] channel, so persistence
+    /// and reply resolution reuse [`Self::handle_commission_completion`].
+    fn spawn_commission_link(
+        &mut self,
+        setup_payload: matter_commissioning::SetupPayload,
+        network: matter_commissioning::NetworkCredentials,
+        link: crate::MessageLink,
+        label: Option<String>,
+        reply: oneshot::Sender<Result<crate::NodeInfo, Error>>,
+    ) {
+        let Some(trust) = self.trust.clone() else {
+            let _ = reply.send(Err(Error::NoTrust));
+            return;
+        };
+        let admin_vendor_id = self.admin_vendor_id;
+        let snapshot = match self.sole_fabric() {
+            Ok(fabric) => match fabric.to_fabric_record() {
+                Ok(fabric_record) => Ok((
+                    fabric_record,
+                    fabric.fabric_id,
+                    fabric.commissioner.node_id,
+                    fabric.ipk,
+                    fabric.commissioner.noc.clone(),
+                    fabric.commissioner.operational_pkcs8.clone(),
+                    crate::commission::next_device_node_id(fabric),
+                )),
+                Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        };
+        let (
+            fabric_record,
+            fabric_id,
+            commissioner_node_id,
+            ipk_epoch_key,
+            commissioner_noc,
+            commissioner_pkcs8,
+            assigned_node_id,
+        ) = match snapshot {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = reply.send(Err(e));
+                return;
+            }
+        };
+        let now = match current_matter_time() {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = reply.send(Err(e));
+                return;
+            }
+        };
+        let rng = self.rng.clone();
+        let tx = self.commission_tx.clone();
+        let multicast_if = self.multicast_if;
+
+        tokio::spawn(async move {
+            let result = crate::link_commission::run_commission_link_task(
+                link,
+                setup_payload,
+                trust,
+                fabric_record,
+                commissioner_node_id,
+                ipk_epoch_key,
+                commissioner_noc,
+                commissioner_pkcs8,
+                assigned_node_id,
+                admin_vendor_id,
+                now,
+                rng,
+                network,
                 multicast_if,
             )
             .await;

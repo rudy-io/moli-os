@@ -1391,6 +1391,17 @@ test('the Accueil’s remote card says what the TV shows, its picture in the scr
   html = render(components.Accueil, { props: {} }).body;
   assert.match(html, /La télé est en veille/);
   assert.doesNotMatch(html, /poster\.jpg/);
+  assert.match(html, /<strong[^>]*>Télécommande<\/strong>/, 'one TV: the card says no more');
+  // A second TV in the house (a box with keys): the card says it is the Salon's.
+  hub.devices = {
+    ...tv({ power: false }),
+    'box:cuisine': {
+      id: 'box:cuisine', native_name: 'Android TV', label: { room: 'Cuisine' }, online: true, members: [],
+      points: [point('power', { type: 'binary' }, false, 'on_off'), point('key', { type: 'enum', values: ['Home'] }, true)],
+      state: {},
+    },
+  };
+  assert.match(render(components.Accueil, { props: {} }).body, /<strong[^>]*>Télécommande · Salon<\/strong>/);
   home.home.present = present;
 });
 

@@ -1347,6 +1347,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
+name = "matter-ble"
+version = "0.3.4"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "matter-cert"
 version = "0.3.2"
 dependencies = [
@@ -2243,10 +2250,14 @@ name = "moli-matter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "http",
+ "matter-ble",
  "matter-codec",
+ "matter-commissioning",
  "matter-controller",
  "moli-core",
  "moli-i18n",
+ "moli-net",
  "moli-runtime",
  "serde",
  "tokio",

@@ -681,6 +681,50 @@ impl MatterController {
         Ok(info)
     }
 
+    /// Commission a device over a caller-supplied [`MessageLink`](crate::MessageLink)
+    /// (Moli adaptation of [`Self::commission_ble`]): PASE and every
+    /// pre-operational stage (attestation, NOC install, network provisioning)
+    /// run over the link, then the operational CASE session runs over IP once
+    /// the device has joined its network. The link carries whole Matter
+    /// messages and is reliable (a BTP session relayed by the phone or browser
+    /// showing the interface); this controller needs no Bluetooth adapter.
+    ///
+    /// `network` is the network the device must join:
+    /// [`NetworkCredentials::Thread`](matter_commissioning::NetworkCredentials::Thread)
+    /// for a Thread device. Persists the device and returns its [`NodeInfo`]
+    /// exactly as [`Self::commission`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoTrust`] if no attestation trust was configured,
+    /// [`Error::SetupCode`] if the code is invalid, [`Error::ControllerStopped`]
+    /// if the task stopped, [`Error::Operational`] if the operational socket
+    /// cannot be bound, or any driver/commissioning error (a link that closes
+    /// mid-way included).
+    pub async fn commission_over_link(
+        &self,
+        setup_code: &str,
+        network: matter_commissioning::NetworkCredentials,
+        link: crate::MessageLink,
+        label: Option<String>,
+    ) -> Result<NodeInfo, Error> {
+        let setup_payload = parse_setup_code(setup_code)?;
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::CommissionLink {
+                setup_payload,
+                network,
+                link,
+                label,
+                reply,
+            })
+            .await
+            .map_err(|_| Error::ControllerStopped)?;
+        let mut info = rx.await.map_err(|_| Error::ControllerStopped)??;
+        self.capture_basic_info(&mut info).await;
+        Ok(info)
+    }
+
     /// Best-effort: read `VendorID`/`ProductID` from the device's
     /// `BasicInformation` cluster (endpoint 0) and persist them onto the node's
     /// stored entry, filling `info.vendor_id`/`info.product_id`.
