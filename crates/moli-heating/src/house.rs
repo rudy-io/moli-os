@@ -16,6 +16,24 @@
 //!   room takes that room out of it (its own `away_lifted`). Both, and the
 //!   absence itself, are kept across a restart.
 //!
+//! The calendar ([`crate::modes`]), also on `chauffage:maison`:
+//!
+//! - `modes` (writable): the named temperatures (`Confort` 19 °C, `Eco`
+//!   17 °C, `Off` 0 °C…). A mode's temperature is changed at any time,
+//!   the mode keeping its name; 0 °C is *off*: the rooms go to their
+//!   lowest, never below a valve's own bounds.
+//! - `day_types` (writable): each day's shape, its slots a time and a mode.
+//! - `week` (writable): each of the seven days, to one day type. The three
+//!   together are expanded into the **first programme's** weeks, one day of
+//!   steps per room, each mode's temperature clamped to the room's bounds;
+//!   a write is checked against the other two, so a rename or a deletion
+//!   that would orphan a slot is refused.
+//! - `mode` (writable): `programme` (the calendar plays), or a mode's name
+//!   applied now: every room's setpoint held at the mode's temperature
+//!   (`mode_minutes`: its length, 0 until local midnight; `mode_until`,
+//!   read-only, its end). At its end, or at midnight, the calendar plays
+//!   again. Kept across a restart, ends included.
+//!
 //! Each room keeps one week per programme, `weekly_schedule_<key>_<day>`
 //! ([`key`]); a day never set (empty) plays the first programme's. Its
 //! `weekly_schedule_<day>` points are the chosen programme's.
@@ -34,14 +52,16 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use anyhow::ensure;
-use moli_core::{Access, Device, DeviceId, Kind, PointId, PointSpec, Semantic, Value};
+use moli_core::{Access, Device, DeviceId, Kind, PointId, PointSpec, Semantic, Value, now_ms};
 use moli_runtime::{CommandRequest, DriverCtx};
 use serde::Deserialize;
 
+use crate::modes::{self, Calendar, ModeDef};
 use crate::schedule::DAYS;
+use crate::temporary::{self, Timed};
 use crate::{
-    Heating, INSTANCE, Mode, Overlay, Play, Room, RoomRun, by_person, flag, is_point, show_weeks,
-    text, valve_devices,
+    Heating, INSTANCE, Mode, Overlay, Play, Room, RoomRun, by_person, flag, is_point, local,
+    regulation, show_weeks, text, valve_devices,
 };
 
 /// The house's device: `chauffage:maison`.
@@ -176,6 +196,15 @@ pub(crate) struct HouseRun {
     /// What the absence plays.
     away_mode: Overlay,
     away: Away,
+    /// The modes and the day types and the week, as their points read
+    /// (each piece checked against the ones before it).
+    calendar: Calendar,
+    /// A mode applied now, by its name; `None`: the calendar plays.
+    mode: Option<String>,
+    /// The length asked for the mode (minutes; 0: until local midnight).
+    mode_minutes: u32,
+    /// The mode's end (Unix ms), while one is applied.
+    mode_until_ms: Option<u64>,
 }
 
 impl HouseRun {
@@ -226,6 +255,22 @@ fn choice(key: &str, label: String, values: Vec<Arc<str>>) -> PointSpec {
     }
 }
 
+/// A free text the house's own people and agents write (`mode`: a mode's
+/// name or `programme`).
+fn free_text(key: &str, label: String) -> PointSpec {
+    PointSpec {
+        key: key.into(),
+        label: label.into(),
+        kind: Kind::Text,
+        access: Access {
+            read: true,
+            write: true,
+        },
+        unit: None,
+        semantic: Semantic::Other,
+    }
+}
+
 /// `chauffage:maison`. Its members are the rooms and their valves: an
 /// order to the house is judged on all of their rooms.
 pub(crate) fn house_device(ctx: &DriverCtx, house: &House, rooms: &[Room]) -> Device {
@@ -247,6 +292,30 @@ pub(crate) fn house_device(ctx: &DriverCtx, house: &House, rooms: &[Room]) -> De
             "system_mode",
             moli_i18n::tr!("pilotes.chauffage.mode"),
             HOUSE_MODES.iter().map(|m| (*m).into()).collect(),
+        ),
+        crate::schedule_point(
+            "modes".into(),
+            moli_i18n::tr!("pilotes.chauffage.maison.modes"),
+        ),
+        crate::schedule_point(
+            "day_types".into(),
+            moli_i18n::tr!("pilotes.chauffage.maison.journees"),
+        ),
+        crate::schedule_point(
+            "week".into(),
+            moli_i18n::tr!("pilotes.chauffage.maison.semaine"),
+        ),
+        free_text(
+            "mode",
+            moli_i18n::tr!("pilotes.chauffage.maison.mode_actif"),
+        ),
+        crate::minutes(
+            "mode_minutes",
+            moli_i18n::tr!("pilotes.chauffage.maison.mode_duree"),
+        ),
+        crate::until(
+            "mode_until",
+            moli_i18n::tr!("pilotes.chauffage.maison.mode_fin"),
         ),
     ];
     if house.away.is_some() {
@@ -306,6 +375,21 @@ impl Heating {
         let was = |key: &str| watched && ctx.current(&id, key) == Some(Value::Bool(true));
         let applied = was("away");
         let lifted = applied && was("away_lifted");
+        let calendar = restore_calendar(ctx, &id);
+        let mode_minutes = ctx
+            .current(&id, "mode_minutes")
+            .as_ref()
+            .and_then(temporary::minutes)
+            .unwrap_or(0);
+        let mode_until_ms = temporary::read(ctx.current(&id, "mode_until").as_ref());
+        // The mode in force, until its end came (in the dark, or across a
+        // restart): gone, the calendar plays again.
+        let mode = ctx
+            .current(&id, "mode")
+            .and_then(|v| text(&v).map(str::to_owned))
+            .filter(|name| name != "programme")
+            .filter(|name| calendar.modes.iter().any(|m| &m.name == name))
+            .filter(|_| mode_until_ms.is_some_and(|until| now_ms() < until));
         let run = HouseRun {
             id,
             chosen: Play {
@@ -323,6 +407,10 @@ impl Heating {
                 applied,
                 lifted,
             },
+            calendar,
+            mode: mode.clone(),
+            mode_minutes,
+            mode_until_ms: mode.is_some().then_some(mode_until_ms).flatten(),
         };
         ctx.set_state(
             &run.id,
@@ -335,6 +423,13 @@ impl Heating {
             Value::from(day.map_or("none", |d| DAYS[d])),
         );
         ctx.set_state(&run.id, "system_mode", Value::from(house_mode(off)));
+        ctx.set_state(
+            &run.id,
+            "mode",
+            Value::from(run.mode.as_deref().unwrap_or("programme")),
+        );
+        ctx.set_state(&run.id, "mode_minutes", Value::Int(i64::from(mode_minutes)));
+        ctx.set_state(&run.id, "mode_until", temporary::show(run.mode_until_ms));
         if watched {
             ctx.set_state(&run.id, "away", Value::Bool(run.away.applied));
             ctx.set_state(&run.id, "away_lifted", Value::Bool(run.away.lifted));
@@ -476,6 +571,45 @@ impl Heating {
                 }
                 _ => Err(moli_i18n::tr!("pilotes.chauffage.maison.mode_refuse")),
             },
+            "mode" => match value {
+                Some("programme") => {
+                    if person {
+                        self.lift(ctx, hrun, runs);
+                    }
+                    self.end_mode(ctx, hrun, runs, "asked");
+                    Ok(())
+                }
+                Some(name) if hrun.calendar.modes.iter().any(|m| m.name == name) => {
+                    if person {
+                        self.lift(ctx, hrun, runs);
+                    }
+                    self.apply_mode(ctx, hrun, runs, name);
+                    Ok(())
+                }
+                _ => Err(moli_i18n::tr!("pilotes.chauffage.maison.mode_actif_refuse")),
+            },
+            "mode_minutes" => match temporary::minutes(&command.value) {
+                Some(minutes) => {
+                    hrun.mode_minutes = minutes;
+                    ctx.set_state(&hrun.id, "mode_minutes", Value::Int(i64::from(minutes)));
+                    if hrun.mode.is_some() {
+                        let end = self.mode_end(minutes);
+                        hrun.mode_until_ms = Some(end);
+                        ctx.set_state(&hrun.id, "mode_until", temporary::show(Some(end)));
+                        for run in runs.iter_mut() {
+                            if let Some(hold) = &mut run.setpoint_hold {
+                                hold.minutes = minutes;
+                                hold.until_ms = end;
+                            }
+                        }
+                    }
+                    Ok(())
+                }
+                None => Err(moli_i18n::tr!("pilotes.chauffage.duree_refusee")),
+            },
+            "modes" | "day_types" | "week" => {
+                self.calendar_command(ctx, hrun, runs, &command, value)
+            }
             _ => Err(moli_i18n::tr!("pilotes.chauffage.point_inconnu")),
         };
         command.reply(result);
@@ -497,6 +631,213 @@ impl Heating {
         self.replay(ctx, hrun.playing(), runs, true);
     }
 
+    /// The mode's end: `minutes` from now, or local midnight when 0.
+    fn mode_end(&self, minutes: u32) -> u64 {
+        if minutes > 0 {
+            Timed::start(minutes, now_ms(), self.minute).until_ms
+        } else {
+            let (_, minute) = local(&self.zone);
+            now_ms() + u64::from(1440 - minute) * 60_000
+        }
+    }
+
+    /// A write to one of the calendar's three points: the answer, in words
+    /// when the piece does not read against the others.
+    fn calendar_command(
+        &self,
+        ctx: &DriverCtx,
+        hrun: &mut HouseRun,
+        runs: &mut [RoomRun],
+        command: &CommandRequest,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        let key: &str = &command.key;
+        let Some(text) = value else {
+            return Err(moli_i18n::tr!("pilotes.chauffage.point_inconnu"));
+        };
+        self.calendar_write(ctx, hrun, runs, key, text)
+            .map_err(|error| {
+                tracing::info!(%error, "heating: the calendar's write refused");
+                match key {
+                    "modes" => moli_i18n::tr!("pilotes.chauffage.maison.modes_refuse"),
+                    "day_types" => moli_i18n::tr!("pilotes.chauffage.maison.journees_refuse"),
+                    _ => moli_i18n::tr!("pilotes.chauffage.maison.semaine_refuse"),
+                }
+            })
+    }
+
+    /// A write to one of the calendar's three points: the piece checked
+    /// against the ones before it (a mode a day type leans on, a day type
+    /// the week names), kept, and — the three complete — expanded into the
+    /// first programme's weeks. A mode in force keeps its place: renamed
+    /// away it is over, its temperature changed the rooms take it.
+    fn calendar_write(
+        &self,
+        ctx: &DriverCtx,
+        hrun: &mut HouseRun,
+        runs: &mut [RoomRun],
+        key: &str,
+        value: &str,
+    ) -> Result<(), String> {
+        let mut calendar = hrun.calendar.clone();
+        match key {
+            "modes" => {
+                let modes = modes::parse_modes(value)?;
+                if !calendar.day_types.is_empty() {
+                    // Every slot's mode must survive the write.
+                    let held = serde_json::to_string(&calendar.day_types).unwrap_or_default();
+                    modes::parse_day_types(&held, &modes)?;
+                }
+                calendar.modes = modes;
+            }
+            "day_types" => {
+                if calendar.modes.is_empty() {
+                    return Err("day types need the modes first".into());
+                }
+                calendar.day_types = modes::parse_day_types(value, &calendar.modes)?;
+            }
+            _ => {
+                if calendar.day_types.is_empty() {
+                    return Err("the week needs the day types first".into());
+                }
+                calendar.week = modes::parse_week(value, &calendar.day_types)?;
+            }
+        }
+        hrun.calendar = calendar;
+        ctx.set_state(&hrun.id, key, Value::from(value));
+        if key == "day_types" && !hrun.calendar.week.is_empty() {
+            // Renamed day types: the week's point follows their names.
+            let (_, _, week) = hrun.calendar.normalized();
+            ctx.set_state(&hrun.id, "week", Value::from(week.as_str()));
+        }
+        if let Some(name) = hrun.mode.clone() {
+            if !hrun.calendar.modes.iter().any(|m| m.name == name) {
+                self.end_mode(ctx, hrun, runs, "gone");
+            } else if key == "modes" {
+                self.refresh_mode(ctx, hrun, runs);
+            }
+        }
+        if hrun.calendar.complete() {
+            self.rebuild(ctx, hrun, runs);
+        }
+        Ok(())
+    }
+
+    /// The calendar complete: the first programme's weeks rewritten from
+    /// it, every room's days shown and its step in force applied again.
+    fn rebuild(&self, ctx: &DriverCtx, hrun: &HouseRun, runs: &mut [RoomRun]) {
+        for (room, run) in self.rooms.iter().zip(runs.iter_mut()) {
+            run.weeks[0] = DAYS
+                .iter()
+                .enumerate()
+                .map(|(day, _)| Some(hrun.calendar.day_steps(day, room.min, room.max)))
+                .collect();
+            show_weeks(ctx, run, self.house.as_ref(), hrun.chosen.programme);
+            run.step = None;
+            self.follow(ctx, run, hrun.playing());
+        }
+        tracing::info!("heating: the calendar written, the first programme's weeks again");
+    }
+
+    /// A mode applied now: every room to its temperature, held for
+    /// `mode_minutes` (0: until local midnight); 0 °C, *off*: every room's
+    /// mode off, its valves at their lowest. The frost guard gives way.
+    fn apply_mode(&self, ctx: &DriverCtx, hrun: &mut HouseRun, runs: &mut [RoomRun], name: &str) {
+        let Some(mode) = hrun.calendar.modes.iter().find(|m| m.name == name).cloned() else {
+            return;
+        };
+        let until_ms = self.mode_end(hrun.mode_minutes);
+        hrun.mode = Some(mode.name.clone());
+        hrun.mode_until_ms = Some(until_ms);
+        ctx.set_state(&hrun.id, "mode", Value::from(mode.name.as_str()));
+        ctx.set_state(
+            &hrun.id,
+            "mode_minutes",
+            Value::Int(i64::from(hrun.mode_minutes)),
+        );
+        ctx.set_state(&hrun.id, "mode_until", temporary::show(Some(until_ms)));
+        if hrun.off {
+            hrun.off = false;
+            ctx.set_state(&hrun.id, "system_mode", Value::from("auto"));
+        }
+        self.give_mode(ctx, hrun, runs, &mode, until_ms);
+        tracing::info!(
+            mode = %mode.name,
+            temp = mode.temp,
+            minutes = hrun.mode_minutes,
+            "heating: the house's mode"
+        );
+    }
+
+    /// The mode in force, its temperature maybe changed under it: the
+    /// rooms take it, the end kept as it was.
+    fn refresh_mode(&self, ctx: &DriverCtx, hrun: &mut HouseRun, runs: &mut [RoomRun]) {
+        let Some(name) = hrun.mode.clone() else {
+            return;
+        };
+        let Some(mode) = hrun.calendar.modes.iter().find(|m| m.name == name).cloned() else {
+            return;
+        };
+        let until_ms = hrun
+            .mode_until_ms
+            .unwrap_or_else(|| self.mode_end(hrun.mode_minutes));
+        self.give_mode(ctx, hrun, runs, &mode, until_ms);
+    }
+
+    /// Every room to a mode's temperature: held until its end, or off at
+    /// 0 °C (the valves' lowest, never below their bounds).
+    fn give_mode(
+        &self,
+        ctx: &DriverCtx,
+        hrun: &HouseRun,
+        runs: &mut [RoomRun],
+        mode: &ModeDef,
+        until_ms: u64,
+    ) {
+        let minutes = hrun.mode_minutes;
+        for (room, run) in self.rooms.iter().zip(runs.iter_mut()) {
+            if mode.temp <= 0.0 {
+                self.set_mode(ctx, (room, run), Mode::Off, hrun.playing());
+                continue;
+            }
+            self.end_boost(room, run, "mode");
+            if run.mode != Mode::Auto {
+                run.mode = Mode::Auto;
+                ctx.set_state(&run.id, "system_mode", Value::from("auto"));
+            }
+            let temp = regulation::half_degree(mode.temp).clamp(room.min, room.max);
+            run.setpoint = temp;
+            run.setpoint_hold = Some(Timed { minutes, until_ms });
+            run.step = None;
+            run.changed();
+            ctx.set_state(&run.id, "occupied_heating_setpoint", Value::Float(temp));
+        }
+    }
+
+    /// The mode over (asked for, ended, or gone): the calendar plays again,
+    /// every room's setpoint held dropped and its step in force applied.
+    /// A room an Off mode cut goes back to `auto`, unless the house's own
+    /// frost guard holds it.
+    fn end_mode(&self, ctx: &DriverCtx, hrun: &mut HouseRun, runs: &mut [RoomRun], why: &str) {
+        if hrun.mode.is_none() {
+            return;
+        }
+        hrun.mode = None;
+        hrun.mode_until_ms = None;
+        ctx.set_state(&hrun.id, "mode", Value::from("programme"));
+        ctx.set_state(&hrun.id, "mode_until", Value::Null);
+        if !hrun.off {
+            for run in runs.iter_mut() {
+                if run.mode != Mode::Auto {
+                    run.mode = Mode::Auto;
+                    ctx.set_state(&run.id, "system_mode", Value::from("auto"));
+                }
+            }
+        }
+        tracing::info!(why, "heating: the house's mode over, the calendar again");
+        self.replay(ctx, hrun.playing(), runs, true);
+    }
+
     /// `today_as` over at midnight, and the detected absence.
     pub(crate) fn house_tick(
         &self,
@@ -506,6 +847,9 @@ impl Heating {
     ) {
         if hrun.chosen.day.is_some() && hrun.today_on != Some(today(&self.zone)) {
             self.play_today_as(ctx, (hrun, runs), None);
+        }
+        if hrun.mode.is_some() && hrun.mode_until_ms.is_some_and(|until| now_ms() >= until) {
+            self.end_mode(ctx, hrun, runs, "due");
         }
         let Some(point) = &house.away else {
             return;
@@ -569,4 +913,40 @@ impl Heating {
 
 fn house_mode(off: bool) -> &'static str {
     if off { "off" } else { "auto" }
+}
+
+/// The calendar as its three points read before a restart: each piece
+/// checked against the ones before it; a piece that does not read is left
+/// as it is (said once), the pieces after it resting until it does.
+fn restore_calendar(ctx: &DriverCtx, id: &DeviceId) -> Calendar {
+    let stored = |key: &str| {
+        ctx.current(id, key)
+            .and_then(|v| text(&v).map(str::to_owned))
+    };
+    let mut calendar = Calendar::default();
+    if let Some(text) = stored("modes") {
+        match modes::parse_modes(&text) {
+            Ok(modes) => calendar.modes = modes,
+            Err(error) => {
+                tracing::warn!(%error, "heating: the house's modes do not read, left as they are");
+            }
+        }
+    }
+    if let Some(text) = stored("day_types") {
+        match modes::parse_day_types(&text, &calendar.modes) {
+            Ok(day_types) => calendar.day_types = day_types,
+            Err(error) => {
+                tracing::warn!(%error, "heating: the house's day types do not read, left as they are");
+            }
+        }
+    }
+    if let Some(text) = stored("week").filter(|_| !calendar.day_types.is_empty()) {
+        match modes::parse_week(&text, &calendar.day_types) {
+            Ok(week) => calendar.week = week,
+            Err(error) => {
+                tracing::warn!(%error, "heating: the house's week does not read, left as it is");
+            }
+        }
+    }
+    calendar
 }

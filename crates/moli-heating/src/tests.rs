@@ -1675,6 +1675,269 @@ async fn today_as_another_day_the_whole_house_and_a_restart() {
     cancel.cancel();
 }
 
+const MODES_JSON: &str = r#"[
+    {"name": "Confort", "temp": 19},
+    {"name": "Eco", "temp": 17},
+    {"name": "Off", "temp": 0},
+    {"name": "Burn", "temp": 30}
+]"#;
+const DAY_TYPES_JSON: &str = r#"[
+    {"name": "Travail", "slots": [
+        {"time": "00:00", "mode": "Eco"},
+        {"time": "08:00", "mode": "Off"},
+        {"time": "18:00", "mode": "Confort"}
+    ]},
+    {"name": "Repos", "slots": [
+        {"time": "00:00", "mode": "Eco"},
+        {"time": "09:00", "mode": "Confort"},
+        {"time": "22:00", "mode": "Eco"}
+    ]}
+]"#;
+
+/// A week where every day plays the same day type.
+fn week_json(day: &str) -> String {
+    format!(
+        r#"{{"monday": "{day}", "tuesday": "{day}", "wednesday": "{day}", "thursday": "{day}", "friday": "{day}", "saturday": "{day}", "sunday": "{day}"}}"#
+    )
+}
+
+/// A house with the two programmes and the whole calendar written.
+async fn house_with_calendar() -> (Hub, CancellationToken) {
+    let (hub, cancel) = stand_ins_running().await;
+    start(&hub, rooms(), Some(table(TWO)), |_| {}, &cancel);
+    until_text(&hub, "chauffage:maison/mode", "programme").await;
+    order(&hub, "chauffage:maison/modes", Value::from(MODES_JSON))
+        .await
+        .unwrap();
+    order(
+        &hub,
+        "chauffage:maison/day_types",
+        Value::from(DAY_TYPES_JSON),
+    )
+    .await
+    .unwrap();
+    order(
+        &hub,
+        "chauffage:maison/week",
+        Value::from(week_json("Travail").as_str()),
+    )
+    .await
+    .unwrap();
+    (hub, cancel)
+}
+
+#[tokio::test]
+async fn the_calendar_writes_the_week_and_a_mode_is_applied_now() {
+    let (hub, cancel) = house_with_calendar().await;
+    let (today, _other) = days();
+    let room = |key: &str| format!("chauffage:parents/{key}");
+    // The first programme's week, from the calendar: Eco, Off (the room's
+    // lowest), Confort — the modes' temperatures, clamped to the room.
+    let expected = "00:00/17 08:00/5 18:00/19";
+    until_text(
+        &hub,
+        &room(&format!("weekly_schedule_normal_{today}")),
+        expected,
+    )
+    .await;
+
+    // A mode applied now: every room to its temperature, held.
+    order(&hub, "chauffage:maison/mode", Value::from("Confort"))
+        .await
+        .unwrap();
+    until_text(&hub, "chauffage:maison/mode", "Confort").await;
+    until(&hub, &room("occupied_heating_setpoint"), 19.0).await;
+
+    // The burn test, clamped to the room's maximum, for a length.
+    order(&hub, "chauffage:maison/mode_minutes", Value::Float(120.0))
+        .await
+        .unwrap();
+    order(&hub, "chauffage:maison/mode", Value::from("Burn"))
+        .await
+        .unwrap();
+    until(&hub, &room("occupied_heating_setpoint"), 25.0).await;
+    let shown = hub
+        .state(&point("chauffage:maison/mode_until"))
+        .map(|s| s.value);
+    assert!(
+        matches!(shown.as_ref(), Some(Value::Text(t)) if !t.is_empty()),
+        "{shown:?}"
+    );
+
+    // Back to the calendar: the step in force is the schedule's again.
+    order(&hub, "chauffage:maison/mode", Value::from("programme"))
+        .await
+        .unwrap();
+    until_text(&hub, "chauffage:maison/mode", "programme").await;
+    until(&hub, &room("hold_minutes"), 0.0).await;
+    let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC);
+    let minute = u16::from(now.hour().unsigned_abs()) * 60 + u16::from(now.minute().unsigned_abs());
+    let (_, temp) = step_at(&parse_day(expected, 5.0, 25.0).unwrap(), minute).unwrap();
+    until(&hub, &room("occupied_heating_setpoint"), temp).await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_mode_s_temperature_changed_under_it_moves_the_calendar_and_the_rooms() {
+    let (hub, cancel) = house_with_calendar().await;
+    let (today, _other) = days();
+    let room = |key: &str| format!("chauffage:parents/{key}");
+    order(&hub, "chauffage:maison/mode", Value::from("Confort"))
+        .await
+        .unwrap();
+    until(&hub, &room("occupied_heating_setpoint"), 19.0).await;
+
+    // Confort given 21 °C: the mode keeps its name and its place, the
+    // rooms and the calendar take the temperature.
+    let changed = MODES_JSON.replace("\"Confort\", \"temp\": 19", "\"Confort\", \"temp\": 21");
+    order(
+        &hub,
+        "chauffage:maison/modes",
+        Value::from(changed.as_str()),
+    )
+    .await
+    .unwrap();
+    until_text(&hub, "chauffage:maison/mode", "Confort").await;
+    until(&hub, &room("occupied_heating_setpoint"), 21.0).await;
+    until_text(
+        &hub,
+        &room(&format!("weekly_schedule_normal_{today}")),
+        "00:00/17 08:00/5 18:00/21",
+    )
+    .await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn off_mode_cuts_every_room_and_its_end_plays_the_calendar() {
+    let (hub, cancel) = house_with_calendar().await;
+    let room = |key: &str| format!("chauffage:parents/{key}");
+    order(&hub, "chauffage:maison/mode", Value::from("Off"))
+        .await
+        .unwrap();
+    until_text(&hub, "chauffage:maison/mode", "Off").await;
+    until_text(&hub, &room("system_mode"), "off").await;
+    until(&hub, "vannes:v/sp", 5.0).await;
+    // Ended: the rooms to `auto` again, the calendar's step in force.
+    order(&hub, "chauffage:maison/mode", Value::from("programme"))
+        .await
+        .unwrap();
+    until_text(&hub, "chauffage:maison/mode", "programme").await;
+    until_text(&hub, &room("system_mode"), "auto").await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_calendar_that_orphans_a_slot_is_refused() {
+    let (hub, cancel) = house_with_calendar().await;
+    // A mode a day type leans on, renamed: refused, nothing written.
+    let renamed = MODES_JSON.replace("\"Confort\"", "\"Confort2\"");
+    assert!(
+        order(
+            &hub,
+            "chauffage:maison/modes",
+            Value::from(renamed.as_str())
+        )
+        .await
+        .is_err()
+    );
+    // A week naming a day type that is not there: refused.
+    assert!(
+        order(
+            &hub,
+            "chauffage:maison/week",
+            Value::from(week_json("Vacances").as_str())
+        )
+        .await
+        .is_err()
+    );
+    // A mode that is not there: refused.
+    assert!(
+        order(&hub, "chauffage:maison/mode", Value::from("Vacances"))
+            .await
+            .is_err()
+    );
+    // The calendar untouched by the refusals.
+    until_text(&hub, "chauffage:maison/mode", "programme").await;
+    let (today, _other) = days();
+    until_text(
+        &hub,
+        &format!("chauffage:parents/weekly_schedule_normal_{today}"),
+        "00:00/17 08:00/5 18:00/19",
+    )
+    .await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn day_types_and_a_week_need_the_modes_first() {
+    let (hub, cancel) = stand_ins_running().await;
+    start(&hub, rooms(), Some(table(TWO)), |_| {}, &cancel);
+    until_text(&hub, "chauffage:maison/mode", "programme").await;
+    assert!(
+        order(
+            &hub,
+            "chauffage:maison/day_types",
+            Value::from(DAY_TYPES_JSON)
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        order(
+            &hub,
+            "chauffage:maison/week",
+            Value::from(week_json("Travail").as_str())
+        )
+        .await
+        .is_err()
+    );
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn the_calendar_and_the_mode_survive_a_restart() {
+    let (hub, cancel) = stand_ins_running().await;
+    let heating = CancellationToken::new();
+    start(&hub, rooms(), Some(table(TWO)), |_| {}, &heating);
+    let (today, _other) = days();
+    let day = format!("chauffage:parents/weekly_schedule_normal_{today}");
+    until_text(&hub, "chauffage:maison/mode", "programme").await;
+    order(&hub, "chauffage:maison/modes", Value::from(MODES_JSON))
+        .await
+        .unwrap();
+    order(
+        &hub,
+        "chauffage:maison/day_types",
+        Value::from(DAY_TYPES_JSON),
+    )
+    .await
+    .unwrap();
+    order(
+        &hub,
+        "chauffage:maison/week",
+        Value::from(week_json("Travail").as_str()),
+    )
+    .await
+    .unwrap();
+    until_text(&hub, &day, "00:00/17 08:00/5 18:00/19").await;
+    order(&hub, "chauffage:maison/mode", Value::from("Eco"))
+        .await
+        .unwrap();
+    until(&hub, "chauffage:parents/occupied_heating_setpoint", 17.0).await;
+
+    heating.cancel();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let heating = CancellationToken::new();
+    start(&hub, rooms(), Some(table(TWO)), |_| {}, &heating);
+    // The mode in force, its temperature, and the week, as they were.
+    until_text(&hub, "chauffage:maison/mode", "Eco").await;
+    until(&hub, "chauffage:parents/occupied_heating_setpoint", 17.0).await;
+    until_text(&hub, &day, "00:00/17 08:00/5 18:00/19").await;
+    heating.cancel();
+    cancel.cancel();
+}
+
 /// The heating with an absence point, looked at often: a minute is 50 ms.
 fn start_away(hub: &Hub, rooms: Vec<Room>, away_mode: &str, cancel: &CancellationToken) {
     start_away_on(hub, rooms, "vannes:presence/away", away_mode, cancel);

@@ -1359,5 +1359,15 @@
   "pilotes.sonos.surround_right": "Arrière droite",
   "pilotes.sonos.trueplay_available": "Calibrage Trueplay disponible",
   "pilotes.sonos.trueplay_enabled": "Trueplay activé",
-  "pilotes.sonos.reglage_invalide": "Valeur de réglage Sonos invalide"
+  "pilotes.sonos.reglage_invalide": "Valeur de réglage Sonos invalide",
+  "pilotes.chauffage.maison.modes": "Modes de chauffage",
+  "pilotes.chauffage.maison.journees": "Types de journées",
+  "pilotes.chauffage.maison.semaine": "Semaine",
+  "pilotes.chauffage.maison.mode_actif": "Mode",
+  "pilotes.chauffage.maison.mode_duree": "Durée du mode",
+  "pilotes.chauffage.maison.mode_fin": "Mode jusqu'à",
+  "pilotes.chauffage.maison.modes_refuse": "Modes refusés : 1 à 8 modes, des noms uniques, des températures de 0 à 30 °C sur le demi-degré",
+  "pilotes.chauffage.maison.journees_refuse": "Types de journées refusés : 1 à 8 types, des créneaux de 00:00 vers des modes existants",
+  "pilotes.chauffage.maison.semaine_refuse": "Semaine refusée : les sept jours, chacun vers un type de journée",
+  "pilotes.chauffage.maison.mode_actif_refuse": "Mode inconnu : un des modes, ou « programme »"
 }
