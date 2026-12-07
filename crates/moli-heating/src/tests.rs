@@ -2308,6 +2308,16 @@ async fn an_agent_s_order_to_the_house_waits_for_a_person_when_a_room_is_protect
         hub.would_hold(&mode, Some(&Value::from("off")), Origin::Mcp)
             .is_some()
     );
+    // A mode applied now is an order to the house too: held for an agent.
+    let mode_now = point("chauffage:maison/mode");
+    assert!(
+        hub.would_hold(&mode_now, Some(&Value::from("Confort")), Origin::Mcp)
+            .is_some()
+    );
+    assert!(
+        hub.would_hold(&mode_now, Some(&Value::from("Confort")), Origin::Ui)
+            .is_none()
+    );
     cancel.cancel();
 }
 
