@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appLabel, listedApps, appName, nowPlaying } from './tv.js';
+import { appLabel, listedApps, appName, nowPlaying, remotePlace } from './tv.js';
 
 const t = (key) => ({ 'salon.app.chaines': 'Chaînes TV', 'salon.une_application': 'une application' })[key] ?? key;
 
@@ -44,4 +44,15 @@ test('what plays: the app and the title, paused or not', () => {
   assert.equal(nowPlaying({ on: true }), null);
   assert.equal(nowPlaying({ on: true, title: '  ' }), null);
   assert.equal(nowPlaying({ on: false, title: 'Stranger Things', castApp: 'Netflix' }), null);
+});
+
+test('the remote says where its TV is once the house has more than one', () => {
+  // One TV (or the Salon's alone): nothing added.
+  assert.equal(remotePlace(['tele:salon'], 'tele:salon', 'Salon', 'TV'), null);
+  assert.equal(remotePlace([], 'cast:salon', 'Salon', 'TV'), null);
+  assert.equal(remotePlace(['tele:salon', 'box:cuisine'], null, 'Salon', 'TV'), null);
+  // Two: its room, else its name.
+  assert.equal(remotePlace(['tele:salon', 'box:cuisine'], 'tele:salon', 'Salon', 'TV'), 'Salon');
+  assert.equal(remotePlace(['box:cuisine'], 'cast:salon', null, 'TV du salon'), 'TV du salon');
+  assert.equal(remotePlace(['tele:salon', 'box:cuisine'], 'tele:salon', ' ', null), null);
 });

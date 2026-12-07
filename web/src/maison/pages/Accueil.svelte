@@ -23,7 +23,7 @@
   import { pageShown as pageOn } from '../lib/bricks.js';
   import FirstSteps from '../ui/FirstSteps.svelte';
   import AlarmCard from '../ui/AlarmCard.svelte';
-  import { listedApps, appName as tvAppName, nowPlaying } from '../lib/tv.js';
+  import { listedApps, appName as tvAppName, nowPlaying, remotePlace } from '../lib/tv.js';
 
   const cfg = $derived(home.config ?? {});
   const alarms = $derived(alarmDevices());
@@ -168,6 +168,9 @@
       paused: value(tv, 'media_state') === 'paused',
     }),
   );
+  // More than one TV: the card says which one it drives (the Salon page's).
+  const tvs = $derived(Object.values(hub.devices).filter((d) => deviceKind(d) === 'tv' && !hidden(d.id)).map((d) => d.id));
+  const tvPlace = $derived(remotePlace(tvs, tv, roomOf(device(tv)), device(tv)?.label?.name || device(tv)?.native_name));
   const tvImage = $derived(tvOn ? value(tv, 'media_image') : null);
   let tvImageFailed = $state(null);
   const aqi = $derived(value(out.air, 'aqi'));
@@ -375,7 +378,7 @@
         <span class="stand"></span>
       </span>
       <span class="remote-text">
-        <strong>{t('maison.accueil.telecommande')}</strong>
+        <strong>{t('maison.accueil.telecommande')}{tvPlace ? ` · ${tvPlace}` : ''}</strong>
         <span class="muted">{tvShows
             ? `${tvShows.line}${tvShows.paused ? ` · ${t('maison.accueil.tele_pause')}` : ''}`
             : tvOn

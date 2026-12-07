@@ -51,3 +51,14 @@ export function nowPlaying({ on, title, castApp, app, paused }) {
   if (!words.length) return null;
   return { line: words.join(' · '), paused: !!paused };
 }
+
+/** Where the Salon's TV is, for the Accueil's « Télécommande » card, once the
+ *  house has more than one TV (the card drives that one only, and would read
+ *  as any TV's otherwise): its room, else its name. `null` with one TV or none.
+ *  `tvs`: the ids of the house's TVs, `tv` the Salon's. */
+export function remotePlace(tvs, tv, room, name) {
+  if (!tv) return null;
+  const all = new Set([...(tvs ?? []), tv]);
+  if (all.size < 2) return null;
+  return [room, name].find((w) => typeof w === 'string' && w.trim()) ?? null;
+}
