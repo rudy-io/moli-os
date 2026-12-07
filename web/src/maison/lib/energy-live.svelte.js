@@ -74,3 +74,9 @@ export function power(v, unit = 'W') {
     ? `${(v / 1000).toLocaleString(locale(), { maximumFractionDigits: 1 })} kVA`
     : `${Math.round(v).toLocaleString(locale())} VA`;
 }
+
+/** Voltage in volts, e.g. « 231 V ». */
+export function volts(v) {
+  if (v == null || !Number.isFinite(v)) return '—';
+  return `${Math.round(v).toLocaleString(locale())} V`;
+}
