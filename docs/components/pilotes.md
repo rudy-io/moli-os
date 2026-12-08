@@ -100,7 +100,8 @@ l'exige).
   Redémarrer moli-os ensuite (les pilotes lisent leurs secrets au démarrage).
 - Seuls `z2m`, `zwave` et `rfxcom2mqtt` (`password_env`) et, en option, `hue` (`app_key_env`) lisent un
   secret dans une variable d'environnement ; la config ne contient que le **nom** de la
-  variable.
+  variable. `z2m` lit aussi son mot de passe dans le coffre (`password`) quand `password_env` est
+  absent : rien de secret dans l'environnement (qu'un outil de déploiement peut afficher).
 - Aucune surface ne sert jamais un secret.
 
 ## Briques réseau partagées : `moli-net`
@@ -572,17 +573,20 @@ host = "127.0.0.1"          # défaut
 port = 1883                 # défaut
 base_topic = "zigbee2mqtt"  # défaut
 # username = "moli-os"
-# password_env = "MOLI_Z2M_PASSWORD"   # NOM de la variable, jamais le mot de passe
+# password_env = "MOLI_Z2M_PASSWORD"   # NOM de la variable, jamais le mot de passe ;
+#                                      # sans elle : le coffre (secrets set <instance> password)
 # client_id = "…"                      # défaut : moli-os-<instance>
 # impulse_points = ["z2m:0x…/state_l1"]  # relais câblés en déclencheur (portail, garage)
 ```
 
-- **Secrets** : mot de passe MQTT éventuel dans la variable d'environnement nommée par `password_env`.
+- **Secrets** : mot de passe MQTT éventuel dans la variable d'environnement nommée par `password_env`,
+  sinon dans le coffre : `printf %s "$V" | moli-os secrets set <instance> password`.
 - **Points** : construits depuis les `exposes` du message retenu `bridge/devices` (`src/catalog.rs`). Clé = propriété Z2M ; les composites sont aplatis (`color.x`). Écriture si le bit `set` de Z2M est présent, **sauf** membres d'un composite (Z2M refuse un membre seul). Une exposition de catégorie `config` a la sémantique `config`. Les énumérations numériques sont exposées en texte et reconverties en nombre à l'envoi. **Lumières** : la luminosité Zigbee (0–254, `value_max`) est exposée en % (0–100, unité `%`), comme les autres pilotes ; conversion arrondie à la lecture et à l'envoi, une ampoule allumée n'est jamais affichée à 0 %. La température de blanc reste en mired ; une ampoule en mode couleur (`color_mode` autre que `color_temp`) la publie vide (`null`), comme Hue, pour que les pages montrent la couleur. **Couleur** : un composite `color {x, y}` réglable donne en plus un point `color` réglable (texte « #rrggbb », sens `color`, comme Hue), envoyé en CIE xy (`moli_core::color`) et relu depuis `color.x` / `color.y` ; les membres restent en lecture seule pour l'historique. Le tableau de bord et les luminaires proposent alors couleurs et blancs. **Flamme** (`src/flame.rs`) : la plupart des lampes Zigbee n'ont pas d'animation à elles (l'`effect` Zigbee est un clignotement pour repérer la lampe). Une lampe qui prend une couleur et se règle en luminosité gagne donc deux valeurs dans son point `effect` (créé si elle n'en a pas, et rendu lisible) : `flame` et `no_effect`. `flame` est jouée par le pilote : toutes les 1,3 à 2,3 s, un fondu lent (`transition` de 1 à 2 s) vers un ambre un peu différent et un niveau entre 0,82 et 1,22 fois la luminosité choisie, avec un léger creux une fois sur dix. Volontairement doux, et un seul ordre à la fois par lampe (envoi sans file : un fondu qui ne passe pas est sauté) pour laisser le réseau Zigbee libre. Pendant la flamme, les retours de niveau et de couleur de la lampe ne sont pas publiés : la luminosité enregistrée reste celle que la personne a choisie, et l'historique ne se remplit pas. Le curseur de luminosité règle le niveau autour duquel la flamme bouge. Une couleur, un blanc, un autre effet ou l'extinction (par Moli ou au bouton de la lampe) arrêtent la flamme ; `no_effect` l'arrête et remet la luminosité choisie (la lampe reste ambre). Après un redémarrage, une lampe enregistrée en `flame` et encore allumée la reprend. La ronde des couleurs de la lampe elle-même (`colorloop`, Zigbee) tourne jusqu'à `stop_colorloop` et la lampe ne dit jamais qu'elle la joue : sur ces lampes, le pilote la tient en mémoire dans `effect` et traduit `no_effect` en `stop_colorloop`, pour qu'une ambiance ou une scène l'arrête avant de poser autre chose. **Migration** : au déploiement, l'historique `brightness` des ampoules Z2M passe de 0–254 à 0–100 (les anciennes valeurs restent sur 254 dans les graphiques) ; une automatisation écrite avec un seuil brut (`> 200`) est à reprendre. **Volets** (`cover`) : `position` a le sens `position` (0–100 %, 100 = ouvert), posé par le pilote pour un expose `cover` et jamais déduit du nom ; `state` (`OPEN` / `CLOSE` / `STOP`) est un ordre, de sens `other`, jamais un interrupteur ; `moving` (`UP` / `STOP` / `DOWN`) est lu tel quel. **Migration** : au déploiement, `state` d'un volet cesse d'être un interrupteur (`on_off` → `other`) et `position` passe de `other` à `position` ; l'historique et les automatisations qui lisaient `state` comme un interrupteur sont à reprendre. **Contacts** : `contact` est repris tel que Z2M le publie (`true` = fermée), alors que Z2M le déclare avec `value_on: false`. **Relais à impulsion** (`impulse_points`) : un relais qui pilote un contact sec (portail, porte de garage, ZG-2002-RF en mode `inching`) ressemble à un interrupteur dont l'état retombe à éteint ; Z2M ne dit pas à quoi il est câblé, et le retour à `OFF` est aussi celui d'une minuterie, donc rien n'est déduit : le propriétaire liste les identifiants de points (`z2m:<IEEE>/state_l1`). Un point listé (interrupteur réglable seulement) devient une énumération à une seule valeur, `cycle`, de sens `control` (un agent demande toujours l'accord d'une personne), en écriture seule : l'ordre part en `state_lN: "ON"`, l'état renvoyé n'est jamais publié ni relu. Un identifiant inconnu ou non éligible est signalé dans les journaux. Dans les pièces, un appareil à un seul relais est une tuile comme les autres (son nom, « Impulsion », une porte de garage ou un portail selon son nom) : un toucher envoie l'impulsion. Avec plusieurs relais, le tableau de bord montre un bouton « Impulsion » par relais (« Relais 1 », « Relais 2 ») ; la fonction de chaque relais se dit par le nom de l'appareil. **Migration** : un relais déclaré cesse d'être un interrupteur (`on_off` → `control`) ; une règle, un favori ou un historique qui lisait son état est à reprendre. **Boutons et télécommandes** : `action` (`single`, `double`, `hold`…) est un appui, pas un état : chaque appui est transmis, même deux fois le même de suite (`pulse_state`, comme Hue et Dirigera), donc un automatisme se déclenche à chaque fois. Un message retenu, rejoué par le broker quand Moli se connecte, n'est pas un appui ; un `action` vide (Z2M l'efface juste après) non plus, et le dernier appui reste affiché (#198). Un bouton en mode `event` (`operation_mode`) n'envoie que `single`, `double`, `hold`… : certains boutons Tuya y ajoutent, environ 250 ms après un appui, l'action du mode `command` (`double` puis `on`, `hold` puis `off`) ; Moli écarte alors `on`, `off`, `brightness_*` et `color_temperature_*`, sans appui ni affichage (#214). Mode inconnu ou `command` : rien n'est écarté. `action` a le sens `press` (#211). **Plantes** : `soil_moisture` a le sens `soil_moisture` (humidité de la terre, %) ; le `dry` d'un capteur de sol Tuya (COOLO CS-201Z…) prend le sens `soil_dry` (la plante a soif), seulement à côté d'une humidité du sol : un `dry` seul garde le sens `other`. Ce n'est jamais une alerte de sécurité. Le tableau de bord montre une pastille « plante » dans la pièce, et la température et l'humidité du pot ne comptent pas dans celles de la pièce ; l'assistant ne les lit pas non plus comme celles de la pièce. **Migration** : `soil_moisture` et `dry` passent de `other` à leur sens ; une automatisation qui lisait `dry` garde la même clé. **Météo** (station Shelly WS90, capteur de vent générique) : un point en lecture seule reçoit son sens météo d'après le nom que Z2M lui donne et son unité, jamais d'après le nom seul : `wind_speed` → `wind_speed`, `gust_speed` → `wind_gust` (en m/s chez Z2M : convertis en km/h, × 3,6, bornes comprises), `wind_direction` en ° → `wind_direction`, `rain_rate` en mm/h → `rain_rate`, `uv_index` sans unité → `uv_index`. Une autre unité, ou un point réglable (la vitesse d'un ventilateur), garde son sens d'avant. Le `precipitation` de la WS90 est un compteur sans fin : ce n'est pas `rain_today`. **Migration** : le vent d'une station Z2M passe de m/s à km/h ; son historique et un seuil d'automatisme en m/s sont à reprendre.
 - **Identité** : adresse IEEE. Le `friendly_name` ne sert qu'au routage des sujets.
 - **Découverte** : chaque nouveau `bridge/devices` recharge le catalogue (appareils disparus retirés ; coordinateur et appareils désactivés exclus). Disponibilité via `<nom>/availability` (`{"state":"online"}` ou `online`).
+- **Groupes** (`src/groups.rs`, #396) : chaque groupe de `bridge/groups` dont tous les membres sont connus devient un appareil `z2m:group-<id>`, avec ses membres (la garde voit leurs pièces) et les points de lumière que tous ses membres ont en écriture (`state`, `brightness`, `color_temp`, `color`), encodés comme ceux de son premier membre, leurs plages réduites à ce que tous acceptent (un blanc trop chaud ou trop froid pour un membre n'est pas proposé). Un ordre part en un seul message sur `<nom du groupe>/set`, que le réseau porte à tous les membres à la fois ; l'état publié par Z2M pour le groupe est relu. Tant qu'un membre joue la flamme, l'ordre part membre par membre, comme chacun le prendrait (la flamme arrêtée, ou son niveau déplacé) : sinon le fondu suivant le déferait. Garde : un groupe dont un membre n'a pas de pièce est retenu comme ce membre avec `protect_unassigned`, et n'est à aucun invité ; un `[[guard.code_each_time]]` posé sur le point d'un membre vaut pour le même point du groupe. Piège : une ampoule retirée du groupe pendant qu'elle était hors ligne garde le numéro du groupe en mémoire et peut encore répondre à ses ordres ; la réappairer ou la retirer à nouveau, en ligne. Le topic est le nom lu dans `bridge/groups`, jamais un texte de la configuration : un groupe dont le nom contient `/`, `+` ou `#`, un groupe vide ou avec un membre inconnu de Moli est écarté (signalé dans les journaux). Les groupes sont reconstruits à chaque `bridge/groups` et à chaque `bridge/devices`, dans n'importe quel ordre. Usage : la clé `group` d'un luminaire (`[[fixture]]`, `moli-lights`).
 - **Pièges** : Z2M ne rejoue pas les états aux nouveaux abonnés. Les appareils sur secteur (routeurs) sont donc interrogés une fois par exécution via `/get`, un toutes les 500 ms pour ne pas saturer le réseau ; les appareils endormis restent couverts par le cache d'état du hub. Taille de paquet portée à 4 Mio (`bridge/devices` grossit avec le réseau). Les propres `/set` et `/get` de Moli reviennent par `#` : ignorés. Une commande reçue avant que le broker ait accepté la connexion (`ConnAck`) est **refusée** (`broker injoignable`) au lieu d'être acquittée puis perdue ; toute erreur de connexion termine l'exécution (le superviseur vide la file et reconnecte).
-- **Tests** : `src/catalog.rs` sur des fixtures réelles `integrations/z2m/fixtures/bridge_devices.json` (12 appareils) et `state.json` : typage, décodage, encodage des commandes, composites, lectures à la demande.
+- **Tests** : `src/catalog.rs` sur des fixtures réelles `integrations/z2m/fixtures/bridge_devices.json` (12 appareils) et `state.json` : typage, décodage, encodage des commandes, composites, lectures à la demande ; `src/groups.rs` sur `bridge_devices_lights.json` et `bridge_groups.json` (adresses inventées) : groupe utilisable, groupe vide, membre inconnu, nom avec `/`, `+` ou `#`, encodage et état, blancs communs à tous les membres ; `src/lib.rs` : un groupe devient un appareil que `bridge/groups` arrive avant ou après `bridge/devices`, et un ordre au groupe part membre par membre tant qu'un membre joue la flamme.
 
 ## `zwave` : Z-Wave via zwave-js-ui (`crates/moli-zwave`)
 
@@ -1380,7 +1384,36 @@ kind = "frigate"
 # go2rtc = "http://nvr.example:1984"      # images ET direct par go2rtc, au lieu de l'API
 # streams = { jardin = "camera-jardin" }  # caméra Frigate → flux go2rtc, si les noms diffèrent
 # review = { host = "nvr.example", port = 8971, user = "moli" }  # le passé (frise, événements, clips, zones)
+# plate_wait_s = 15                     # délai de lecture d'une plaque avant « voiture inconnue »
+# plate_tolerance = 0                  # erreurs de lecture admises face à une plaque connue (0 : la même)
+# h264 = { url = "http://nvr.example:5011", cameras = ["jardin"] }  # enregistrements H.265 convertis
 ```
+
+- **Voitures et plaques** (Frigate avec `lpr`) : `last_car` (texte, par caméra) est le nom de la
+  dernière voiture de la maison reconnue, redit à chaque passage. `car_unknown` (par zone, nombre,
+  sémantique `Occupancy`) compte les voitures de la zone dont la plaque n'est pas connue : à mettre
+  dans l'alarme à la place de `car`, pour que les voitures de la maison passent. Plaques connues :
+  `lpr.known_plates` de Frigate, lues par `review` (lettres et chiffres seuls, la même plaque ;
+  `plate_tolerance` admet des erreurs de lecture, mais une plaque voisine passe alors pour une voiture
+  de la maison), ou le nom que Frigate donne (`tracked_object_update`, `type: lpr`, avec la tolérance
+  réglée dans Frigate). Une plaque ne prouve pas qui conduit : une plaque copiée passe, comme la
+  voiture de la maison conduite par un autre. Une voiture compte
+  après `plate_wait_s` sans plaque connue (lecture en 2 à 12 s ; une plaque jamais lue, de nuit ou
+  de dos, compte aussi, plus tard). Une voiture garée (`stationary`) ne compte pas ; une voiture
+  arrivée en roulant et arrêtée avant la lecture (camion au portail) compte quand même, 10 s. Les
+  zones connues, `car_unknown` vaut 0 (un capteur sans valeur passe pour muet dans l'alarme).
+
+- **H.264** (facultatif, `h264`, avec `review`) : pour une caméra qui enregistre en H.265, que
+  certains navigateurs ne lisent pas. La page le teste (`canPlayType` de `hvc1`/`hev1`) et demande l'enregistrement avec `h264=true` ;
+  pour une caméra de `cameras`, Moli le prend alors au convertisseur (`GET /<caméra>/<début>/<fin>.mp4`,
+  MP4 fragmenté au fil de l'encodage : pas de longueur, pas d'avance dans le clip), sinon à Frigate
+  comme avant ; s'il est occupé ou en échec, l'enregistrement tel quel. Le convertisseur est dans
+  `integrations/frigate/h264/` (`converter.py`, un exemple de service compose) : à côté de Frigate,
+  dans son image, VAAPI sinon processeur (`nice`, deux fils), deux conversions à la fois, une heure
+  de vidéo au plus, 30 min de conversion au plus, un lecteur muet 30 s lâché. Il lit toutes les
+  caméras de Frigate : il ne répond qu'avec le **jeton** partagé (`H264_TOKEN` de son côté,
+  `moli-os secrets set <instance> h264_token` de celui de Moli ; sans jeton, il ne démarre pas et
+  Moli ne l'appelle pas). HTTP en clair : son port sur l'adresse du réseau de la maison seulement.
 
 - **go2rtc** (facultatif) : un go2rtc qui lit les mêmes caméras (celui de Frigate quand son port
   est ouvert, ou un autre). Images par `GET /api/frame.jpeg?src=<flux>` ; **direct** WebRTC joué
@@ -1695,6 +1728,20 @@ pièces ; il commande ensuite les membres en origine `system` (journal : `lumina
   (réponse dès qu'il a obéi, puis les ampoules réglées en tâche de fond quand elles
   reviennent, 15 s au plus), sinon les ampoules (allumées puis réglées) ; aucune ampoule
   joignable sans relais → refus « coupée à l'interrupteur ».
+- **Groupe** (`group`, facultatif, #396) : un groupe du pont (`z2m:group-<id>`, voir
+  Zigbee2MQTT › Groupes) dont les membres sont exactement les ampoules. Un ordre que toutes
+  les ampoules reçoivent à l'identique part au groupe, en un seul message que le réseau porte
+  à toutes à la fois (moins d'ordres perdus qu'une ampoule après l'autre) ; il passe par le
+  hub comme les autres (garde, heures calmes, journal). L'état reste lu ampoule par ampoule.
+  Retour à l'envoi ampoule par ampoule quand le groupe manque ou ne répond pas, quand ses
+  membres ne sont pas les ampoules (signalé dans les journaux, à nouveau à chaque changement
+  du groupe : une ampoule de trop pourrait allumer une autre pièce, une ampoule absente
+  resterait éteinte), quand une ampoule ne répond pas ou que les ampoules ne reçoivent pas
+  toutes la même chose, quand le groupe n'a pas un des réglages demandés (une couleur, un
+  blanc), ou si le groupe refuse l'ordre. `check-config` refuse un `group` qui n'est pas un id d'appareil, qui est une
+  ampoule, qui sert à deux luminaires, ou un luminaire à groupe sans ampoules. Le groupe est
+  un membre du luminaire : caché dans les pièces avec ses ampoules, et absent du détail
+  « ampoule par ampoule ».
 
 ## `dehors` : la météo dehors, mesurée ou prévue, et le soleil (`crates/moli-outdoor`, #210, #258)
 
@@ -2097,6 +2144,22 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 - **Tests** : `src/auth.rs` (page PKCE, adresse collée vérifiée par son `state`, réponses du jeton),
   `src/model.rs` (fixtures fictives de `integrations/engie/fixtures/`), `src/lib.rs` (heures de
   départ, jours et mois dans le fuseau du compte).
+
+## `victron` : Victron Energy, par le MQTT local d'un GX (`crates/moli-victron`)
+
+- **Couvre** : un appareil par service du GX (Cerbo GX, Venus OS) : batterie, régulateur
+  solaire, onduleur-chargeur, borne EVCS, compteur réseau, onduleur PV, système, réglages ESS.
+- **Protocole** : le broker MQTT du GX (« MQTT on LAN »), `N/<portail>/…` en lecture,
+  keepalive toutes les 30 s, écritures sur `W/…` relues une par une. Le GX qui revient après
+  une coupure rend ses appareils disponibles.
+- **Écritures** (toutes `control` : l'ordre d'un agent attend un humain ; le tableau de bord et
+  un automatisme validé écrivent tout de suite ; `[[guard.code_each_time]]` pour le code à chaque
+  fois) : borne (charge autorisée, mode, courant 6 à 32 A par ampère, jamais au-dessus de son
+  `MaxCurrent`) ; charge minimale de l'ESS (10 à 100 %, par 5). Mode de l'onduleur en lecture
+  seule. Jamais une protection.
+- **Réseau** : MQTT en clair, sans mot de passe ni TLS ; instances numériques, 64 appareils au
+  plus ; `portal_id` en lettres et chiffres.
+- **Configuration** et détails : `integrations/victron/README.md`.
 
 ## `vicare` : pompes à chaleur et chaudières Viessmann (`crates/moli-vicare`)
 

@@ -1,0 +1,32 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'moli'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.molialert"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+// The house's pushes come through expo-notifications' Firebase service:
+// ours takes the alerts and hands it everything else. Expo ships it
+// precompiled (its local Maven repository), or as a project when built from
+// source; the app brings it either way.
+def notifications = rootProject.findProject(':expo-notifications')
+def notificationsVersion = new groovy.json.JsonSlurper()
+  .parse(file("${projectDir}/../../../node_modules/expo-notifications/package.json")).version
+
+dependencies {
+  if (notifications != null) {
+    compileOnly notifications
+  } else {
+    compileOnly "host.exp.exponent:expo.modules.notifications:${notificationsVersion}"
+  }
+  compileOnly 'com.google.firebase:firebase-messaging:25.0.1'
+}

@@ -17,8 +17,11 @@ timezone = "Europe/Paris"
 # devices are read, history kept, automations run, but no order is sent;
 # each one is journaled, refused as « mirror ». Leave out of its drivers
 # those that hold a device's only connection (Tuya) or a bot's only
-# listener (Telegram).
+# listener (Telegram). Connecting an account (sign_in) still goes through.
 # mirror = true
+# Devices a mirror still commands, on purpose (one speaker to try
+# announcements on); the rest of the house stays the real one's:
+# mirror_except = ["alexa:G0…"]
 # History keeps every change for history_days (30 by default). These points
 # are also kept for ever as hourly statistics (average, lowest, highest):
 # winters compared with the last ones. `moli-os history import` adds the
@@ -89,8 +92,10 @@ timezone = "Europe/Paris"
 
 # Energy: cumulative counters (Wh or kWh) become kWh and cost per hour,
 # kept forever in data/energy.db. Roles: grid (billed: the reference),
-# total (whole home, fine), circuit (part of the total).
+# total (whole home, fine), circuit (part of the total). Plugs that measure
+# their draw are added by themselves as appliances (`auto-<device id>`).
 # [energy]
+# auto_plugs = false     # to keep to the meters written here
 # [energy.tariff]
 # period = "z2m:linky/active_register_tier_delivered"
 # prices = { "HP" = 0.17, "HC" = 0.14 }
@@ -191,6 +196,7 @@ timezone = "Europe/Paris"
 # room = "Salon"
 # bulbs = ["hue:…", "hue:…"]
 # power = "tuya:…/switch_1"
+# group = "z2m:group-1"   # a Zigbee2MQTT group of exactly these bulbs: one order for all
 
 # The weather outside (dehors:meteo): for each meaning, the fresh measure of
 # the first station, else the fresh forecast, else the latest value known.
@@ -447,8 +453,12 @@ base_topic = "zigbee2mqtt"
 # kind = "drive"        # drive : retrait en magasin, comparé ; online : livré, rattaché à un produit
 # site = "https://www.exemple.fr"
 
-# Native Matter: production attestation roots, pairing code only in encrypted vault.
-# See integrations/matter/README.md (IP / multi-admin; no Bluetooth commissioning).
+# Native Matter: production attestation roots, fabric keys only in the encrypted vault.
+# Devices are added from the interface (Système → Ajouter un appareil → Matter), by their
+# code, with no restart: a new Thread device over the Bluetooth of the phone (Moli app on
+# Android) or browser (Chrome/Edge over https) that shows the page, given the Thread network
+# of the border router below.
+# See integrations/matter/README.md and thread.md.
 # Optional driver.options.udp_port = 5541 for a fixed UDP listener and scoped host firewall rule.
 # [[driver]]
 # id = "matter"
@@ -456,3 +466,4 @@ base_topic = "zigbee2mqtt"
 # [driver.options]
 # paa_roots = "/run/matter-trust/paa"
 # cd_roots = "/run/matter-trust/cd"
+# otbr = "192.168.1.x"   # OpenThread border router REST API (port 8081 by default): its active dataset

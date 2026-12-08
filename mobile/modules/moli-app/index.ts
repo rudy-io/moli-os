@@ -5,6 +5,12 @@ import { requireOptionalNativeModule } from "expo";
 export type MoliAppModule = {
   /** This build's number (Android's versionCode). */
   versionCode(): number;
+  /** This build's name, as people read it (1.0.<versionCode>). */
+  versionName(): string;
+  /** Google Play holds a newer build (an app installed from Play only). */
+  playUpdate(): Promise<{ available: boolean; versionCode: number }>;
+  /** Play's own update screen; false when there is nothing to install. */
+  startPlayUpdate(): Promise<boolean>;
   /** Moli runs this tablet (device owner): it installs without asking. */
   isOwner(): boolean;
   /** Android lets Moli install apps. */

@@ -63,3 +63,8 @@ whose flight route data is credited to David Taylor and Jim Mason.
 Routes are queried for display and cached in memory, never bundled or
 exported as a database. These services' data licenses are separate from
 Moli OS's Apache-2.0 code license.
+This product includes data derived from victron_mqtt
+(https://github.com/tomer-w/victron_mqtt): the Venus OS MQTT topic paths,
+units and state codes in crates/moli-victron/src/lib.rs.
+Copyright (c) 2025-2026 Tomer-w. Licensed under the Apache License,
+Version 2.0 (the same licence as Moli OS).

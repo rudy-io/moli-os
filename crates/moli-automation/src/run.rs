@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use tokio_util::sync::CancellationToken;
 
-use crate::model::{Automation, Channel, DayNight, FromPoint, Op, Rule, Step, minutes_of};
+use crate::model::{
+    Automation, Channel, DayNight, FromPoint, Op, Rule, Step, minutes_of, templated,
+};
 use crate::{Automations, clock, decimal, fold, lock, store, yes_no};
 
 /// Steps per run: a graph is small; more means something is wrong.
@@ -263,20 +265,30 @@ async fn step(
                 (StepStatus::No, None, Some("no"))
             }
         }
-        Step::Set { point, value } => match resolve(hub, value) {
-            Ok(v) => {
-                let (status, said, port) = act(autos, a, point, v, dry).await;
-                // Say where the value came from: « → 22 (Comfort) ».
-                let said = match (said, FromPoint::of(value)) {
-                    (Some(s), Some(from)) if port.is_some() => {
-                        Some(format!("{s} ({})", source_label(hub, from.point)))
-                    }
-                    (s, _) => s,
-                };
-                (status, said, port)
+        Step::Set { point, value } => {
+            // Words a speaker says (an announcement on one speaker) take
+            // the same `{{…}}` as a message; nowhere else (model.rs).
+            let resolved = match value {
+                Json::String(s) if templated(point, value) => {
+                    Ok(Value::Text(render(autos, s, ctx).into()))
+                }
+                other => resolve(hub, other),
+            };
+            match resolved {
+                Ok(v) => {
+                    let (status, said, port) = act(autos, a, point, v, dry).await;
+                    // Say where the value came from: « → 22 (Comfort) ».
+                    let said = match (said, FromPoint::of(value)) {
+                        (Some(s), Some(from)) if port.is_some() => {
+                            Some(format!("{s} ({})", source_label(hub, from.point)))
+                        }
+                        (s, _) => s,
+                    };
+                    (status, said, port)
+                }
+                Err(why) => (StepStatus::Failed, Some(why), None),
             }
-            Err(why) => (StepStatus::Failed, Some(why), None),
-        },
+        }
         Step::Toggle { point } => {
             let pid = PointId::from(point.as_str());
             let next = match hub.current_state(&pid).map(|s| s.value) {

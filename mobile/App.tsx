@@ -23,9 +23,14 @@ import { declineOffer, fingerprintReady, forgetPin, keepPin, offerDeclined, pinK
 import { t } from "./src/texts";
 import { Welcome } from "./src/Welcome";
 import { useWall, WALL_WATCH, wallAvailable, type WallState } from "./src/wall";
+import { bleAvailable, useBle, type BleEvent } from "./src/ble";
+import { MoliApp } from "./modules/moli-app";
 import { useUpdates } from "./src/update";
 import { googleSignIn, handoffAvailable, isGoogleSignIn } from "./src/handoff";
-import { MoliApp } from "./modules/moli-app";
+import { play } from "./src/variant";
+import { appVersion, startPlayUpdate, usePlayUpdate, type AppInfo } from "./src/play-update";
+import { MoliAlert } from "./modules/moli-alert";
+import { MoliWall } from "./modules/moli-wall";
 
 // The shell: Moli's own dashboard, at the house's address, chosen on the
 // first screen (src/house.ts) unless this build is made for one house.
@@ -200,6 +205,14 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
     );
   }, []);
   const wall = useWall(tellWall);
+  // The phone's Bluetooth relayed for Matter pairing (src/ble.ts): each step
+  // of the device told to the page as a `moli-native-ble` event.
+  const tellBle = useCallback((event: BleEvent) => {
+    webRef.current?.injectJavaScript(
+      `window.dispatchEvent(new CustomEvent('moli-native-ble', { detail: ${JSON.stringify(event)} })); true;`,
+    );
+  }, []);
+  const ble = useBle(tellBle);
   // The app's own updates, from the house (src/update.ts).
   const updates = useUpdates(base);
   // Known only to the bridge injected in the main frame: on Android every
@@ -211,6 +224,16 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
     () => MoliApp?.handoffKeys().verifier ?? `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`,
     [],
   );
+  // The app's version and Play's update, told to the page (bottom of the home page).
+  const tellApp = useCallback((info: AppInfo) => {
+    webRef.current?.injectJavaScript(
+      `if (window.MoliNative) { window.MoliNative.appVersion = ${JSON.stringify(info.version)}; window.MoliNative.appUpdate = ${JSON.stringify(info.update)}; } ` +
+        `window.dispatchEvent(new CustomEvent('moli-native-app', { detail: ${JSON.stringify(info)} })); true;`,
+    );
+  }, []);
+  const appInfo = usePlayUpdate(tellApp);
+  const appInfoNow = useRef(appInfo);
+  appInfoNow.current = appInfo;
   const bridge = useMemo(
     () =>
       `window.MoliNative = { platform: ${JSON.stringify(Platform.OS)}, mic: true, camera: true, ` +
@@ -220,7 +243,10 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
       `rememberPin: function (pin) { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'pin-remember', pin: String(pin), k: ${JSON.stringify(nonce)} })); }, ` +
       `offerPin: function (pin) { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'pin-offer', pin: String(pin), k: ${JSON.stringify(nonce)} })); }, ` +
       `forgetPin: function () { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'pin-forget', k: ${JSON.stringify(nonce)} })); }, ` +
-      `wall: ${wallAvailable}, ` +
+      `wall: ${wallAvailable}, ble: ${bleAvailable}, ` +
+      `bleSend: function (type, extra) { window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, extra || {}, { type: 'ble-' + type, k: ${JSON.stringify(nonce)} }))); }, ` +
+      `appVersion: ${JSON.stringify(appVersion())}, appUpdate: null, ` +
+      `updateApp: function () { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'app-update', k: ${JSON.stringify(nonce)} })); }, ` +
       `wallSend: function (type, extra) { window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, extra || {}, { type: 'wall-' + type, k: ${JSON.stringify(nonce)} }))); } }; true;`,
     [lock, nonce],
   );
@@ -248,6 +274,27 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
       sub.remove();
     };
   }, []);
+
+  // Alerts that open the app (modules/moli-alert): Android 14+ lets only
+  // calls and alarm clocks do it unless the person allows it. Asked once, on
+  // a paired phone whose notifications are on (never on the wall tablet).
+  useEffect(() => {
+    if (!MoliAlert || !base) return;
+    let live = true;
+    (async () => {
+      if (!MoliAlert.shouldAsk() || MoliWall?.state().enabled) return;
+      if (!(await pairing())) return;
+      const { status } = await Notifications.getPermissionsAsync();
+      if (!live || status !== "granted") return;
+      Alert.alert(t.alertTitle, t.alertText, [
+        { text: t.later, style: "cancel", onPress: () => MoliAlert?.decline() },
+        { text: t.alertAllow, onPress: () => MoliAlert?.openSettings() },
+      ]);
+    })().catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [base]);
 
   // Android back button → the dashboard's history.
   useEffect(() => {
@@ -348,6 +395,8 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
       return;
     }
     if (url.hostname !== new URL(base).hostname || url.pathname.startsWith("/cdn-cgi/")) return;
+    // A page (re)loaded: what Play said, again (the bridge starts without it).
+    tellApp(appInfoNow.current);
     if (!checked.current) {
       checked.current = true;
       webRef.current?.injectJavaScript(MOLI_CHECK);
@@ -374,6 +423,11 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
       alive.current = true;
       return;
     }
+    if (msg.type === "app-update") {
+      // Only the bridge of the main frame knows the nonce (see above).
+      if ((msg as { k?: unknown }).k === nonce) startPlayUpdate();
+      return;
+    }
     if (msg.type === "moli-check") {
       // A network hiccup (null) is not proof: only a plain « not Moli » is.
       const body = (msg as { body?: unknown }).body;
@@ -389,6 +443,17 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
         fromHouse = false;
       }
       if (fromHouse && (msg as { k?: unknown }).k === nonce) await wall.onMessage(msg as Parameters<typeof wall.onMessage>[0]);
+      return;
+    }
+    // Bluetooth for Matter pairing: only the house's own pages may use it.
+    if (msg.type?.startsWith("ble-")) {
+      let fromHouse = false;
+      try {
+        fromHouse = new URL(e.nativeEvent.url).host === new URL(base).host;
+      } catch {
+        fromHouse = false;
+      }
+      if (fromHouse && (msg as { k?: unknown }).k === nonce) await ble.onMessage(msg as Parameters<typeof ble.onMessage>[0]);
       return;
     }
     if (msg.type === "theme" && typeof (msg as { bg?: unknown }).bg === "string") {
@@ -452,7 +517,7 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
       // Not signed in yet, or refused: try again on the next page.
       pairingAsked.current = false;
     }
-  }, [base, askLeave, wall.onMessage, nonce]);
+  }, [base, askLeave, wall.onMessage, ble.onMessage, nonce]);
 
   const startLocation = useCallback(async () => {
     setAskLocation(false);
@@ -501,6 +566,13 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
             source={{ uri: base }}
             style={styles.web}
             applicationNameForUserAgent="MoliNative"
+            // The page inspected over adb: in development, or on a wall tablet
+            // of a build that asked for it (MOLI_WEBVIEW_DEBUG=1, app.config.js).
+            // Never on a phone; off by default (a cable gets the session).
+            webviewDebuggingEnabled={
+              __DEV__ ||
+              (Constants.expoConfig?.extra?.webviewDebug === true && (MoliApp?.isOwner?.() ?? false))
+            }
             injectedJavaScriptBeforeContentLoaded={bridge}
             injectedJavaScript={THEME_WATCH + WALL_WATCH}
             allowsBackForwardNavigationGestures
@@ -544,7 +616,7 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
         {askLocation && (
           <View style={styles.sheet}>
             <Text style={styles.sheetTitle}>{t.locationTitle}</Text>
-            <Text style={styles.sheetText}>{t.locationText}</Text>
+            <Text style={styles.sheetText}>{play ? t.locationTextPlay : t.locationText}</Text>
             <View style={styles.row}>
               <Pressable style={styles.later} onPress={() => setAskLocation(false)}>
                 <Text style={styles.laterText}>{t.later}</Text>

@@ -45,6 +45,7 @@ music = ""             # le service par défaut : vide = celui du compte (AMAZON
 | `say` ✎ | une phrase dite (250 caractères au plus ; un groupe : par chaque membre) |
 | `announce` ✎ | une annonce (son d'annonce, puis la phrase ; à activer sur l'Echo) |
 | `command` ✎ | une commande Alexa écrite, comme si on lui parlait |
+| `sound` ✎ | un son d'Amazon, par son identifiant (`amzn_sfx_doorbell_01`, `amzn_sfx_scifi_alarm_01`… : minuscules, chiffres et `_`) |
 | `temperature` | température de la pièce en °C, seulement pour un Echo qui la mesure (Echo 4e génération, Dot 5e génération…), relue toutes les 5 min |
 
 ## Limites

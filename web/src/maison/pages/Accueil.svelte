@@ -23,6 +23,7 @@
   import { pageShown as pageOn } from '../lib/bricks.js';
   import FirstSteps from '../ui/FirstSteps.svelte';
   import AlarmCard from '../ui/AlarmCard.svelte';
+  import { listedApps, appName as tvAppName, nowPlaying } from '../lib/tv.js';
 
   const cfg = $derived(home.config ?? {});
   const alarms = $derived(alarmDevices());
@@ -157,6 +158,18 @@
   const speaker = $derived(cfg.salon?.speaker);
   const tvOn = $derived(value(tv, 'power') === true);
   const playing = $derived(value(speaker, 'playing') === true);
+  // What the TV shows (Cast, or the app on screen), as on the Salon page.
+  const tvShows = $derived(
+    nowPlaying({
+      on: tvOn,
+      title: value(tv, 'media_title'),
+      castApp: value(tv, 'media_app'),
+      app: tvAppName(value(tv, 'app'), listedApps(value(tv, 'apps')), t),
+      paused: value(tv, 'media_state') === 'paused',
+    }),
+  );
+  const tvImage = $derived(tvOn ? value(tv, 'media_image') : null);
+  let tvImageFailed = $state(null);
   const aqi = $derived(value(out.air, 'aqi'));
   const aqiWord = $derived(
     aqi == null
@@ -354,12 +367,20 @@
 
     {#if pageOn('salon', home.present, home.config)}<a class="card remote" href="#/salon">
       <span class="tv-object" aria-hidden="true">
-        <span class="screen" class:lit={tvOn}></span>
+        <span class="screen" class:lit={tvOn} class:paused={tvShows?.paused}>
+          {#if typeof tvImage === 'string' && tvImage && tvImageFailed !== tvImage}
+            <img src={tvImage} alt="" referrerpolicy="no-referrer" onerror={() => (tvImageFailed = tvImage)} />
+          {/if}
+        </span>
         <span class="stand"></span>
       </span>
       <span class="remote-text">
         <strong>{t('maison.accueil.telecommande')}</strong>
-        <span class="muted">{tvOn ? t('maison.accueil.tele_allumee') : t('maison.accueil.tele_veille')}{playing ? ` · ${t('maison.accueil.son_joue')}` : ''}</span>
+        <span class="muted">{tvShows
+            ? `${tvShows.line}${tvShows.paused ? ` · ${t('maison.accueil.tele_pause')}` : ''}`
+            : tvOn
+              ? t('maison.accueil.tele_allumee')
+              : t('maison.accueil.tele_veille')}{playing ? ` · ${t('maison.accueil.son_joue')}` : ''}</span>
       </span>
       <span class="go"><Icon name="arrow-top-right" size={20} /></span>
     </a>{/if}
@@ -631,12 +652,29 @@
   }
 
   .screen {
+    display: block;
+    overflow: hidden;
     width: 96px;
     height: 56px;
     border-radius: 8px;
     background: #171c28;
     box-shadow: inset 0 0 0 3px #2a3142;
     transition: background 0.4s;
+  }
+
+  /* What plays, inside the frame (the gradient shows when there is no image). */
+  .screen img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 3px solid #2a3142;
+    border-radius: 8px;
+    object-fit: cover;
+    transition: opacity 0.4s;
+  }
+
+  .screen.paused img {
+    opacity: 0.55;
   }
 
   .screen.lit {

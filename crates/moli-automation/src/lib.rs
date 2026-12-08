@@ -29,8 +29,8 @@ use tokio_util::sync::CancellationToken;
 
 pub use check::{Abilities, Check, Level, Problem, check, describe};
 pub use model::{
-    Author, Automation, Channel, DayNight, Edge, FromPoint, Graph, Mode, Node, Op, Rule, Step,
-    SunEvent, Version, minutes_of,
+    Author, Automation, Channel, DayNight, Edge, FromPoint, Graph, Mode, Node, Op, Rule,
+    SPOKEN_KEYS, Step, SunEvent, Version, known_value, minutes_of, templated,
 };
 pub use run::{Live, Run, RunStatus, StepLog, StepStatus, resolve};
 
@@ -720,14 +720,13 @@ impl Automations {
     pub fn wants_code(&self, graph: &Graph) -> bool {
         let hub = &self.0.hub;
         graph.nodes.iter().any(|node| match &node.step {
-            // A value read elsewhere when it runs may be any of them: as a
-            // toggle, it wants the code if some value of the point does.
-            Step::Set { point, value } if FromPoint::of(value).is_some() => {
-                hub.wants_code(&PointId::from(point.as_str()), None)
-            }
+            // Unknown until it runs (read from a point, built from `{{…}}`):
+            // the code if the point wants it for any value.
             Step::Set { point, value } => hub.wants_code(
                 &PointId::from(point.as_str()),
-                Some(&moli_core::Value::from_json(value)),
+                known_value(point, value)
+                    .map(moli_core::Value::from_json)
+                    .as_ref(),
             ),
             Step::Toggle { point } => hub.wants_code(&PointId::from(point.as_str()), None),
             _ => false,

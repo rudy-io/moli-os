@@ -39,6 +39,7 @@ pub mod airzone_setup;
 mod appli;
 mod bricks;
 pub mod device_setup;
+mod matter_pairing;
 mod outside;
 mod phones;
 mod plan;
@@ -448,7 +449,20 @@ fn integration_routes(humans: &Arc<session::Sessions>, options: &Options) -> Rou
             "/api/integrations/devices",
             upload(post(device_setup::install), 2048, humans),
         )
+        .route(
+            "/api/integrations/matter/pairings",
+            upload(post(matter_pairing::start), 4096, humans),
+        )
+        .route(
+            "/api/integrations/matter/pairings/{id}",
+            upload(
+                post(matter_pairing::round).delete(matter_pairing::cancel),
+                64 * 1024,
+                humans,
+            ),
+        )
         .merge(overkiz::routes())
+        .layer(Extension(Arc::new(matter_pairing::Pairings::default())))
         .layer(Extension(device_setup::Setup(options.device_setup.clone())))
         .layer(Extension(airzone_setup::Setup(
             options.airzone_setup.clone(),

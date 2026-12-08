@@ -134,3 +134,18 @@ function normal(settings) {
 export function unchanged(draft, setup) {
   return normal(draft) === normal(setup);
 }
+
+/** Counts the alarm's goings-off: one more each time its state passes to
+ *  `triggered` from another state. The driver saying `triggered` again (the
+ *  same value read again) is not a new one; an unknown state (null, while
+ *  reconnecting) changes nothing. Feed it every state, triggered or not. */
+export function goingsOff() {
+  let last = null;
+  let count = 0;
+  return (state) => {
+    if (state == null) return count;
+    if (state === 'triggered' && last !== 'triggered') count += 1;
+    last = state;
+    return count;
+  };
+}

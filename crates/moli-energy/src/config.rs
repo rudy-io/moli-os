@@ -41,6 +41,14 @@ pub struct Config {
     /// Loads Moli switches on the panels' surplus and in off-peak hours.
     #[serde(default, rename = "load")]
     pub loads: Vec<crate::load::LoadConfig>,
+    /// Plugs that measure their draw are counted without being declared,
+    /// as appliances (`plugs::meters`). `false` keeps to the meters above.
+    #[serde(default = "yes")]
+    pub auto_plugs: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_timezone() -> String {

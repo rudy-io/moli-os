@@ -14,6 +14,7 @@ import { MoliApp } from "../modules/moli-app";
 import { MoliWall } from "../modules/moli-wall";
 import { pairing } from "./moli";
 import { t } from "./texts";
+import { play } from "./variant";
 
 type Latest = { version_code: number; version_name: string; size: number; sha256: string };
 
@@ -25,7 +26,8 @@ const OWNER_EVERY = 10 * 60 * 1000;
 const DECLINED_FOR = 24 * 3600 * 1000;
 const DECLINED = "moli.update.declined";
 
-export const updatesAvailable = Platform.OS === "android" && MoliApp != null;
+// The Play build is updated by Google Play only (an app may not update itself there).
+export const updatesAvailable = Platform.OS === "android" && MoliApp != null && !play;
 
 async function latest(base: string): Promise<{ build: Latest; id: string; token: string } | null> {
   const p = await pairing();
@@ -82,7 +84,9 @@ export function useUpdates(base: string) {
       // Moli runs the tablet: quietly, when nobody looks at it.
       if (MoliApp!.isOwner()) {
         const wall = MoliWall?.state();
-        if (wall?.enabled && MoliWall?.isAwake()) return;
+        // Awake and on screen: someone may be there. Leaving the screen
+        // (it goes to sleep) is the moment, even if it is not dark yet.
+        if (wall?.enabled && MoliWall?.isAwake() && AppState.currentState === "active") return;
         await fetchAndInstall(found, true);
         return;
       }
@@ -131,6 +135,10 @@ export function useUpdates(base: string) {
     const app = AppState.addEventListener("change", (s) => {
       // Back in the app after a while (or from Android's permission screen).
       if (s === "active" && Date.now() - lastLook.current > Math.min(every, 60_000)) void look();
+      // A tablet Moli runs: timers stop with the screen, so the round above
+      // never fell while it slept and no update was ever installed
+      // (2026-11-25). It looks when the screen leaves instead.
+      if (s === "background" && MoliApp!.isOwner()) void look();
     });
     return () => {
       clearTimeout(first);

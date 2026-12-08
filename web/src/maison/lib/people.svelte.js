@@ -95,6 +95,8 @@ export function whereabouts(id) {
     accuracy: v('accuracy'),
     battery: v('battery'),
     since: v('since'),
+    // When the phone gave this position: it may be old (a phone silent).
+    located: v('located'),
   };
 }
 

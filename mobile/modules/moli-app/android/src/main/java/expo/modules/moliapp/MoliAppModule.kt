@@ -12,6 +12,10 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Base64
 import android.webkit.CookieManager
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.UpdateAvailability
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
@@ -42,6 +46,57 @@ class MoliAppModule : Module() {
       val info = context.packageManager.getPackageInfo(context.packageName, 0)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode.toDouble()
       else @Suppress("DEPRECATION") info.versionCode.toDouble()
+    }
+
+    /** This build's name, as people read it (1.0.<versionCode>). */
+    Function("versionName") {
+      context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+    }
+
+    /** Google Play holds a newer build of this app (installed from Play only;
+     *  elsewhere, or without Play, never). */
+    AsyncFunction("playUpdate") { promise: Promise ->
+      val none = mapOf("available" to false, "versionCode" to 0)
+      try {
+        AppUpdateManagerFactory.create(context).appUpdateInfo
+          .addOnSuccessListener { info ->
+            val available =
+              (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE ||
+                info.updateAvailability() == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS) &&
+                info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE)
+            promise.resolve(mapOf("available" to available, "versionCode" to info.availableVersionCode()))
+          }
+          .addOnFailureListener { promise.resolve(none) }
+      } catch (_: Exception) {
+        promise.resolve(none)
+      }
+    }
+
+    /** Play's own update screen: it downloads, installs and opens Moli again. */
+    AsyncFunction("startPlayUpdate") { promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      val manager = AppUpdateManagerFactory.create(context)
+      manager.appUpdateInfo
+        .addOnSuccessListener { info ->
+          val ok =
+            (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE ||
+              info.updateAvailability() == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS) &&
+              info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE)
+          if (!ok) {
+            promise.resolve(false)
+            return@addOnSuccessListener
+          }
+          activity.runOnUiThread {
+            manager.startUpdateFlow(info, activity, AppUpdateOptions.newBuilder(AppUpdateType.IMMEDIATE).build())
+              .addOnSuccessListener { promise.resolve(true) }
+              .addOnFailureListener { promise.resolve(false) }
+          }
+        }
+        .addOnFailureListener { promise.resolve(false) }
     }
 
     /** Moli runs this tablet (device owner): it installs without asking. */

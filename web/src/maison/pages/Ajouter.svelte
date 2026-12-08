@@ -195,6 +195,8 @@
     {#if found && !added && !busy}<button class="back quiet" type="button" onclick={back}><Icon name="chevron-left" size={18} />{t('ajout.precedent')}</button>{/if}
   </section>
 
+  <a class="matter-entry" href="#/ajouter/matter"><Icon name="socket" size={24} /><span><strong>{t('ajout.matter.entree_titre')}</strong><br />{t('ajout.matter.entree')}</span><Icon name="chevron-right" size={20} /></a>
+
   <details class="help"><summary>{t('ajout.aide.titre')}</summary>
     <div class="help-content">
       <p>{t('ajout.aide.connus')}</p>
@@ -245,6 +247,9 @@
   .error p + p { margin-top:8px; }
   .reassurance { display:flex; align-items:center; justify-content:center; gap:7px; font-size:.8125rem; margin:18px 0 0; text-align:center; }
   .confirmed { text-align:center; }
+  .matter-entry { display:flex; align-items:center; gap:14px; padding:18px 20px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface); color:var(--ink); text-decoration:none; }
+  .matter-entry span { flex:1; font-size:.875rem; line-height:1.45; color:var(--ink-2); }
+  .matter-entry strong { color:var(--ink); font-size:.9375rem; }
   .help { padding:0 16px; margin:0; }
   .help-content p { font-size:.875rem; }
   @media (max-width:600px) {

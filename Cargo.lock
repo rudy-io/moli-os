@@ -1347,6 +1347,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
+name = "matter-ble"
+version = "0.3.4"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "matter-cert"
 version = "0.3.2"
 dependencies = [
@@ -2225,10 +2232,14 @@ name = "moli-matter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "http",
+ "matter-ble",
  "matter-codec",
+ "matter-commissioning",
  "matter-controller",
  "moli-core",
  "moli-i18n",
+ "moli-net",
  "moli-runtime",
  "serde",
  "tokio",
@@ -2363,6 +2374,7 @@ dependencies = [
  "moli-tuya",
  "moli-vehicles",
  "moli-vicare",
+ "moli-victron",
  "moli-voltalis",
  "moli-weather",
  "moli-z2m",
@@ -2806,6 +2818,21 @@ dependencies = [
  "moli-net",
  "moli-runtime",
  "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "moli-victron"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "moli-core",
+ "moli-i18n",
+ "moli-runtime",
+ "rumqttc",
  "serde",
  "serde_json",
  "tokio",
@@ -3571,9 +3598,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

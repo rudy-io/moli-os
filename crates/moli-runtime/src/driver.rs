@@ -286,6 +286,13 @@ impl DriverCtx {
         }
     }
 
+    /// Declares that this driver pairs new devices on a person's request
+    /// ([`crate::pairing`]). The hub holds it weakly: keep `pairing` alive for
+    /// as long as the driver runs; it disappears when the driver stops.
+    pub fn provide_pairing(&self, pairing: &Arc<dyn crate::pairing::Pairing>) {
+        self.hub.provide_pairing(self.instance(), pairing);
+    }
+
     /// Declares that `device` (one of ours) has a past to review (events,
     /// recordings, zones), from its NVR.
     pub fn provide_review(&self, device: &DeviceId, source: Arc<dyn crate::media::ReviewSource>) {

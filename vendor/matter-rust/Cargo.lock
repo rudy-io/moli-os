@@ -901,6 +901,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "matter-ble"
+version = "0.3.4"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "matter-cert"
 version = "0.3.2"
 dependencies = [
