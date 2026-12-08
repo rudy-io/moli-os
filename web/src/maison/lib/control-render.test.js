@@ -1434,7 +1434,9 @@ test('the house’s own card gathers the entrance: impulses with their door, the
   };
   let html = render(components.Accueil, { props: {} }).body;
   assert.match(html, /Entrées\/Sorties/);
-  assert.ok(html.indexOf('Entrées/Sorties') < html.indexOf('class="grid'), 'no `home` list: under the shortcuts');
+  assert.ok(html.indexOf('class="grid') < html.indexOf('Entrées/Sorties'), 'no `home` list: a card of the grid');
+  assert.ok(html.indexOf('class="notices') < html.indexOf('Entrées/Sorties'), 'the alerts stay above');
+  assert.ok(html.indexOf('Entrées/Sorties') < html.indexOf('card lights'), 'first of the grid');
   assert.match(html, /Garage 1<\/b>(<!--[^>]*-->)*<small[^>]*>Ouvert · il y a 12 min<\/small>/, 'the impulse says what its door does');
   assert.match(html, /Portail voiture/);
   assert.match(html, /8,5 °C/);

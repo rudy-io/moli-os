@@ -26,9 +26,10 @@ export function homeList(home, ids = []) {
 
 /** The Accueil's slots, in order: a card's name, or `{ side: [...] }` for the
  *  column the energy, the charts and the routines share (placed where the
- *  first of them is listed). */
+ *  first of them is listed). Without a list, the house's own cards (`ids`)
+ *  come first, cards of the grid like the others. */
 export function homeSlots(home, ids = []) {
-  const names = homeList(home, ids) ?? DEFAULT;
+  const names = homeList(home, ids) ?? [...ids.map((id) => `custom:${id}`), ...DEFAULT];
   const side = names.filter((n) => SIDE.includes(n));
   const slots = [];
   for (const n of names) {
@@ -36,12 +37,6 @@ export function homeSlots(home, ids = []) {
     else if (n === side[0]) slots.push({ side });
   }
   return slots;
-}
-
-/** The house's own cards (`cards`) shown under the shortcuts: all of them
- *  without a `home` list; with one, they take the place it gives them. */
-export function cardsOnTop(home, cards) {
-  return Array.isArray(home) || !Array.isArray(cards) ? [] : cards;
 }
 
 /** The card a `custom:<id>` slot shows. */

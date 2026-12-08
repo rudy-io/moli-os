@@ -182,8 +182,9 @@ telles que les appareils les nomment).
     l'appareil par défaut). `state`, sur un `point` seulement : un binaire lisible (le contact
     d'une porte) qui dit l'état de ce que l'impulsion commande (« Fermé », « Ouvert · il y a
     12 min »).
-  - Place : sans `home`, sous les raccourcis ; avec `home`, là où la liste met `custom:<id>`
-    (une carte non listée ne s'affiche pas).
+  - Place : sans `home`, les premières cartes de la grille (sous les alertes et l'alarme, une
+    colonne sur trois sur un grand écran, comme les autres cartes) ; avec `home`, là où la liste
+    met `custom:<id>` (une carte non listée ne s'affiche pas).
   - **Garde-fous du serveur** (`/api/home`, `moli-api` `home_layout`) : 12 cartes, 6 lignes de
     4 éléments, textes de 40 caractères ; le reste est coupé, une icône inconnue retirée, un
     élément mal formé ou une carte sans `rows` ignorés ; un `id` en double n'est gardé qu'une fois.

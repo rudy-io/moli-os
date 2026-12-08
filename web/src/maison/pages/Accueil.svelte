@@ -24,7 +24,7 @@
   import FirstSteps from '../ui/FirstSteps.svelte';
   import AlarmCard from '../ui/AlarmCard.svelte';
   import { listedApps, appName as tvAppName, nowPlaying, remotePlace } from '../lib/tv.js';
-  import { homeSlots, cardsOnTop, customCard } from '../lib/home-cards.js';
+  import { homeSlots, customCard } from '../lib/home-cards.js';
   import CustomCard from '../ui/CustomCard.svelte';
 
   const cfg = $derived(home.config ?? {});
@@ -35,10 +35,9 @@
 
   const lights = $derived(cfg.favorites?.lights ?? []);
   // Which cards, in what order (home.json `home`; without it, all of them).
-  // The house's own cards (`cards`): under the shortcuts, or where `home` puts them.
+  // The house's own cards (`cards`): first in the grid, or where `home` puts them.
   const cards = $derived(Array.isArray(cfg.cards) ? cfg.cards : []);
   const slots = $derived(homeSlots(cfg.home, cards.map((c) => c.id)));
-  const topCards = $derived(cardsOnTop(cfg.home, cards));
   const litCount = $derived(lights.filter((l) => [l.id, ...(l.also ?? [])].some((i) => isOn(i))).length);
 
   // Ambiances, room by room (the last room chosen is remembered here).
@@ -278,10 +277,6 @@
       {/each}
     </div>
   {/if}
-
-  {#each topCards as c (c.id)}
-    <CustomCard card={c} />
-  {/each}
 
   {#if modes.length}
     <div class="modes" role="radiogroup" aria-label={t('maison.accueil.mode_maison')}>
@@ -592,7 +587,7 @@
   }
 
   .custom-slot {
-    grid-column: span 6;
+    grid-column: span 4;
     display: grid;
   }
 
