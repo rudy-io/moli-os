@@ -1511,8 +1511,8 @@ name = "Bambu A1"              # optionnel
 ## `shelly` : Shelly Gen2 et suivants (`crates/moli-shelly`)
 
 - **Couvre** : Shelly Plus, Pro, Gen3, Gen4 alimentés (sorties `switch`, compteurs `em`/`emdata`
-  du Pro 3EM, `em1`/`em1data`, `pm1`, entrées, température). Pas encore : volets, lumières,
-  capteurs sur pile, Gen1.
+  du Pro 3EM, `em1`/`em1data`, `pm1`, entrées, température) ; sur pile, écoutés sur MQTT
+  (détecteur de fuite Flood Gen4 : `flood`, `devicepower`). Pas encore : volets, lumières, Gen1.
 - **Protocole** : websocket local `ws://<hôte>/rpc` (JSON-RPC 2.0). Au départ
   `Shelly.GetDeviceInfo`, `GetConfig`, `GetStatus` ; ensuite l'appareil pousse ses changements
   (`NotifyStatus`, `NotifyFullStatus` ; un Pro 3EM toutes les 5 s) ; état complet relu chaque
@@ -1529,8 +1529,28 @@ host = "192.168.1.x"
 # mac = "aa:bb:cc:dd:ee:ff"   # pour le retrouver même avant qu'il ait répondu une fois
 ```
 
+- **Sur pile** (`src/mqtt.rs`) : l'appareil dort (Flood Gen4 : 2 à 3 s éveillé pour une fuite,
+  un réveil toutes les 12 h) et n'est jamais interrogé. Il publie sur le broker de la maison
+  (« RPC status notifications over MQTT ») les mêmes `NotifyStatus` / `NotifyFullStatus` que sur
+  le websocket, sur `<préfixe>/events/rpc` ; Moli s'y abonne. Appareils déclarés au premier état
+  complet (chaque réveil en commence un) ; une alarme entendue avant, Moli redémarré entre deux
+  réveils, va à l'appareil connu par la MAC qui termine l'identifiant de l'expéditeur.
+  Disponibilité : vrai à chaque message ; faux après deux périodes de réveil et une heure de
+  silence (25 h tant que `sys.wakeup_period` est inconnu), le signal d'une alerte « muet ».
+  Lecture seule (ordres refusés). Messages ni retenus ni gardés par le broker : une fuite dite
+  pendant une coupure de Moli est entendue au réveil suivant.
+
+```toml
+[[driver]]
+id = "fuite-pompe"
+kind = "shelly"
+[driver.options]
+mqtt = { host = "192.168.1.x", topic_prefix = "shellyfloodg4-<mac>", username = "moli", name = "Fuite pompe" }
+```
+
 - **Secrets** : `password` (facultatif) si l'appareil est protégé (digest SHA-256, utilisateur
-  `admin`). Sans mot de passe rangé, l'instance attend avec la commande à taper.
+  `admin`). Sans mot de passe rangé, l'instance attend avec la commande à taper. Sur pile :
+  `mqtt_password`, celui du compte de Moli sur le broker. `host` et `mqtt` s'excluent.
 - **Appareils** : le boîtier `<mac>` (signal, mise à jour disponible, entrées, température, et
   le compteur d'un Pro 3EM), `<mac>_switch_<n>` par sortie (`on` ✎, puissance, énergie
   consommée et restituée en kWh, alertes), `<mac>_em1_<n>` / `<mac>_pm1_<n>` par voie.
@@ -1539,7 +1559,8 @@ host = "192.168.1.x"
 - **Adresse qui change** : suivi par MAC (`moli_net::lan::relocate`), identité vérifiée par
   `Shelly.GetDeviceInfo` avant d'adopter la nouvelle adresse.
 - **Tests** : `src/model.rs` sur les captures réelles `integrations/shelly/fixtures/`
-  (Pro 4PM, Pro 3EM, notification) ; `src/rpc.rs` (digest).
+  (Pro 4PM, Pro 3EM, notification, Flood Gen4 entendu sur MQTT) ; `src/mqtt.rs` (messages,
+  silence, options) ; `src/lib.rs` (`host` ou `mqtt`) ; `src/rpc.rs` (digest).
 
 ## `tapo` : ampoules et prises TP-Link Tapo (`crates/moli-tapo`)
 
