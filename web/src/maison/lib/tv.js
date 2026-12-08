@@ -13,6 +13,8 @@ export const APPS = {
   'com.limelight': 'Moonlight',
   'tv.molotov.app': 'Molotov',
   'org.droidtv.playtv': 'salon.app.chaines',
+  // Philips: the settings and source menus, drawn over what plays.
+  'org.droidtv.tvsystemui': 'salon.app.menu',
   'com.google.android.tvlauncher': 'salon.app.accueil',
   'com.google.android.apps.tv.launcherx': 'salon.app.accueil',
 };
