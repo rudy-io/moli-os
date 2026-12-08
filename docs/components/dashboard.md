@@ -302,6 +302,8 @@ change, jour et nuit séparément ; le reste vient de Porcelaine ou de Nuit.
 - `tv.js` : la télé de la page Salon. Nom de l'appli à l'écran (la liste de la télé, sinon
   les paquets Android connus, sinon « une application »), et ce qu'elle montre en quelques
   mots pour la carte « Télécommande » de l'Accueil (appli et titre, en pause ou non).
+  Quand la maison a plus d'une télé (appareils à touches, plus celle de `salon.tv`), la carte
+  dit laquelle elle commande : « Télécommande · Salon », la pièce de la télé, sinon son nom.
 - `capabilities.js` : droits d'écriture par point et disponibilité, choix réellement
   proposés, plages numériques et arrondi sur le pas annoncé. Les limites du pilote
   priment ; les anciens contrats sans bornes gardent les replis des contrôles de
