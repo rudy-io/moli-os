@@ -47,6 +47,9 @@ pub struct CommandRequest {
     pub value: Value,
     /// Who gave the order (a person, an automation, an agent…).
     pub origin: Origin,
+    /// An image beside the value ([`crate::Hub::command_with_image`]): a
+    /// driver that sends messages may join it; any other ignores it.
+    pub attachment: Option<Arc<crate::media::Image>>,
     /// When the hub stopped waiting: an order past it must never run (a
     /// lamp switched on hours after « failed » is worse than a refusal).
     pub deadline: Instant,
@@ -518,6 +521,7 @@ mod cancellation_tests {
             }),
             key: "on".into(),
             value: Value::Bool(true),
+            attachment: None,
             origin: Origin::Ui,
             deadline: Instant::now() + std::time::Duration::from_secs(60),
             reply,

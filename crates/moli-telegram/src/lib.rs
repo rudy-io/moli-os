@@ -3,7 +3,9 @@
 //!
 //! One device, « Telegram », whose `notify` point sends its text to the
 //! configured chats: a command like any other, so it is journaled, guarded
-//! and usable by automations (the « Telegram » channel) and by Moli.
+//! and usable by automations (the « Telegram » channel) and by Moli. An
+//! automation may join a camera's image: it leaves as a photo, the text as
+//! its caption (or right after it, when too long for a caption).
 //!
 //! The bot's token lives in a secrets manager, never in `moli.toml`: the
 //! container's start script hands it over in a tmpfs file (`token_file`). A
@@ -17,6 +19,7 @@ use anyhow::Context as _;
 use http::{Method, Request};
 use http_body_util::Full;
 use moli_core::{Access, Device, Kind, PointSpec, Semantic, Value};
+use moli_runtime::media::Image;
 use moli_runtime::{BoxFuture, Driver, DriverCtx};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -26,6 +29,12 @@ const HOST: &str = "api.telegram.org";
 const MAX_TEXT: usize = 4000;
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ANSWER: usize = 64 * 1024;
+/// A photo's caption, by Telegram.
+const MAX_CAPTION: usize = 1024;
+/// Telegram takes photos up to 10 MB; a larger one stays home.
+const MAX_PHOTO: usize = 10_000_000;
+/// A photo may take longer to leave than a line of text.
+const PHOTO_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,13 +106,30 @@ fn message(text: &str) -> Option<String> {
 /// One Bot API call. The token is in the path: it never appears in an
 /// error (only Telegram's own description does).
 async fn call(token: &str, method: &str, body: &Json) -> anyhow::Result<Json> {
+    exchange(
+        token,
+        method,
+        "application/json",
+        body.to_string().into_bytes(),
+        TIMEOUT,
+    )
+    .await
+}
+
+async fn exchange(
+    token: &str,
+    method: &str,
+    content_type: &str,
+    body: Vec<u8>,
+    limit: Duration,
+) -> anyhow::Result<Json> {
     let request = Request::builder()
         .method(Method::POST)
         .uri(format!("/bot{token}/{method}"))
-        .header("content-type", "application/json")
-        .body(Full::new(moli_net::Body::from(body.to_string())))
+        .header("content-type", content_type)
+        .body(Full::new(moli_net::Body::from(body)))
         .context("request")?;
-    let (status, bytes) = moli_net::web(HOST, 443, true, request, TIMEOUT, MAX_ANSWER)
+    let (status, bytes) = moli_net::web(HOST, 443, true, request, limit, MAX_ANSWER)
         .await
         .map_err(|e| {
             anyhow::anyhow!(moli_i18n::tr!(
@@ -182,7 +208,10 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     while let Some(command) = ctx.next_command().await {
         let result = match (&*command.key, &command.value) {
             ("notify", Value::Text(text)) => match message(text) {
-                Some(text) => send(&token, &config.chats, &text).await,
+                Some(text) => {
+                    let photo = command.attachment.as_deref().filter(|i| sendable(i));
+                    send(&token, &config.chats, &text, photo).await
+                }
                 None => Err(moli_i18n::tr!("pilotes.telegram.message_vide")),
             },
             ("notify", _) => Err(moli_i18n::tr!("pilotes.telegram.message_texte")),
@@ -197,9 +226,27 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
 }
 
 /// To every chat; the first refusal is the answer (with the hint a person
-/// needs: write /start to the bot).
-async fn send(token: &str, chats: &[i64], text: &str) -> Result<(), String> {
+/// needs: write /start to the bot). With a photo, the text is its caption
+/// when it fits, else it follows the photo; a photo Telegram refuses never
+/// keeps the text from leaving.
+async fn send(token: &str, chats: &[i64], text: &str, photo: Option<&Image>) -> Result<(), String> {
     for chat in chats {
+        let caption = text.chars().count() <= MAX_CAPTION;
+        let pictured = match photo {
+            Some(image) => {
+                let (content_type, body) = photo_form(*chat, caption.then_some(text), image);
+                exchange(token, "sendPhoto", &content_type, body, PHOTO_TIMEOUT)
+                    .await
+                    .inspect_err(|e| {
+                        tracing::warn!(error = %e, "telegram: photo refused, text only");
+                    })
+                    .is_ok()
+            }
+            None => false,
+        };
+        if pictured && caption {
+            continue;
+        }
         let body = json!({
             "chat_id": chat,
             "text": text,
@@ -216,6 +263,57 @@ async fn send(token: &str, chats: &[i64], text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A photo Telegram takes: an image, 10 MB at most.
+fn sendable(image: &Image) -> bool {
+    image.content_type.starts_with("image/")
+        && !image.bytes.is_empty()
+        && image.bytes.len() <= MAX_PHOTO
+}
+
+/// `sendPhoto` as `multipart/form-data`: the chat, the caption, the photo.
+fn photo_form(chat: i64, caption: Option<&str>, image: &Image) -> (String, Vec<u8>) {
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let boundary = (0u128..1024)
+        .map(|n| {
+            format!(
+                "moli-{:032x}",
+                seed.wrapping_add(n.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+            )
+        })
+        .find(|b| !image.bytes.windows(b.len()).any(|w| w == b.as_bytes()))
+        .unwrap_or_else(|| format!("moli-{seed:032x}-end"));
+    let mut body = Vec::with_capacity(image.bytes.len() + 2048);
+    let mut field = |name: &str, value: &str| {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    };
+    field("chat_id", &chat.to_string());
+    if let Some(caption) = caption {
+        field("caption", caption);
+    }
+    let extension = match image.content_type.as_str() {
+        "image/png" => "png",
+        "image/webp" => "webp",
+        _ => "jpg",
+    };
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"image.{extension}\"\r\nContent-Type: {}\r\n\r\n",
+            image.content_type
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(&image.bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +326,39 @@ mod tests {
         assert!(!token_ok("abc:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"));
         assert!(!token_ok("123:short"));
         assert!(!token_ok("123:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/../x"));
+    }
+
+    #[test]
+    fn a_photo_leaves_with_its_caption_as_a_form() {
+        let image = Image {
+            content_type: "image/jpeg".into(),
+            bytes: vec![0xFF, 0xD8, 0xFF, b'j'],
+        };
+        let (content_type, body) = photo_form(-42, Some("Garage\nQuelqu'un"), &image);
+        let boundary = content_type
+            .strip_prefix("multipart/form-data; boundary=")
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("name=\"chat_id\"\r\n\r\n-42\r\n"));
+        assert!(body.contains("name=\"caption\"\r\n\r\nGarage\nQuelqu'un\r\n"));
+        assert!(body.contains(
+            "name=\"photo\"; filename=\"image.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+        ));
+        assert!(body.ends_with(&format!("j\r\n--{boundary}--\r\n")));
+        let (_, bare) = photo_form(1, None, &image);
+        assert!(!String::from_utf8_lossy(&bare).contains("caption"));
+    }
+
+    #[test]
+    fn only_images_that_fit_leave_as_photos() {
+        let image = |t: &str, n: usize| Image {
+            content_type: t.into(),
+            bytes: vec![1; n],
+        };
+        assert!(sendable(&image("image/jpeg", 10)));
+        assert!(!sendable(&image("image/jpeg", 0)));
+        assert!(!sendable(&image("image/jpeg", MAX_PHOTO + 1)));
+        assert!(!sendable(&image("text/html", 10)));
     }
 
     #[test]

@@ -740,7 +740,8 @@ Nœuds du graphe (`type` + paramètres, `x`/`y` pour le canevas) : déclencheurs
 `rise|set`, `offset_min`, `days`), `every` (`minutes`), `on_start`, `manual` ; logique
 `if` (`rules`, `all`, ports `yes`/`no`) ; actions `set` (`point`, `value`), `toggle`
 (`point`), `wait` (`seconds`), `wait_for` (`rule`, `timeout_s`, ports `ok`/`timeout`),
-`notify` (`title?`, `message`, `channels` `maison|telegram`), `write` (`prompt`). Règles :
+`notify` (`title?`, `message`, `channels` `maison|voix|telephone|telegram`, `open_app?`,
+`image?` : id d'une caméra), `write` (`prompt`). Règles :
 `{kind:"state", point, op:"eq|ne|gt|ge|lt|le", value}`, `{kind:"time", after?, before?,
 days}`, `{kind:"sun", is:"day|night"}`. Liens : `{from, port (défaut "out"), to}`.
 
