@@ -177,16 +177,7 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             command = ctx.next_command() => match command {
                 Some(command) if !connected => command.reply(Err(UNREACHABLE.into())),
                 Some(command) => {
-                    on_command(
-                        ctx,
-                        &client,
-                        base,
-                        &catalog,
-                        &groups,
-                        &mut flames,
-                        config.writable.as_deref(),
-                        command,
-                    );
+                    on_command(ctx, &client, &catalog, &groups, &mut flames, config, command);
                 }
                 None => return Ok(()),
             },
@@ -221,9 +212,7 @@ fn on_publish(
             Ok(fresh) => {
                 apply_catalog(ctx, catalog, groups, fresh);
                 refresh_groups(ctx, catalog, groups);
-                for (clim, sensor) in &config.climate_sensors {
-                    lend(ctx, catalog, clim, sensor);
-                }
+                lend_all(ctx, catalog, config, None);
                 true
             }
             Err(e) => {
@@ -314,11 +303,7 @@ fn on_publish(
             }
             ctx.set_state(id, &key, value);
         }
-        for (clim, sensor) in &config.climate_sensors {
-            if *clim == entry.friendly_name || *sensor == entry.friendly_name {
-                lend(ctx, catalog, clim, sensor);
-            }
-        }
+        lend_all(ctx, catalog, config, Some(&entry.friendly_name));
     } else {
         tracing::debug!(topic = %publish.topic, "non-object state payload ignored");
     }
@@ -327,6 +312,16 @@ fn on_publish(
 
 /// What an air conditioner takes from its room sensor (`climate_sensors`).
 const BORROWED: [&str; 3] = ["temperature", "local_temperature", "humidity"];
+
+/// `lend` for every air conditioner whose pair involves `changed` (every pair
+/// when `None`).
+fn lend_all(ctx: &DriverCtx, catalog: &Catalog, config: &Config, changed: Option<&str>) {
+    for (clim, sensor) in &config.climate_sensors {
+        if changed.is_none_or(|name| name == clim || name == sensor) {
+            lend(ctx, catalog, clim, sensor);
+        }
+    }
+}
 
 /// Copies the sensor's last temperature and humidity onto the air conditioner.
 fn lend(ctx: &DriverCtx, catalog: &Catalog, clim: &str, sensor: &str) {
@@ -632,13 +627,14 @@ fn flame_order(
 fn on_command(
     ctx: &DriverCtx,
     client: &AsyncClient,
-    base: &str,
     catalog: &Catalog,
     groups: &Groups,
     flames: &mut Flames,
-    writable: Option<&[String]>,
+    config: &Config,
     command: CommandRequest,
 ) {
+    let base = config.base_topic.trim_end_matches('/');
+    let writable = config.writable.as_deref();
     let Some(entry) = catalog.by_id(&command.device.id) else {
         // A group: one order, carried to all its members by the network.
         if let Some(group) = groups
@@ -986,10 +982,10 @@ mod tests {
                     on_command(
                         ctx,
                         &client,
-                        "zigbee2mqtt",
                         &catalog,
                         &groups,
                         &mut flames,
+                        &config,
                         command,
                     );
                     events.clean();
