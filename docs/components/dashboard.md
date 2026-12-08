@@ -146,6 +146,16 @@ telles que les appareils les nomment).
   (`{ "point": "scenes:maison/scene", "value": "nuit", "name": "Nuit", "icon": "moon" }`), le luminaire
   d'une pièce se met lui en simple interrupteur (`lumieres:<id>/on`).
   La garde s'applique comme partout (pièce protégée, heures calmes).
+- `home` (facultatif) : les cartes de l'Accueil, **dans l'ordre** :
+  `"home": ["doorbell", "energy", "routines", "outdoor"]`. Noms : `lights` (Lumières, avec
+  Ambiance), `energy` (électricité), `charts` (graphiques de `charts`), `routines`, `climate`
+  (clims), `robot`, `doorbell` (« Devant la porte »), `remote` (Télécommande), `outdoor` (Dehors).
+  Sans `home`, l'Accueil reste tel quel. Avec, seules les cartes listées s'affichent (une carte qui
+  n'a rien à montrer reste cachée, comme avant). `energy`, `charts` et `routines` gardent leur
+  colonne commune, placée là où la première est listée. Les alertes, l'alarme, les raccourcis et
+  les modes de la maison restent toujours en haut, hors de la liste : on ne peut pas les cacher par
+  mégarde. Un nom inconnu est ignoré et **dit dans le journal** de Moli (à la première lecture, puis quand le
+  fichier change) et par `moli-os check-config` (`lib/home-cards.js`, `moli-api` `home_layout`).
 - `live_outside` (facultatif, `true`) : le direct des caméras aussi **hors de la maison** (carte « Devant la porte » de l'accueil, visionneuse des caméras). Seulement si la maison a ouvert le port WebRTC de ses caméras vers Internet (Frigate : redirection du port 8555 TCP et UDP, et l'adresse publique dans `go2rtc.webrtc.candidates`) : sans lui, le direct échouerait après 15 s et retomberait sur les images. Le port ne sert que les flux négociés par Moli (même contrôle que les images : pas d'invité, pièce protégée derrière le code). Le passé reste à la maison.
 - `scenes` : les scènes de la maison (`[[scene]]` dans `moli.toml`, voir [pilotes.md](pilotes.md))
   montrées sur l'Accueil, sous les lumières, dans cet ordre : nom, icône et couleurs de la pastille.

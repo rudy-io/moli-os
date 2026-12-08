@@ -772,11 +772,28 @@ fn check_config(config: &Config) -> anyhow::Result<()> {
         assistant.check().context("[assistant]")?;
     }
     println!("time zone: {} ({})", config.zone.name, config.zone.origin());
-    for warning in config.zone.warnings().into_iter().chain(config.warnings()) {
+    let layout = home_layout_warnings(&config.server.data_dir.join("home.json"));
+    for warning in config
+        .zone
+        .warnings()
+        .into_iter()
+        .chain(config.warnings())
+        .chain(layout)
+    {
         println!("  ! {warning}");
     }
     println!("configuration OK ({} driver(s))", config.drivers.len());
     Ok(())
+}
+
+/// What the dashboard will leave out of `home.json` (none without the file;
+/// a file that does not parse is the dashboard's error to show).
+fn home_layout_warnings(path: &std::path::Path) -> Vec<String> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .map(|layout| moli_api::home_layout::warnings(&layout))
+        .unwrap_or_default()
 }
 
 /// The home's own assistant: always there (without `[assistant]`, with its

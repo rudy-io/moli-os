@@ -1405,6 +1405,23 @@ test('the Accueil’s remote card says what the TV shows, its picture in the scr
   home.home.present = present;
 });
 
+test('home.json `home` chooses the Accueil’s cards and their order', () => {
+  hub.devices = {};
+  const present = home.home.present;
+  home.home.present = ['salon', 'dehors'];
+  home.home.config = {};
+  let html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /class="card lights/, 'without a list: the lights card, as always');
+  assert.ok(html.indexOf('card remote') < html.indexOf('card outside'));
+  home.home.config = { home: ['outdoor', 'remote', 'routines', 'nimporte'] };
+  html = render(components.Accueil, { props: {} }).body;
+  assert.doesNotMatch(html, /class="card lights/, 'not listed: gone');
+  assert.ok(html.indexOf('card outside') < html.indexOf('card remote'), 'in the list order');
+  assert.match(html, /class="side/, 'the routines keep their column');
+  assert.match(html, /class="notices/, 'the alerts stay, out of the list');
+  home.home.present = present;
+});
+
 test('a plug that measures its draw says it on its pad, only while on', () => {
   const plug = (on, power, unit = 'W') => ({
     id: 'fixture:plug', model: 'Smart plug', label: { room: 'Workshop', name: 'Floor lamp' },

@@ -751,6 +751,8 @@ pub(crate) async fn home(
             Err(_) => serde_json::Map::new(),
         },
     };
+    // A card name the dashboard does not know is left out: said in the log.
+    crate::home_layout::log_once(&serde_json::Value::Object(layout.clone()));
     // The house's position is not the dashboard's business (a guest reads this too).
     layout.remove("location");
 
