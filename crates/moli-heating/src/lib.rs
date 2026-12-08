@@ -103,6 +103,7 @@ use moli_core::{
 use moli_runtime::{BoxFuture, CommandRequest, Driver, DriverCtx, Hub};
 use serde::Deserialize;
 
+use house::CALENDAR_PROGRAMME;
 pub use house::House;
 use house::{HouseRun, house_device};
 use regulation::{Shift, valve_heats, valve_setpoint, worth_sending};
@@ -443,6 +444,19 @@ impl Heating {
     /// `zone`: the house's time zone (the schedule follows local time).
     #[must_use]
     pub fn new(hub: Hub, rooms: Vec<Room>, house: Option<House>, zone: jiff::tz::TimeZone) -> Self {
+        // The calendar writes a programme of its own, so the weeks set by
+        // hand on the house's are never overwritten; added when none of
+        // the house's is already it.
+        let house = house.map(|mut house| {
+            if !house
+                .programmes
+                .iter()
+                .any(|p| house::key(p) == house::key(CALENDAR_PROGRAMME))
+            {
+                house.programmes.push(CALENDAR_PROGRAMME.to_owned());
+            }
+            house
+        });
         Self {
             hub,
             rooms,
@@ -1957,6 +1971,11 @@ impl Driver for Heating {
                 let mut run = restore(ctx, room, house, (play(&hrun).programme, left.as_deref()));
                 self.restore_heated(ctx, &mut run);
                 runs.push(run);
+            }
+            // A mode whose end came while Moli was down: the rooms it cut
+            // go back to `auto`, as its end would have done.
+            if let Some(h) = hrun.as_mut() {
+                self.finish_expired(ctx, h, &mut runs);
             }
             let mut sources: Vec<_> = self
                 .sources

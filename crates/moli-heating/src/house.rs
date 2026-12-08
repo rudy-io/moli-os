@@ -23,16 +23,22 @@
 //!   the mode keeping its name; 0 °C is *off*: the rooms go to their
 //!   lowest, never below a valve's own bounds.
 //! - `day_types` (writable): each day's shape, its slots a time and a mode.
-//! - `week` (writable): each of the seven days, to one day type. The three
-//!   together are expanded into the **first programme's** weeks, one day of
-//!   steps per room, each mode's temperature clamped to the room's bounds;
-//!   a write is checked against the other two, so a rename or a deletion
-//!   that would orphan a slot is refused.
+//! - `week` (writable): each of the seven days, to one day type, kept by
+//!   its name. The three together are expanded into the **calendar's own
+//!   programme's** weeks ([`CALENDAR_PROGRAMME`], added to the house's when
+//!   none of them is already it): one day of steps per room, each mode's
+//!   temperature clamped to the room's bounds; a write is checked against
+//!   the other two, so a rename or a deletion that would orphan a slot —
+//!   or drop a day type the week still plays — is refused.
 //! - `mode` (writable): `programme` (the calendar plays), or a mode's name
 //!   applied now: every room's setpoint held at the mode's temperature
-//!   (`mode_minutes`: its length, 0 until local midnight; `mode_until`,
-//!   read-only, its end). At its end, or at midnight, the calendar plays
-//!   again. Kept across a restart, ends included.
+//!   (`mode_minutes`: its length, 0 until the next local midnight;
+//!   `mode_until`, read-only, its end). At its end, or at midnight, the
+//!   calendar plays again, and the rooms an Off mode cut alone go back to
+//!   `auto`. Kept across a restart, ends included — a mode whose end came
+//!   while Moli was down is ended at the start, its rooms lifted.
+//!   Applying a mode heats the rooms: during an absence only a person's
+//!   order does.
 //!
 //! Each room keeps one week per programme, `weekly_schedule_<key>_<day>`
 //! ([`key`]); a day never set (empty) plays the first programme's. Its
@@ -52,7 +58,10 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use anyhow::ensure;
-use moli_core::{Access, Device, DeviceId, Kind, PointId, PointSpec, Semantic, Value, now_ms};
+use jiff::ToSpan;
+use moli_core::{
+    Access, Device, DeviceId, Kind, Origin, PointId, PointSpec, Semantic, Value, now_ms,
+};
 use moli_runtime::{CommandRequest, DriverCtx};
 use serde::Deserialize;
 
@@ -66,6 +75,10 @@ use crate::{
 
 /// The house's device: `chauffage:maison`.
 pub const DEVICE: &str = "maison";
+/// The programme the calendar writes into, added to the house's own
+/// programmes when none of them is already it: the weeks set by hand on
+/// the house's programmes are never overwritten by the calendar.
+pub const CALENDAR_PROGRAMME: &str = "Calendrier";
 const MAX_PROGRAMMES: usize = 8;
 const MAX_NAME: usize = 40;
 const MAX_DELAY: u32 = 24 * 60;
@@ -205,6 +218,13 @@ pub(crate) struct HouseRun {
     mode_minutes: u32,
     /// The mode's end (Unix ms), while one is applied.
     mode_until_ms: Option<u64>,
+    /// The rooms an applied mode cut (`off`), by their id: kept in its
+    /// read-only `mode_cut` point, across a restart, so the mode's end
+    /// lifts those alone — a room off by hand is left as it is.
+    mode_cut: Vec<String>,
+    /// The cutting of a mode whose end came while Moli was down (or
+    /// whose name is gone): lifted once the rooms are read.
+    expired_cut: Vec<String>,
 }
 
 impl HouseRun {
@@ -317,6 +337,19 @@ pub(crate) fn house_device(ctx: &DriverCtx, house: &House, rooms: &[Room]) -> De
             "mode_until",
             moli_i18n::tr!("pilotes.chauffage.maison.mode_fin"),
         ),
+        // The rooms an Off mode cut, kept until its end (read-only: the
+        // mode's own memory, its end lifting them alone).
+        PointSpec {
+            key: "mode_cut".into(),
+            label: moli_i18n::tr!("pilotes.chauffage.maison.mode_coupe").into(),
+            kind: Kind::Text,
+            access: Access {
+                read: true,
+                write: false,
+            },
+            unit: None,
+            semantic: Semantic::Other,
+        },
     ];
     if house.away.is_some() {
         points.push(flag(
@@ -382,14 +415,29 @@ impl Heating {
             .and_then(temporary::minutes)
             .unwrap_or(0);
         let mode_until_ms = temporary::read(ctx.current(&id, "mode_until").as_ref());
-        // The mode in force, until its end came (in the dark, or across a
-        // restart): gone, the calendar plays again.
-        let mode = ctx
+        // The rooms an applied mode cut, as its own state kept them.
+        let cut: Vec<String> = ctx
+            .current(&id, "mode_cut")
+            .and_then(|v| text(&v).map(str::to_owned))
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let asked = ctx
             .current(&id, "mode")
             .and_then(|v| text(&v).map(str::to_owned))
-            .filter(|name| name != "programme")
-            .filter(|name| calendar.modes.iter().any(|m| &m.name == name))
-            .filter(|_| mode_until_ms.is_some_and(|until| now_ms() < until));
+            .filter(|name| name != "programme");
+        // The mode in force, until its end came (in the dark, or across a
+        // restart): gone, the calendar plays again, and the rooms it cut
+        // go back to `auto` once the rooms are read.
+        let mode = asked
+            .as_deref()
+            .filter(|name| calendar.modes.iter().any(|m| m.name == *name))
+            .filter(|_| mode_until_ms.is_some_and(|until| now_ms() < until))
+            .map(str::to_owned);
+        let expired_cut = if asked.is_some() && mode.is_none() {
+            cut.clone()
+        } else {
+            Vec::new()
+        };
         let run = HouseRun {
             id,
             chosen: Play {
@@ -411,6 +459,8 @@ impl Heating {
             mode: mode.clone(),
             mode_minutes,
             mode_until_ms: mode.is_some().then_some(mode_until_ms).flatten(),
+            mode_cut: if mode.is_some() { cut } else { Vec::new() },
+            expired_cut,
         };
         ctx.set_state(
             &run.id,
@@ -436,6 +486,38 @@ impl Heating {
         }
         ctx.set_availability(&run.id, true);
         run
+    }
+
+    /// A mode whose end came while Moli was down (or whose name is gone):
+    /// the rooms it cut go back to `auto`, as its end would have done,
+    /// and what was kept of the cutting goes.
+    pub(crate) fn finish_expired(
+        &self,
+        ctx: &DriverCtx,
+        hrun: &mut HouseRun,
+        runs: &mut [RoomRun],
+    ) {
+        let cut = std::mem::take(&mut hrun.expired_cut);
+        if cut.is_empty() {
+            return;
+        }
+        for (room, run) in self.rooms.iter().zip(runs.iter_mut()) {
+            if cut.contains(&room.id) && run.mode != Mode::Auto {
+                self.journal(
+                    room,
+                    run,
+                    "system_mode",
+                    Value::from("off"),
+                    Value::from("auto"),
+                );
+                run.mode = Mode::Auto;
+                ctx.set_state(&run.id, "system_mode", Value::from("auto"));
+            }
+        }
+        ctx.set_state(&hrun.id, "mode_cut", Value::Null);
+        tracing::info!(
+            "heating: the mode ended while Moli was off, the rooms it had cut back to auto"
+        );
     }
 
     /// The first programme's key of a `[heating_house]` removed since the
@@ -545,6 +627,9 @@ impl Heating {
                     if person {
                         self.lift(ctx, hrun, runs);
                     }
+                    // A mode in force ends with the choice it was held
+                    // over: the new programme plays, not the mode.
+                    self.end_held_mode(ctx, hrun, runs);
                     self.replay(ctx, hrun.playing(), runs, true);
                     Ok(())
                 }
@@ -552,10 +637,12 @@ impl Heating {
             },
             "today_as" => match value {
                 Some("none") => {
+                    self.end_held_mode(ctx, hrun, runs);
                     self.play_today_as(ctx, (hrun, runs), None);
                     Ok(())
                 }
                 Some(day) if DAYS.contains(&day) => {
+                    self.end_held_mode(ctx, hrun, runs);
                     self.play_today_as(ctx, (hrun, runs), DAYS.iter().position(|d| *d == day));
                     Ok(())
                 }
@@ -566,6 +653,7 @@ impl Heating {
                     if person {
                         self.lift(ctx, hrun, runs);
                     }
+                    self.end_held_mode(ctx, hrun, runs);
                     self.set_house_mode(ctx, hrun, runs, mode == "off");
                     Ok(())
                 }
@@ -580,11 +668,19 @@ impl Heating {
                     Ok(())
                 }
                 Some(name) if hrun.calendar.modes.iter().any(|m| m.name == name) => {
-                    if person {
-                        self.lift(ctx, hrun, runs);
+                    // Applying a mode heats the rooms: during an absence
+                    // only a person's order does, as lifting it is.
+                    if hrun.away.holds() && !person {
+                        Err(moli_i18n::tr!(
+                            "pilotes.chauffage.maison.mode_actif_absence"
+                        ))
+                    } else {
+                        if person {
+                            self.lift(ctx, hrun, runs);
+                        }
+                        self.apply_mode(ctx, hrun, runs, name);
+                        Ok(())
                     }
-                    self.apply_mode(ctx, hrun, runs, name);
-                    Ok(())
                 }
                 _ => Err(moli_i18n::tr!("pilotes.chauffage.maison.mode_actif_refuse")),
             },
@@ -615,6 +711,14 @@ impl Heating {
         command.reply(result);
     }
 
+    /// A choice of the house written over a mode in force: the mode ends
+    /// there, its cuttings lifted, before the choice plays.
+    fn end_held_mode(&self, ctx: &DriverCtx, hrun: &mut HouseRun, runs: &mut [RoomRun]) {
+        if hrun.mode.is_some() {
+            self.end_mode(ctx, hrun, runs, "changed");
+        }
+    }
+
     fn play_today_as(
         &self,
         ctx: &DriverCtx,
@@ -631,14 +735,24 @@ impl Heating {
         self.replay(ctx, hrun.playing(), runs, true);
     }
 
-    /// The mode's end: `minutes` from now, or local midnight when 0.
+    /// The mode's end: `minutes` from now, or the start of the next local
+    /// day when 0 — whatever the clocks do that night.
     fn mode_end(&self, minutes: u32) -> u64 {
         if minutes > 0 {
-            Timed::start(minutes, now_ms(), self.minute).until_ms
-        } else {
-            let (_, minute) = local(&self.zone);
-            now_ms() + u64::from(1440 - minute) * 60_000
+            return Timed::start(minutes, now_ms(), self.minute).until_ms;
         }
+        let zoned = jiff::Timestamp::now().to_zoned(self.zone.clone());
+        let end = zoned
+            .date()
+            .checked_add(1.day())
+            .ok()
+            .and_then(|tomorrow| tomorrow.at(0, 0, 0, 0).to_zoned(self.zone.clone()).ok())
+            .and_then(|midnight| u64::try_from(midnight.timestamp().as_millisecond()).ok());
+        if let Some(end) = end {
+            return end;
+        }
+        let (_, minute) = local(&self.zone);
+        now_ms() + u64::from(1440 - minute) * 60_000
     }
 
     /// A write to one of the calendar's three points: the answer, in words
@@ -668,9 +782,11 @@ impl Heating {
 
     /// A write to one of the calendar's three points: the piece checked
     /// against the ones before it (a mode a day type leans on, a day type
-    /// the week names), kept, and — the three complete — expanded into the
-    /// first programme's weeks. A mode in force keeps its place: renamed
-    /// away it is over, its temperature changed the rooms take it.
+    /// the week still plays — by its name, so a deletion or a rename is
+    /// refused), kept as its normalized JSON, and — the three complete —
+    /// expanded into the calendar programme's weeks. A mode in force keeps
+    /// its place: renamed away it is over, its temperature changed the
+    /// rooms take it.
     fn calendar_write(
         &self,
         ctx: &DriverCtx,
@@ -695,14 +811,16 @@ impl Heating {
                     return Err("day types need the modes first".into());
                 }
                 let day_types = modes::parse_day_types(value, &calendar.modes)?;
-                // The week points at places, not names: a shorter list
-                // would orphan the days playing the last types. Renaming
-                // keeps the list as long, dropping one the week plays
-                // does not, so that write is refused.
-                let played = calendar.week.iter().map(|p| p + 1).max().unwrap_or(0);
-                if day_types.len() < played {
+                // The week names its day types: a write dropping a name
+                // the week still plays — a deletion, or a rename with no
+                // way to follow it — is refused.
+                if let Some(played) = calendar
+                    .week
+                    .iter()
+                    .find(|name| !day_types.iter().any(|day_type| &day_type.name == *name))
+                {
                     return Err(format!(
-                        "the week still plays day type number {played}, which this write drops"
+                        "the week still plays day type {played:?}, which this write drops"
                     ));
                 }
                 calendar.day_types = day_types;
@@ -715,12 +833,14 @@ impl Heating {
             }
         }
         hrun.calendar = calendar;
-        ctx.set_state(&hrun.id, key, Value::from(value));
-        if key == "day_types" && !hrun.calendar.week.is_empty() {
-            // Renamed day types: the week's point follows their names.
-            let (_, _, week) = hrun.calendar.normalized();
-            ctx.set_state(&hrun.id, "week", Value::from(week.as_str()));
-        }
+        // The piece as it reads back, normalized (not the raw text).
+        let (modes, day_types, week) = hrun.calendar.normalized();
+        let shown = match key {
+            "modes" => modes,
+            "day_types" => day_types,
+            _ => week,
+        };
+        ctx.set_state(&hrun.id, key, Value::from(shown.as_str()));
         if let Some(name) = hrun.mode.clone() {
             if !hrun.calendar.modes.iter().any(|m| m.name == name) {
                 self.end_mode(ctx, hrun, runs, "gone");
@@ -734,11 +854,17 @@ impl Heating {
         Ok(())
     }
 
-    /// The calendar complete: the first programme's weeks rewritten from
-    /// it, every room's days shown and its step in force applied again.
+    /// The calendar complete: the calendar programme's weeks rewritten from
+    /// it — the house's own programmes, set by hand, left as they are —
+    /// every room's days shown and its step in force applied again.
     fn rebuild(&self, ctx: &DriverCtx, hrun: &HouseRun, runs: &mut [RoomRun]) {
+        let calendar = self
+            .house
+            .as_ref()
+            .and_then(|house| house.position(CALENDAR_PROGRAMME))
+            .unwrap_or(0);
         for (room, run) in self.rooms.iter().zip(runs.iter_mut()) {
-            run.weeks[0] = DAYS
+            run.weeks[calendar] = DAYS
                 .iter()
                 .enumerate()
                 .map(|(day, _)| Some(hrun.calendar.day_steps(day, room.min, room.max)))
@@ -747,12 +873,14 @@ impl Heating {
             run.step = None;
             self.follow(ctx, run, hrun.playing());
         }
-        tracing::info!("heating: the calendar written, the first programme's weeks again");
+        tracing::info!("heating: the calendar written, its programme's weeks again");
     }
 
     /// A mode applied now: every room to its temperature, held for
-    /// `mode_minutes` (0: until local midnight); 0 °C, *off*: every room's
-    /// mode off, its valves at their lowest. The frost guard gives way.
+    /// `mode_minutes` (0: until the next local midnight); 0 °C, *off*:
+    /// every room cut to its valves' lowest. The frost guard gives way.
+    /// The rooms the mode cuts are kept (`mode_cut`): its end lifts those
+    /// alone; a room off by hand is left as it is.
     fn apply_mode(&self, ctx: &DriverCtx, hrun: &mut HouseRun, runs: &mut [RoomRun], name: &str) {
         let Some(mode) = hrun.calendar.modes.iter().find(|m| m.name == name).cloned() else {
             return;
@@ -767,10 +895,15 @@ impl Heating {
             Value::Int(i64::from(hrun.mode_minutes)),
         );
         ctx.set_state(&hrun.id, "mode_until", temporary::show(Some(until_ms)));
-        if hrun.off {
+        // The cutting starts clean: the rooms off under the house's
+        // switch are the mode's to lift at its end.
+        hrun.mode_cut = if hrun.off {
             hrun.off = false;
             ctx.set_state(&hrun.id, "system_mode", Value::from("auto"));
-        }
+            self.rooms.iter().map(|room| room.id.clone()).collect()
+        } else {
+            Vec::new()
+        };
         self.give_mode(ctx, hrun, runs, &mode, until_ms);
         tracing::info!(
             mode = %mode.name,
@@ -796,11 +929,13 @@ impl Heating {
     }
 
     /// Every room to a mode's temperature: held until its end, or off at
-    /// 0 °C (the valves' lowest, never below their bounds).
+    /// 0 °C (the valves' lowest, never below their bounds). The rooms an
+    /// Off mode cuts are kept (`mode_cut`); a room already off is left as
+    /// it is, and a warm mode leaves it off.
     fn give_mode(
         &self,
         ctx: &DriverCtx,
-        hrun: &HouseRun,
+        hrun: &mut HouseRun,
         runs: &mut [RoomRun],
         mode: &ModeDef,
         until_ms: u64,
@@ -808,7 +943,16 @@ impl Heating {
         let minutes = hrun.mode_minutes;
         for (room, run) in self.rooms.iter().zip(runs.iter_mut()) {
             if mode.temp <= 0.0 {
-                self.set_mode(ctx, (room, run), Mode::Off, hrun.playing());
+                if run.mode != Mode::Off {
+                    self.set_mode(ctx, (room, run), Mode::Off, hrun.playing());
+                    if !hrun.mode_cut.contains(&room.id) {
+                        hrun.mode_cut.push(room.id.clone());
+                    }
+                }
+                continue;
+            }
+            if run.mode == Mode::Off {
+                // Off by hand, or cut by what came before: left as it is.
                 continue;
             }
             self.end_boost(room, run, "mode");
@@ -823,28 +967,45 @@ impl Heating {
             run.changed();
             ctx.set_state(&run.id, "occupied_heating_setpoint", Value::Float(temp));
         }
+        ctx.set_state(&hrun.id, "mode_cut", show_cut(&hrun.mode_cut));
     }
 
     /// The mode over (asked for, ended, or gone): the calendar plays again,
     /// every room's setpoint held dropped and its step in force applied.
-    /// A room an Off mode cut goes back to `auto`, unless the house's own
-    /// frost guard holds it.
+    /// The rooms an Off mode cut go back to `auto` — those it cut alone,
+    /// journaled — unless the house's own frost guard holds them.
     fn end_mode(&self, ctx: &DriverCtx, hrun: &mut HouseRun, runs: &mut [RoomRun], why: &str) {
-        if hrun.mode.is_none() {
+        let Some(was) = hrun.mode.clone() else {
             return;
-        }
+        };
+        let cut = std::mem::take(&mut hrun.mode_cut);
         hrun.mode = None;
         hrun.mode_until_ms = None;
         ctx.set_state(&hrun.id, "mode", Value::from("programme"));
         ctx.set_state(&hrun.id, "mode_until", Value::Null);
+        ctx.set_state(&hrun.id, "mode_cut", Value::Null);
         if !hrun.off {
-            for run in runs.iter_mut() {
-                if run.mode != Mode::Auto {
+            for (room, run) in self.rooms.iter().zip(runs.iter_mut()) {
+                if cut.contains(&room.id) && run.mode != Mode::Auto {
+                    self.journal(
+                        room,
+                        run,
+                        "system_mode",
+                        Value::from("off"),
+                        Value::from("auto"),
+                    );
                     run.mode = Mode::Auto;
                     ctx.set_state(&run.id, "system_mode", Value::from("auto"));
                 }
             }
         }
+        self.hub.record_setting(
+            Origin::System,
+            None,
+            PointId::new(&hrun.id, "mode").as_str(),
+            Some(Value::from(was.as_str())),
+            Value::from("programme"),
+        );
         tracing::info!(why, "heating: the house's mode over, the calendar again");
         self.replay(ctx, hrun.playing(), runs, true);
     }
@@ -924,6 +1085,16 @@ impl Heating {
 
 fn house_mode(off: bool) -> &'static str {
     if off { "off" } else { "auto" }
+}
+
+/// The rooms a mode cut, as its read-only point shows them (a JSON list
+/// of room ids; the mode's own memory of its cutting).
+fn show_cut(cut: &[String]) -> Value {
+    Value::from(
+        serde_json::to_string(cut)
+            .unwrap_or_else(|_| "[]".into())
+            .as_str(),
+    )
 }
 
 /// The calendar as its three points read before a restart: each piece

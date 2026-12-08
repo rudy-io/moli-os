@@ -1,5 +1,5 @@
 //! The house's heating modes, its day types, and the week that gives each
-//! day one of them: the calendar that writes the first programme's weeks.
+//! day one of them: the calendar that writes its own programme's weeks.
 //!
 //! A **mode** is a named temperature (`Confort` 19 °C, `Eco` 17 °C,
 //! `Absent` 16 °C, `Off` 0 °C…). Its temperature can be changed at any
@@ -9,9 +9,12 @@
 //!
 //! A **day type** is a day's shape: its slots, each a time and a mode
 //! (`Travail`: Eco at 00:00, Absent at 08:00, Confort at 18:00…). The
-//! **week** gives each of the seven days one day type. Together they are
-//! expanded into the first programme's weeks, one day of steps per room,
-//! each mode's temperature clamped to the room's bounds.
+//! **week** gives each of the seven days one day type, **by its name**: a
+//! write to the day types that would drop a name the week still plays — a
+//! deletion, or a rename — is refused. Together they are expanded into the
+//! calendar's programme's weeks ([`crate::house::CALENDAR_PROGRAMME`]), one
+//! day of steps per room, each mode's temperature clamped to the room's
+//! bounds.
 //!
 //! The three live as JSON text points on `chauffage:maison` (`modes`,
 //! `day_types`, `week`), written and read like the schedule's own texts;
@@ -66,13 +69,13 @@ pub struct DayType {
 }
 
 /// The parsed, checked calendar: the modes, the day types, and which one
-/// each day plays (Monday first). Empty pieces mean not written yet; the
-/// week complete is what writes the first programme's weeks.
+/// each day plays (Monday first), by its name. Empty pieces mean not
+/// written yet; the week complete is what writes the calendar's weeks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Calendar {
     pub modes: Vec<ModeDef>,
     pub day_types: Vec<DayType>,
-    pub week: Vec<usize>,
+    pub week: Vec<String>,
 }
 
 impl Slot {
@@ -100,10 +103,11 @@ impl Calendar {
     /// temperature, clamped (0 °C, *off*, lands on the room's lowest).
     #[must_use]
     pub fn day_steps(&self, day: usize, min: f64, max: f64) -> Vec<Step> {
-        let Some(position) = self.week.get(day) else {
-            return Vec::new();
-        };
-        let Some(day_type) = self.day_types.get(*position) else {
+        let Some(day_type) = self.week.get(day).and_then(|name| {
+            self.day_types
+                .iter()
+                .find(|day_type| &day_type.name == name)
+        }) else {
             return Vec::new();
         };
         day_type
@@ -128,19 +132,8 @@ impl Calendar {
         let day_types = serde_json::to_string(&self.day_types).unwrap_or_default();
         let week = if self.week.len() == DAYS.len() {
             let mut map = serde_json::Map::new();
-            for (day, position) in DAYS.iter().zip(&self.week) {
-                // A place the day types do not reach (a hand-edited state
-                // cache): the name stays empty, which the next read refuses,
-                // rather than a panic in the driver.
-                map.insert(
-                    (*day).to_string(),
-                    serde_json::Value::String(
-                        self.day_types
-                            .get(*position)
-                            .map(|day_type| day_type.name.clone())
-                            .unwrap_or_default(),
-                    ),
-                );
+            for (day, name) in DAYS.iter().zip(&self.week) {
+                map.insert((*day).to_string(), serde_json::Value::String(name.clone()));
             }
             serde_json::to_string(&serde_json::Value::Object(map)).unwrap_or_default()
         } else {
@@ -199,6 +192,10 @@ pub fn parse_modes(text: &str) -> Result<Vec<ModeDef>, String> {
     }
     let mut seen = Vec::new();
     for mode in &modes {
+        // `programme` is the house's own word for « the calendar plays ».
+        if mode.name == "programme" {
+            return Err("mode \"programme\": the house's own word, not a mode's name".into());
+        }
         check_name(&mode.name)?;
         check_temp(mode.temp)?;
         let keyed = key(&mode.name);
@@ -275,12 +272,13 @@ pub fn parse_day_types(text: &str, modes: &[ModeDef]) -> Result<Vec<DayType>, St
     Ok(day_types)
 }
 
-/// The week: each of the seven days, once, to one of `day_types`.
+/// The week: each of the seven days, once, to one of `day_types`, kept by
+/// its name.
 ///
 /// # Errors
 ///
 /// The first problem found, in words.
-pub fn parse_week(text: &str, day_types: &[DayType]) -> Result<Vec<usize>, String> {
+pub fn parse_week(text: &str, day_types: &[DayType]) -> Result<Vec<String>, String> {
     let week: std::collections::BTreeMap<String, String> =
         serde_json::from_str(text).map_err(|e| format!("not a JSON object of days: {e}"))?;
     if week.len() != DAYS.len() || !DAYS.iter().all(|day| week.contains_key(*day)) {
@@ -291,10 +289,10 @@ pub fn parse_week(text: &str, day_types: &[DayType]) -> Result<Vec<usize>, Strin
             let name = week
                 .get(*day)
                 .ok_or_else(|| format!("day {day}: missing"))?;
-            day_types
-                .iter()
-                .position(|d| &d.name == name)
-                .ok_or_else(|| format!("day {day}: no day type {name:?}"))
+            if !day_types.iter().any(|d| &d.name == name) {
+                return Err(format!("day {day}: no day type {name:?}"));
+            }
+            Ok(name.clone())
         })
         .collect()
 }
@@ -351,7 +349,12 @@ mod tests {
     fn the_three_read_together_and_expand_a_day() {
         let calendar = parse_calendar(MODES, DAY_TYPES, WEEK).unwrap();
         assert_eq!(calendar.modes.len(), 3);
-        assert_eq!(calendar.week, vec![0, 0, 0, 0, 0, 1, 1]);
+        assert_eq!(
+            calendar.week,
+            vec![
+                "Travail", "Travail", "Travail", "Travail", "Travail", "Repos", "Repos"
+            ]
+        );
         assert_eq!(calendar.temp_of("Confort"), Some(19.0));
         // A work day, in a room of 5..25: Off (0 °C) lands on the lowest.
         let steps = calendar.day_steps(0, 5.0, 25.0);
@@ -409,6 +412,8 @@ mod tests {
         assert!(parse_modes(r#"[{"name": "Eco", "temp": -1}]"#).is_err());
         assert!(parse_modes(r#"[{"name": "Eco", "temp": 19.2}]"#).is_err());
         assert!(parse_modes(r#"[{"name": "Eco", "temp": 19, "color": "red"}]"#).is_err());
+        // The house's own word is not a mode's name.
+        assert!(parse_modes(r#"[{"name": "programme", "temp": 19}]"#).is_err());
         // Day types: order, first slot, known modes, slot count.
         assert!(parse_day_types(r#"[{"name": "T", "slots": []}]"#, &calendar_modes()).is_err());
         assert!(
