@@ -29,13 +29,19 @@
     return live(item) && canWrite(device(id), key) && !pending(id, key);
   };
 
-  /** « Fermé », « Ouvert depuis 12 min »: what an impulse moves, from its contact. */
-  function stateLine(item) {
+  /** Whether what an impulse moves is open, from its contact (`null`: not known). */
+  function stateOpen(item) {
     const [id, key] = splitPoint(item.state);
     if (!id || device(id)?.online === false) return null;
-    const open = contactOpen(key, value(id, key));
+    return contactOpen(key, value(id, key));
+  }
+
+  /** « Fermé », « Ouvert · il y a 12 min »: what an impulse moves. */
+  function stateLine(item) {
+    const open = stateOpen(item);
     if (open == null) return null;
     if (!open) return t('maison.carte.ferme');
+    const [id, key] = splitPoint(item.state);
     const ts = since(id, key);
     return ts ? t('maison.carte.ouvert_quand', { quand: relative(ts, home.now) }) : t('maison.carte.ouvert');
   }
@@ -95,7 +101,8 @@
           <ImpulseTile id={item.device} name={item.name ?? null} />
         {:else if kind === 'impulse'}
           {@const line = item.state ? stateLine(item) : null}
-          <button class="pad" disabled={!writable(item)} onclick={() => pulse(item)} aria-label={t('commun.action', { label: label(item), action: t('commun.volet.impulsion') })}>
+          <!-- Open: said in the house's warning colour, as an open door in Pièces. -->
+          <button class="pad" class:open={item.state && stateOpen(item) === true} disabled={!writable(item)} onclick={() => pulse(item)} aria-label={t('commun.action', { label: label(item), action: t('commun.volet.impulsion') })}>
             <span class="dot"><Icon name={live(item) ? (item.icon ?? impulseIcon(label(item))) : 'offline'} size={20} /></span>
             <span class="text"><b>{label(item)}</b>{#if line}<small>{line}</small>{/if}</span>
           </button>
@@ -181,6 +188,16 @@
 
   .pad.off {
     color: var(--ink-3);
+  }
+
+  .pad.open .dot {
+    background: var(--warm);
+    color: var(--on-warm);
+  }
+
+  .pad.open small {
+    color: var(--warm-ink);
+    font-weight: 650;
   }
 
   .dot {

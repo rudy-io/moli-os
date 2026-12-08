@@ -1438,6 +1438,7 @@ test('the house’s own card gathers the entrance: impulses with their door, the
   assert.ok(html.indexOf('class="notices') < html.indexOf('Entrées/Sorties'), 'the alerts stay above');
   assert.ok(html.indexOf('Entrées/Sorties') < html.indexOf('card lights'), 'first of the grid');
   assert.match(html, /Garage 1<\/b>(<!--[^>]*-->)*<small[^>]*>Ouvert · il y a 12 min<\/small>/, 'the impulse says what its door does');
+  assert.match(html, /<button class="pad[^"]* open[^"]*"[^>]*aria-label="Garage 1 : Impulsion"/, 'open: in the warning colour');
   assert.match(html, /Portail voiture/);
   assert.match(html, /8,5 °C/);
   assert.match(html, /Atelier<\/b><small[^>]*>Indisponible<\/small>/, 'a lost device: unavailable, the page holds');

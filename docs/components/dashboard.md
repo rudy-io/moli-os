@@ -181,7 +181,8 @@ telles que les appareils les nomment).
     (la miniature ; un toucher ouvre la page Caméras). `name` et `icon` facultatifs (ceux de
     l'appareil par défaut). `state`, sur un `point` seulement : un binaire lisible (le contact
     d'une porte) qui dit l'état de ce que l'impulsion commande (« Fermé », « Ouvert · il y a
-    12 min »).
+    12 min ») ; ouvert, la tuile le dit dans la couleur d'alerte de la maison (`--warm`), comme
+    une porte ouverte dans Pièces.
   - Place : sans `home`, les premières cartes de la grille (sous les alertes et l'alarme, une
     colonne sur trois sur un grand écran, comme les autres cartes) ; avec `home`, là où la liste
     met `custom:<id>` (une carte non listée ne s'affiche pas).
