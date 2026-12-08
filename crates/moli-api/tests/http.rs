@@ -1304,6 +1304,47 @@ async fn a_guest_never_reaches_beyond_its_rooms_through_a_group() {
     let _ = std::fs::remove_dir_all(&house.dir);
 }
 
+/// The house's own cards (home.json `cards`, #343): served bounded, and to
+/// a guest without what it does not see, never naming it.
+#[tokio::test]
+async fn a_guest_sees_a_house_card_without_what_it_cannot_see() {
+    let house = guest_house("guest-cards", |_| {}).await;
+    let card = json!({ "cards": [{
+        "id": "entree", "title": "Entrée", "icon": "gate",
+        "rows": [
+            [{ "point": "fake:lamp/state", "name": "Lampe invité" },
+             { "point": "salon:lamp/state", "name": "Lampe du salon" }],
+            [{ "device": "parti:1", "name": "Disparu" }]
+        ]
+    }]});
+    std::fs::write(house.dir.join("home.json"), card.to_string()).unwrap();
+    let (status, body) = request_with(&house.addr, "GET", "/api/home", None, &house.guest).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Lampe invité"), "{body}");
+    assert!(
+        !body.contains("Lampe du salon"),
+        "a room the guest has not: not named"
+    );
+    assert!(
+        !body.contains("Disparu"),
+        "lost or hidden: the guest cannot tell"
+    );
+    let (status, body) = request_with(&house.addr, "GET", "/api/home", None, &house.pin).await;
+    assert_eq!(status, 200, "{body}");
+    let home: Json = serde_json::from_str(&body).unwrap();
+    let rows = &home["cards"][0]["rows"];
+    assert_eq!(
+        rows[0].as_array().unwrap().len(),
+        2,
+        "the house sees it all"
+    );
+    assert_eq!(rows[1][0]["missing"], true, "a lost device: unavailable");
+    for (cancel, _) in &house.drivers {
+        cancel.cancel();
+    }
+    let _ = std::fs::remove_dir_all(&house.dir);
+}
+
 /// A live stream kept open: the connection, and what was read of it.
 struct Live {
     stream: tokio::net::TcpStream,

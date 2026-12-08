@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { homeList, homeSlots, HOME_CARDS } from './home-cards.js';
+import { homeList, homeSlots, HOME_CARDS, cardsOnTop, customCard } from './home-cards.js';
 
 test('without a list, the Accueil stays as it was', () => {
   assert.equal(homeList(undefined), null);
@@ -24,4 +24,14 @@ test('unknown names, repeats and non-names are left out', () => {
 
 test('every card has a name', () => {
   assert.equal(new Set(HOME_CARDS).size, HOME_CARDS.length);
+});
+
+test('the house’s own cards sit under the shortcuts, or where `home` puts them', () => {
+  const cards = [{ id: 'entrees-sorties' }, { id: 'jardin' }];
+  assert.deepEqual(cardsOnTop(undefined, cards), cards, 'no list: under the shortcuts');
+  assert.deepEqual(cardsOnTop(['energy'], cards), [], 'a list: only where it says');
+  const slots = homeSlots(['custom:jardin', 'energy', 'custom:inconnue'], ['entrees-sorties', 'jardin']);
+  assert.deepEqual(slots, ['custom:jardin', { side: ['energy'] }], 'an unknown card is left out');
+  assert.equal(customCard(slots[0], cards), cards[1]);
+  assert.equal(customCard('lights', cards), null);
 });

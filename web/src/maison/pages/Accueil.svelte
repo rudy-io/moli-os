@@ -24,7 +24,8 @@
   import FirstSteps from '../ui/FirstSteps.svelte';
   import AlarmCard from '../ui/AlarmCard.svelte';
   import { listedApps, appName as tvAppName, nowPlaying, remotePlace } from '../lib/tv.js';
-  import { homeSlots } from '../lib/home-cards.js';
+  import { homeSlots, cardsOnTop, customCard } from '../lib/home-cards.js';
+  import CustomCard from '../ui/CustomCard.svelte';
 
   const cfg = $derived(home.config ?? {});
   const alarms = $derived(alarmDevices());
@@ -34,7 +35,10 @@
 
   const lights = $derived(cfg.favorites?.lights ?? []);
   // Which cards, in what order (home.json `home`; without it, all of them).
-  const slots = $derived(homeSlots(cfg.home));
+  // The house's own cards (`cards`): under the shortcuts, or where `home` puts them.
+  const cards = $derived(Array.isArray(cfg.cards) ? cfg.cards : []);
+  const slots = $derived(homeSlots(cfg.home, cards.map((c) => c.id)));
+  const topCards = $derived(cardsOnTop(cfg.home, cards));
   const litCount = $derived(lights.filter((l) => [l.id, ...(l.also ?? [])].some((i) => isOn(i))).length);
 
   // Ambiances, room by room (the last room chosen is remembered here).
@@ -275,6 +279,10 @@
     </div>
   {/if}
 
+  {#each topCards as c (c.id)}
+    <CustomCard card={c} />
+  {/each}
+
   {#if modes.length}
     <div class="modes" role="radiogroup" aria-label={t('maison.accueil.mode_maison')}>
       {#each modes as m (m)}
@@ -381,6 +389,8 @@
         </span>
         <span class="go"><Icon name="arrow-top-right" size={20} /></span>
       </a>{/if}
+    {:else if customCard(name, cards)}
+      <div class="custom-slot"><CustomCard card={customCard(name, cards)} /></div>
     {:else if name === 'outdoor'}
       {#if pageOn('dehors', home.present, home.config)}<a class="card outside" href="#/dehors">
         <div class="card-head"><h2><Icon name="flower-outline" size={18} />{t('maison.accueil.dehors')}</h2><span class="more" aria-hidden="true"><Icon name="arrow-top-right" size={18} /></span></div>
@@ -579,6 +589,11 @@
 
   .outside {
     grid-column: span 4;
+  }
+
+  .custom-slot {
+    grid-column: span 6;
+    display: grid;
   }
 
   .moods {
@@ -802,7 +817,8 @@
     }
 
     .remote,
-    .outside {
+    .outside,
+    .custom-slot {
       grid-column: span 6;
     }
   }
