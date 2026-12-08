@@ -60,7 +60,7 @@ Une automatisation = un **graphe** de nœuds reliés (comme n8n), stocké dans
 | | `toggle` | `point` |
 | | `wait` | `seconds` |
 | | `wait_for` | `rule`, `timeout_s` → `ok` / `timeout` |
-| | `notify` | `title?`, `message`, `channels` (`maison`, `telegram`) |
+| | `notify` | `title?`, `message`, `channels` (`maison`, `voix`, `telephone`, `telegram`), `open_app?`, `image?` (id d'une caméra) |
 | | `write` | `prompt` → texte `{{texte}}` pour la suite (IA, jamais de contrôle) |
 
 Messages : `{{<appareil>/<clé>}}` = valeur actuelle (avec unité), `{{texte}}` = dernier texte
@@ -149,6 +149,17 @@ lui fait perdre sa validation, la maison est prévenue (notice dans le dashboard
   Un canal demandé qui ne joint personne (aucun point `notify`, aucun téléphone appairé,
   aucune enceinte) envoie le message dans la maison, pour ne jamais le perdre ; un message
   arrivé sur le téléphone n'y est pas affiché en plus.
+- Image jointe (`image`) : l'id d'un appareil qui donne des images (une caméra), jamais une
+  adresse libre ; la vérification refuse tout autre appareil. Quand le message part sur
+  Telegram ou par téléphone, le moteur demande **une** image au hub (le même instantané pour
+  tous les points), 5 s au plus ; en retard ou en panne, le texte part seul et l'étape le dit
+  (« sans l'image de … »), sans échouer. L'image va au pilote à côté de la commande
+  (`Hub::command_with_image`, champ `attachment` de `CommandRequest`) : même garde, même
+  journal (le texte seul, jamais l'image), rien sur disque. Telegram l'envoie en photo,
+  Pushover en pièce jointe ; l'appli Moli reçoit le texte seul. Un ordre retenu pour un
+  humain part sans l'image une fois accepté. Une caméra d'une pièce protégée compte parmi
+  les pièces protégées de l'automatisme : un adulte valide en le sachant, et le résumé dit
+  « avec l'image de … ».
 - Persistance : `data/automations.json` écrit à part, `fsync`, puis renommé ; version
   précédente en `.bak` ; un fichier abîmé est mis de côté et Moli repart sur le `.bak`.
 

@@ -255,6 +255,9 @@ struct Prepared {
     /// changes nothing when it was; a momentary point (a gate's pulse) is
     /// never resent.
     confirm: bool,
+    /// An image the order carries to its driver (a camera's, for a
+    /// message): beside the value, never in it, so never journaled.
+    attachment: Option<Arc<crate::media::Image>>,
 }
 
 /// An order held for a human, and who asked for it.
@@ -865,7 +868,24 @@ impl Hub {
         actor: Option<String>,
         caller: Option<&str>,
     ) -> Result<(), CommandError> {
-        self.command_judged(point, value, origin, actor, caller, false)
+        self.command_judged(point, value, origin, actor, caller, false, None)
+            .await
+    }
+
+    /// [`Hub::command`] with an image beside the value, for the driver that
+    /// sends it on (a message with a camera's image). The order is judged,
+    /// journaled and followed as any other; the image is never journaled,
+    /// and an order held for a human does not keep it (it leaves without,
+    /// once approved). A driver that takes no image ignores it.
+    pub async fn command_with_image(
+        &self,
+        point: &PointId,
+        value: Value,
+        origin: Origin,
+        actor: Option<String>,
+        image: Arc<crate::media::Image>,
+    ) -> Result<(), CommandError> {
+        self.command_judged(point, value, origin, actor, None, false, Some(image))
             .await
     }
 
@@ -882,10 +902,11 @@ impl Hub {
         actor: Option<String>,
         caller: Option<&str>,
     ) -> Result<(), CommandError> {
-        self.command_judged(point, value, Origin::Assistant, actor, caller, true)
+        self.command_judged(point, value, Origin::Assistant, actor, caller, true, None)
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn command_judged(
         &self,
         point: &PointId,
@@ -894,6 +915,7 @@ impl Hub {
         actor: Option<String>,
         caller: Option<&str>,
         voice: bool,
+        attachment: Option<Arc<crate::media::Image>>,
     ) -> Result<(), CommandError> {
         let started = Instant::now();
         // Absurd inputs are refused before anything, and journaled without
@@ -919,7 +941,7 @@ impl Hub {
         // `0` and `0.0` are one number), not as it was spelt.
         let result = match self.prepare(point, &value) {
             Err(e) => Err(e),
-            Ok(prepared) => match self.verdict_for(
+            Ok(mut prepared) => match self.verdict_for(
                 point,
                 &prepared.value,
                 if voice && self.voice_light(point, &prepared.value) {
@@ -928,7 +950,10 @@ impl Hub {
                     origin
                 },
             ) {
-                Verdict::Allow => self.send_followed(prepared, origin, actor.as_ref()).await,
+                Verdict::Allow => {
+                    prepared.attachment = attachment;
+                    self.send_followed(prepared, origin, actor.as_ref()).await
+                }
                 Verdict::Approval(reason) => {
                     let id = self.hold(
                         point,
@@ -2114,6 +2139,7 @@ impl Hub {
             commands,
             inside,
             confirm,
+            attachment: None,
         })
     }
 
@@ -2261,6 +2287,7 @@ impl Hub {
             commands,
             inside: _,
             confirm: _,
+            attachment,
         } = prepared;
         let (reply, answer) = oneshot::channel();
         commands
@@ -2270,6 +2297,7 @@ impl Hub {
                 key,
                 value,
                 origin,
+                attachment,
                 deadline: Instant::now() + self.0.opts.command_timeout,
                 reply,
             })

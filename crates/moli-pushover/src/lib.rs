@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use api::{Client, Failure, Message, Options, Quota, Web};
 use moli_core::{Access, Device, DeviceId, Kind, PointSpec, Semantic, Value};
+use moli_runtime::media::Image;
 use moli_runtime::{BoxFuture, Driver, DriverCtx};
 use serde::Deserialize;
 use tokio::time::Instant;
@@ -261,8 +262,15 @@ impl<'a> Sender<'a> {
         }
     }
 
-    /// `push`: one message, unless stopped or over the cap.
-    async fn push(&mut self, text: &str, now: Instant, unix: u64) -> Outcome {
+    /// `push`: one message, unless stopped or over the cap. With an image,
+    /// it is the same message: the cap counts it once, like any other.
+    async fn push(
+        &mut self,
+        text: &str,
+        image: Option<&Image>,
+        now: Instant,
+        unix: u64,
+    ) -> Outcome {
         let mut outcome = Outcome::default();
         match &self.stop {
             Some(Stop::Refused(why)) => {
@@ -296,7 +304,7 @@ impl<'a> Sender<'a> {
             ));
             return outcome;
         }
-        match self.client.send(&message, &self.options).await {
+        match self.client.send(&message, &self.options, image).await {
             Ok(quota) => {
                 outcome.quota = quota;
                 outcome.result = Ok(());
@@ -417,7 +425,8 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     while let Some(command) = ctx.next_command().await {
         let result = match (&*command.key, &command.value) {
             ("push", Value::Text(text)) => {
-                let outcome = sender.push(text, Instant::now(), unix_now()).await;
+                let image = command.attachment.as_deref();
+                let outcome = sender.push(text, image, Instant::now(), unix_now()).await;
                 if let Some(quota) = outcome.quota {
                     publish_quota(ctx, &id, quota);
                 }
@@ -596,7 +605,7 @@ mod tests {
         ));
         let mut sender = Sender::new(client(&web), &config());
         let outcome = sender
-            .push("Poubelles\nSortir le bac jaune", Instant::now(), 0)
+            .push("Poubelles\nSortir le bac jaune", None, Instant::now(), 0)
             .await;
         assert_eq!(outcome.result, Ok(()));
         assert_eq!(outcome.quota.map(|q| q.remaining), Some(42));
@@ -607,7 +616,13 @@ mod tests {
     async fn an_empty_push_asks_nothing() {
         let web = Fake::default();
         let mut sender = Sender::new(client(&web), &config());
-        assert!(sender.push("   ", Instant::now(), 0).await.result.is_err());
+        assert!(
+            sender
+                .push("   ", None, Instant::now(), 0)
+                .await
+                .result
+                .is_err()
+        );
         assert!(web.asked().is_empty());
     }
 
@@ -622,12 +637,15 @@ mod tests {
             },
         );
         let t = Instant::now();
-        assert_eq!(sender.push("un", t, 0).await.result, Ok(()));
-        let refused = sender.push("deux", t, 0).await;
+        assert_eq!(sender.push("un", None, t, 0).await.result, Ok(()));
+        let refused = sender.push("deux", None, t, 0).await;
         assert!(refused.result.is_err());
         assert_eq!(refused.stopped, None);
         assert_eq!(web.asked().len(), 1);
-        assert_eq!(sender.push("trois", t + MINUTE, 0).await.result, Ok(()));
+        assert_eq!(
+            sender.push("trois", None, t + MINUTE, 0).await.result,
+            Ok(())
+        );
     }
 
     #[tokio::test]
@@ -639,7 +657,7 @@ mod tests {
         ));
         let mut sender = Sender::new(client(&web), &config());
         let t = Instant::now();
-        let first = sender.push("un", t, 0).await;
+        let first = sender.push("un", None, t, 0).await;
         assert!(first.result.is_err());
         assert!(
             first
@@ -647,7 +665,7 @@ mod tests {
                 .unwrap()
                 .contains("application token is invalid")
         );
-        let second = sender.push("deux", t + HOUR, u64::MAX).await;
+        let second = sender.push("deux", None, t + HOUR, u64::MAX).await;
         assert!(second.result.is_err());
         assert_eq!(web.asked().len(), 1, "nothing more asked after a refusal");
     }
@@ -666,12 +684,18 @@ mod tests {
             .then(Fake::ok());
         let mut sender = Sender::new(client(&web), &config());
         let t = Instant::now();
-        let spent = sender.push("un", t, 900).await;
+        let spent = sender.push("un", None, t, 900).await;
         assert!(spent.stopped.is_some());
         assert_eq!(spent.quota.map(|q| q.remaining), Some(0));
-        assert!(sender.push("deux", t + MINUTE, 999).await.result.is_err());
+        assert!(
+            sender
+                .push("deux", None, t + MINUTE, 999)
+                .await
+                .result
+                .is_err()
+        );
         assert_eq!(web.asked().len(), 1);
-        let back = sender.push("trois", t + 2 * MINUTE, 1000).await;
+        let back = sender.push("trois", None, t + 2 * MINUTE, 1000).await;
         assert!(back.resumed);
         assert_eq!(back.result, Ok(()));
     }
@@ -684,9 +708,9 @@ mod tests {
             .then(Fake::ok());
         let mut sender = Sender::new(client(&web), &config());
         let t = Instant::now();
-        assert_eq!(sender.push("un", t, 0).await.stopped, None);
-        assert_eq!(sender.push("deux", t, 0).await.stopped, None);
-        assert_eq!(sender.push("trois", t, 0).await.result, Ok(()));
+        assert_eq!(sender.push("un", None, t, 0).await.stopped, None);
+        assert_eq!(sender.push("deux", None, t, 0).await.stopped, None);
+        assert_eq!(sender.push("trois", None, t, 0).await.result, Ok(()));
     }
 
     #[tokio::test]

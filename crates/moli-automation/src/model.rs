@@ -257,6 +257,11 @@ pub enum Step {
         /// locked): for what cannot wait, like the alarm going off.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         open_app: bool,
+        /// A camera whose image goes with the message, where the channel can
+        /// carry one (Telegram, Pushover): one snapshot, taken when the step
+        /// runs. Never a free address: a device that gives images.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
     },
     /// Moli writes a text (`{{texte}}` afterwards). Words only: never a
     /// decision.

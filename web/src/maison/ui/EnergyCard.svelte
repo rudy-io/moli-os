@@ -1,9 +1,10 @@
 <script>
   import { onMount } from 'svelte';
   import { hub } from '../lib/home.svelte.js';
-  import { energy, useEnergy, euros, kwh, watts, power, liveLook, billOf } from '../lib/energy-live.svelte.js';
+  import { energy, useEnergy, euros, kwh, watts, power, volts, liveLook, billOf } from '../lib/energy-live.svelte.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
   import { lateHouse, lastDay, vsUsual, usualFrac } from '../lib/energy-late.js';
+  import { voltagePoint } from '../lib/capabilities.js';
   import Icon from './Icon.svelte';
 
   onMount(useEnergy);
@@ -17,6 +18,21 @@
   };
   const total = $derived(s?.meters.find((m) => m.role === 'total' && m.power));
   const totalNow = $derived(total ? current(total.power, total.power_w) : null);
+
+  // The phase-1 voltage of the live meter's device (semantic `voltage`:
+  // Linky's `voltage_1`, a teleinfo profile's `tension`): reads under the live
+  // figure, in place of the plan reference; the tooltip spells it out. A meter
+  // without a voltage point shows nothing.
+  const voltage = $derived.by(() => {
+    const point = s?.live?.point;
+    if (!point) return null;
+    const i = point.indexOf('/');
+    if (i < 0) return null;
+    const device = hub.devices[point.slice(0, i)];
+    const key = voltagePoint(device)?.key;
+    const v = key != null ? device?.state?.[key]?.value : null;
+    return typeof v === 'number' ? v : null;
+  });
 
   // Today against a whole yesterday: the arc fills as the day goes.
   const today = $derived(s?.today.total.kwh ?? null);
@@ -117,7 +133,10 @@
           </svg>
           <div class="value">
             <strong class="num" class:hued={liveHue != null} style:--h={liveHue}>{power(live, s.live.unit)}</strong>
-            <span title={t('energie.abonnement', { power: power(s.live.max, s.live.unit) })}>{t('energie.carte.en_direct', { level: liveWord })}</span>
+            <span>{t('energie.carte.en_direct', { level: liveWord })}</span>
+            {#if voltage != null}
+              <span class="volts num" title={t('energie.tension_actuelle', { value: volts(voltage) })}>{volts(voltage)}</span>
+            {/if}
           </div>
         </div>
       {/if}
@@ -246,6 +265,16 @@
   .pair .value span {
     font-size: 11px;
     line-height: 1.25;
+  }
+
+  /* The meter's own reading of the mains, under the live figure: what the grid
+     actually delivers while the house pulls. Spelled out in its tooltip. */
+  .value span.volts,
+  .pair .value span.volts {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--ink-3);
+    letter-spacing: 0.02em;
   }
 
   .facts {

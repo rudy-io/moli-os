@@ -12,6 +12,7 @@
   "moteur.verif.declencheur_inutile": "This trigger leads nowhere.",
   "moteur.verif.choisir_valeur": "Choose a device and a value.",
   "moteur.verif.appareil_introuvable": "Device not found ({appareil}).",
+  "moteur.verif.pas_camera": "{appareil} gives no image: it cannot go with the message.",
   "moteur.verif.valeur_absente": "“{appareil}” has no “{valeur}” value.",
   "moteur.verif.lecture_seule": "“{nom}” cannot be controlled, it can only be read.",
   "moteur.verif.comparaison_nombres": "Greater than / less than: only for numbers.",
@@ -160,6 +161,7 @@
   "moteur.action.attendre": "wait {duree}",
   "moteur.action.attendre_que": "wait until {regle} (at most {duree})",
   "moteur.action.prevenir": "notify {lieux}: “{message}”",
+  "moteur.action.avec_image": "{action}, with the image of {camera}",
   "moteur.action.ecrire": "have Moli write a message",
 
   "moteur.lieu.maison": "the house",
@@ -186,6 +188,8 @@
   "moteur.canal.annonce": "announcement",
   "moteur.canal.telephone": "phone",
   "moteur.canal.echec": "{canal} ({point}): {erreur}",
+  "moteur.canal.sans_image": "without the image of {camera} ({erreur})",
+  "moteur.canal.image_trop_lente": "it did not come in time",
 
   "moteur.pourquoi.essai": "Dry run",
   "moteur.pourquoi.main": "Started manually",
