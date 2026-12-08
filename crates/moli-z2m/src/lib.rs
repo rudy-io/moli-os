@@ -889,8 +889,24 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        let topics = |sent: &std::sync::Mutex<Vec<(String, String)>>| -> Vec<String> {
-            sent.lock().unwrap().drain(..).map(|(t, _)| t).collect()
+        // The driver answers the order before it hands over what it
+        // published (`Rig` keeps it after `on_command`): wait for `n`
+        // messages, two seconds at most, rather than for a fixed time.
+        let topics = |n: usize| {
+            let sent = sent.clone();
+            async move {
+                for _ in 0..200 {
+                    if sent.lock().unwrap().len() >= n {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                sent.lock()
+                    .unwrap()
+                    .drain(..)
+                    .map(|(t, _)| t)
+                    .collect::<Vec<String>>()
+            }
         };
         let order = |point: &str, value: Value| {
             let hub = hub.clone();
@@ -903,17 +919,16 @@ mod tests {
         };
         // No flame: one message, to the group.
         order("z2m:group-1/state", Value::Bool(true)).await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        assert_eq!(topics(&sent), ["zigbee2mqtt/Spots cuisine/set"]);
+        assert_eq!(topics(1).await, ["zigbee2mqtt/Spots cuisine/set"]);
         // A spot plays the flame: switching the group off reaches each spot,
         // and stops the flame.
         order("z2m:0x00124b00000001a1/effect", Value::from(FLAME)).await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        topics(&sent);
+        // What one order publishes is kept at once: its first message is
+        // all of them.
+        topics(1).await;
         order("z2m:group-1/state", Value::Bool(false)).await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(
-            topics(&sent),
+            topics(3).await,
             [
                 "zigbee2mqtt/Spot 1/set",
                 "zigbee2mqtt/Spot 2/set",
@@ -927,8 +942,7 @@ mod tests {
         );
         // The flame over, the group again.
         order("z2m:group-1/state", Value::Bool(true)).await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        assert_eq!(topics(&sent), ["zigbee2mqtt/Spots cuisine/set"]);
+        assert_eq!(topics(1).await, ["zigbee2mqtt/Spots cuisine/set"]);
         cancel.cancel();
     }
 
