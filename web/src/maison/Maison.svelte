@@ -73,6 +73,8 @@
     { path: 'calendrier', label: 'commun.nav.calendrier', icon: 'calendar', shown: () => calendarPresent(hub.drivers) },
     { path: 'somfy', label: 'systeme.somfy.page_title', icon: 'shutter', shown: () => somfyPresent(hub.drivers) },
     { path: 'airzone', label: 'airzone_ui.title', icon: 'air-conditioner', shown: () => airzonePresent(hub.drivers) },
+    // Chores, routines, meals, rewards, countdowns (the wall's other page).
+    { path: 'famille', label: 'commun.nav.famille', icon: 'famille' },
     { path: 'plan', label: 'commun.nav.plan', icon: 'home-roof' },
     // Where people are needs their phones: no phone and nobody located, no empty map.
     { path: 'carte', label: 'commun.nav.carte', icon: 'map', shown: () => mapUseful(hub.drivers, hub.devices) },
@@ -332,7 +334,7 @@
     </div>
   </nav>
 
-  <main class="content" class:wide={page === 'calendrier'}>
+  <main class="content" class:wide={page === 'calendrier' || page === 'famille'}>
     {#key page}<div class="page-in">
     {#if page === 'salon'}
       <Salon />
@@ -345,6 +347,8 @@
     {:else if page === 'calendrier'}
       <!-- The family's days (the wall's page): loaded only when visited. -->
       {#await import('./pages/Calendrier.svelte') then { default: Calendrier }}<Calendrier />{/await}
+    {:else if page === 'famille'}
+      {#await import('./pages/Famille.svelte') then { default: Famille }}<Famille />{/await}
     {:else if page === 'carte'}
       <!-- The map (Leaflet): loaded only when visited. -->
       {#await import('./pages/Carte.svelte') then { default: Carte }}<Carte />{/await}

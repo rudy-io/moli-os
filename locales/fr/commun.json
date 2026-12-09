@@ -427,7 +427,6 @@
   "commun.volet.commandes_de": "Commandes de {label}",
   "commun.nav.chauffage": "Chauffage",
   "commun.vanne.mode.marche": "Marche",
-
   "commun.nav.calendrier": "Calendrier",
   "commun.theme_sheet.accueil_ecran": "Cet écran au repos",
   "commun.theme_sheet.accueil_ecran_aide": "La page sur laquelle cet écran s'ouvre, et s'il y revient seul quand personne n'y touche. Pratique pour un écran au mur.",
@@ -436,5 +435,6 @@
   "commun.theme_sheet.retour_jamais": "Jamais",
   "commun.theme_sheet.retour_min": "{n} min",
   "commun.theme_sheet.retour_aide": "Après {n} minutes sans toucher l'écran, il revient sur sa page d'accueil.",
-  "commun.theme_sheet.retour_aide_jamais": "L'écran reste sur la page où on l'a laissé."
+  "commun.theme_sheet.retour_aide_jamais": "L'écran reste sur la page où on l'a laissé.",
+  "commun.nav.famille": "Famille"
 }

@@ -8,6 +8,9 @@
   import { VIEWS, dayOf, dateOf, addDays, monday, span, step, legend, byDay, holidaysOf, daysOf, waiting, readHiddenCalendars, firstOfMonth, timed, lanes, hoursShown, people, stripes } from '../lib/agenda.js';
   import Icon from '../ui/Icon.svelte';
   import { people as household, loadPeople, photoByName } from '../lib/people.svelte.js';
+  import { famille, loadFamille } from '../lib/famille.svelte.js';
+  import { asAgenda, countdowns } from '../lib/famille.js';
+  import EventEditor from '../ui/EventEditor.svelte';
 
   /** « Calendrier »: the family's days, read from across the room (the
    *  wall's page). It fills the screen, never scrolls. The week and the day
@@ -43,7 +46,23 @@
   // One chip and one column per person, whatever their number of calendars.
   const persons = $derived(people(calendars));
   const isOff = (p) => p.keys.every((k) => hidden.has(k));
-  const perDay = $derived(byDay(data, shownDays, hidden, nowText));
+  // The family's own events (made in Moli), in their people's calendars.
+  const full = $derived(data ? { ...data, events: [...(data.events ?? []), ...asAgenda(famille.book?.events, data.calendars)] } : null);
+  const perDay = $derived(byDay(full, shownDays, hidden, nowText));
+  // The days awaited (the nearest three) and each day's meals.
+  const coming = $derived(countdowns(famille.book, today).slice(0, 3));
+  const mealOn = (day) => {
+    const m = famille.book?.meals?.[day];
+    return m ? [m.midi, m.soir].filter(Boolean).join(' · ') : '';
+  };
+  // Making or changing one of the family's own events: { event?, day, photo? }.
+  let editor = $state(null);
+  const editorPersons = $derived(persons.filter((p) => p.name.toLowerCase() !== 'famille').map((p) => ({ name: p.name, color: p.color, photo: photo(p.name) })));
+  function editMine(e) {
+    const mine = famille.book?.events?.find((x) => x.id === e.moli);
+    open = null;
+    if (mine) editor = { event: mine, day: mine.day };
+  }
   const holidays = $derived(holidaysOf(data));
   const missing = $derived(waiting(data?.calendars));
   const unread = $derived((data?.calendars ?? []).filter((c) => !c.read && !(c.online && c.address === false)));
@@ -98,6 +117,7 @@
     const stop = watchSky();
     // The people's photos, for their chips (their initial until then).
     if (!household.loaded) loadPeople();
+    loadFamille();
     const tick = setInterval(() => {
       const before = dayOf(now);
       now = new Date();
@@ -229,7 +249,18 @@
         </a>
       {/if}
     </div>
+    {#if coming.length}
+      <a class="counts" href="#/famille">
+        {#each coming as c (c.id)}
+          <span class="countchip"><span aria-hidden="true">{c.icon || '🎉'}</span>{c.name}<b class="num">{c.left === 0 ? t('famille.aujourdhui') : t('famille.dans', { count: c.left })}</b></span>
+        {/each}
+      </a>
+    {/if}
     <nav class="nav" aria-label={t('calendrier.vue')}>
+      <div class="adds" role="group">
+        <button class="round" onclick={() => (editor = { day: view === 'jour' ? anchor : today })} aria-label={t('famille.evenement.nouveau')} title={t('famille.evenement.nouveau')}><Icon name="plus" size={26} /></button>
+        <button class="round" onclick={() => (editor = { day: today, photo: true })} aria-label={t('famille.evenement.photo')} title={t('famille.evenement.photo')}><Icon name="camera" size={24} /></button>
+      </div>
       <div class="seg" role="group">
         {#each VIEWS as v (v)}
           <button class:on={view === v} onclick={() => choose(v)}>{t(`calendrier.vues.${v}`)}</button>
@@ -293,6 +324,7 @@
                   </span>
                 {/if}
                 {#if holidays.get(c.day)}<span class="hol">{holidays.get(c.day)}</span>{/if}
+                {#if mealOn(c.day)}<span class="mealine" title={t('famille.repas_du_jour')}>🍽 {mealOn(c.day)}</span>{/if}
               {:else}
                 <span class="person" style:--c={c.color}><span class="who">{#if photo(c.name)}<img src={photo(c.name)} alt="" />{:else}{initial(c.name)}{/if}</span>{c.name}</span>
               {/if}
@@ -394,6 +426,10 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape') open = null; }} />
 
+{#if editor}
+  <EventEditor event={editor.event ?? null} day={editor.day} photo={!!editor.photo} persons={editorPersons} onclose={() => (editor = null)} />
+{/if}
+
 {#if open}
   <button class="scrim" aria-label={t('calendrier.fermer')} onclick={() => (open = null)}></button>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="cal-event" style:--c={open.color}>
@@ -404,7 +440,11 @@
     <p class="when"><Icon name="clock" size={20} />{when(open)}</p>
     {#if open.location}<p class="when"><Icon name="map" size={20} />{open.location}</p>{/if}
     <p class="when"><Icon name="calendar" size={20} />{open.people.length > 1 ? open.people.join(', ') : open.calendarName}</p>
-    <button class="close" onclick={() => (open = null)}>{t('calendrier.fermer')}</button>
+    {#if open.note}<p class="when"><Icon name="info" size={20} />{open.note}</p>{/if}
+    <div class="sheetactions">
+      {#if open.moli}<button class="close" onclick={() => editMine(open)}><Icon name="pencil" size={18} />{t('famille.modifier')}</button>{/if}
+      <button class="close" onclick={() => (open = null)}>{t('calendrier.fermer')}</button>
+    </div>
   </div>
 {/if}
 
@@ -714,6 +754,43 @@
     padding: 12px 12px 10px;
     border-left: 1px solid var(--line);
     border-bottom: 1px solid var(--line);
+  }
+
+  /* The day's meals, under its name. */
+  .mealine {
+    flex-basis: 100%;
+    overflow: hidden;
+    color: var(--ink-2);
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  /* The days awaited, beside today's date. */
+  .counts {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .countchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: var(--warm-soft, var(--surface-2));
+    color: var(--warm-ink, var(--ink));
+    font-weight: 650;
+  }
+
+  .adds {
+    display: flex;
+    gap: 8px;
   }
 
   .colhead.gutter,
@@ -1218,8 +1295,16 @@
     flex: none;
   }
 
+  .sheetactions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
   .close {
-    justify-self: end;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
     border: 0;
     margin-top: 6px;
     padding: 14px 26px;
