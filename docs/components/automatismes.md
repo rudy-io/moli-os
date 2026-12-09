@@ -105,6 +105,14 @@ une télécommande à plusieurs boutons, le bouton est nommé : « quand Variate
 reçoit un appui simple ». Un appui ne dure pas : un `for_s` sur un appui est signalé en
 avertissement (le déclencheur partirait après le dernier appui, pas pendant).
 
+Un relais à impulsion (portail, porte de garage : point `cycle` de sens `control`) n'a pas
+d'état : chaque impulsion que son pilote confirme est un événement (`pulsed`, #430), d'où
+qu'elle vienne (tableau de bord, automatisme, Moli). Un déclencheur `when_state` sur ce point,
+sans `to` ou avec `to: "cycle"`, part à chaque fois, sans `from` ni `for_s` (une impulsion ne
+dure pas). Le « pourquoi » du passage dit qui l'a donnée : « Portail → impulsion (Tableau de
+bord) ». Un ordre retenu, refusé ou que le relais n'a pas pris ne déclenche rien. Un
+automatisme qui relance l'impulsion qui le déclenche est arrêté comme toute boucle.
+
 ## Journal et coupure
 
 Chaque modification d'un automatisme entre au journal du hub (`Action::Automation` :

@@ -2125,13 +2125,38 @@ impl Hub {
             since: now_ms(),
             events: self.subscribe(),
         });
+        let point = prepared.point.clone();
         let sent = self.send(prepared, origin).await;
         if let Some(watch) = follow
             && sent.as_ref().err().is_none_or(transient)
         {
             self.follow(watch, origin, actor.cloned());
         }
+        // An impulse its driver confirmed is an event of its own (#430):
+        // never one held, refused, late or failed (those return before or
+        // answer an error).
+        if sent.is_ok() && self.is_impulse(&point) {
+            self.emit(Event::Pulsed {
+                point,
+                ts: now_ms(),
+                origin,
+                actor: actor.cloned(),
+            });
+        }
         sent
+    }
+
+    /// Whether `point` is an impulse, by its spec on the server (never by
+    /// the value an order carries).
+    fn is_impulse(&self, point: &PointId) -> bool {
+        let Some((device, key)) = point.split() else {
+            return false;
+        };
+        self.read()
+            .devices
+            .get(&device)
+            .and_then(|d| d.point(key))
+            .is_some_and(moli_core::PointSpec::is_impulse)
     }
 
     /// Numbers a new order on `point`: the orders before it stop being followed.

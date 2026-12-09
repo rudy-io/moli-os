@@ -159,6 +159,14 @@ async fn record(mut source: HubEvents, batches: mpsc::Sender<Batch>, cancel: Can
                         hand_over(&batches, &mut batch);
                     }
                 }
+                // An impulse has no state of its own: each one is a line
+                // (« cycle ») at the time it left (#430).
+                Ok(Event::Pulsed { point, ts, .. }) => {
+                    batch.push((point, Value::from("cycle"), ts));
+                    if batch.len() >= BATCH_MAX {
+                        hand_over(&batches, &mut batch);
+                    }
+                }
                 Ok(_) => {}
                 Err(RecvError::Lagged(missed)) => {
                     // Changes were missed; at least the present is recorded.
@@ -241,5 +249,48 @@ async fn prune_loop(
             Ok(n) => tracing::info!(removed = n, "history pruned"),
             Err(e) => tracing::warn!(error = %e, "history pruning failed"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moli_core::Origin;
+
+    /// An impulse has no state: each one is a line of its own (#430), the
+    /// same « cycle » twice is two.
+    #[tokio::test]
+    async fn each_impulse_is_a_line() {
+        let hub = Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let (bus, events) = tokio::sync::broadcast::channel(8);
+        let (batches, mut queue) = mpsc::channel(8);
+        let task = tokio::spawn(record(
+            HubEvents { hub, events },
+            batches,
+            CancellationToken::new(),
+        ));
+        let gate = PointId::from("z2m:gate/state_l1");
+        for ts in [1_000, 2_000] {
+            bus.send(Event::Pulsed {
+                point: gate.clone(),
+                ts,
+                origin: Origin::Ui,
+                actor: None,
+            })
+            .unwrap();
+        }
+        drop(bus);
+        task.await.unwrap();
+        let mut rows = Vec::new();
+        while let Some((batch, _)) = queue.recv().await {
+            rows.extend(batch);
+        }
+        assert_eq!(
+            rows,
+            [
+                (gate.clone(), Value::from("cycle"), 1_000),
+                (gate, Value::from("cycle"), 2_000)
+            ]
+        );
     }
 }

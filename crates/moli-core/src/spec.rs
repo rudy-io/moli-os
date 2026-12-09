@@ -285,6 +285,19 @@ pub struct PointSpec {
     pub semantic: Semantic,
 }
 
+impl PointSpec {
+    /// An impulse: a relay that only takes « cycle » (a gate, a garage
+    /// door), a machine's control with no state of its own. The dashboard
+    /// draws it as an « Impulsion » button (`impulsePoints`); the hub tells
+    /// each one that leaves ([`crate::Event::Pulsed`]).
+    #[must_use]
+    pub fn is_impulse(&self) -> bool {
+        self.semantic == Semantic::Control
+            && self.access.write
+            && matches!(&self.kind, Kind::Enum { values } if values.len() == 1 && &*values[0] == "cycle")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ValueError {
     #[error("expected a boolean")]
