@@ -205,13 +205,31 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     ctx.ready();
     tracing::info!(instance = %ctx.instance(), bot, chats = config.chats.len(), "telegram ready");
 
+    let publisher = ctx.media_publisher();
     while let Some(command) = ctx.next_command().await {
         let result = match (&*command.key, &command.value) {
             ("notify", Value::Text(text)) => match message(text) {
-                Some(text) => {
-                    let photo = command.attachment.as_deref().filter(|i| sendable(i));
-                    send(&token, &config.chats, &text, photo).await
-                }
+                Some(text) => match command.attachment.clone().filter(|i| sendable(i)) {
+                    // A photo may take its time to leave (30 s at most): it
+                    // leaves on its own, so the orders after it never wait
+                    // past their deadline. The order is answered as accepted;
+                    // a failure is told to the house.
+                    Some(photo) => {
+                        let (token, chats, publisher) =
+                            (token.clone(), config.chats.clone(), publisher.clone());
+                        tokio::spawn(async move {
+                            if let Err(e) = send(&token, &chats, &text, Some(&photo)).await {
+                                tracing::warn!(error = %e, "telegram: message with a photo not sent");
+                                publisher.tell(
+                                    "Telegram",
+                                    moli_i18n::tr!("pilotes.telegram.non_envoye", erreur = e),
+                                );
+                            }
+                        });
+                        Ok(())
+                    }
+                    None => send(&token, &config.chats, &text, None).await,
+                },
                 None => Err(moli_i18n::tr!("pilotes.telegram.message_vide")),
             },
             ("notify", _) => Err(moli_i18n::tr!("pilotes.telegram.message_texte")),
@@ -233,15 +251,17 @@ async fn send(token: &str, chats: &[i64], text: &str, photo: Option<&Image>) -> 
     for chat in chats {
         let caption = text.chars().count() <= MAX_CAPTION;
         let pictured = match photo {
-            Some(image) => {
-                let (content_type, body) = photo_form(*chat, caption.then_some(text), image);
-                exchange(token, "sendPhoto", &content_type, body, PHOTO_TIMEOUT)
-                    .await
-                    .inspect_err(|e| {
-                        tracing::warn!(error = %e, "telegram: photo refused, text only");
-                    })
-                    .is_ok()
-            }
+            Some(image) => match photo_form(*chat, caption.then_some(text), image) {
+                Some((content_type, body)) => {
+                    exchange(token, "sendPhoto", &content_type, body, PHOTO_TIMEOUT)
+                        .await
+                        .inspect_err(|e| {
+                            tracing::warn!(error = %e, "telegram: photo refused, text only");
+                        })
+                        .is_ok()
+                }
+                None => false,
+            },
             None => false,
         };
         if pictured && caption {
@@ -265,53 +285,20 @@ async fn send(token: &str, chats: &[i64], text: &str, photo: Option<&Image>) -> 
 
 /// A photo Telegram takes: an image, 10 MB at most.
 fn sendable(image: &Image) -> bool {
-    image.content_type.starts_with("image/")
+    moli_net::multipart::image_type(&image.content_type).is_some()
         && !image.bytes.is_empty()
         && image.bytes.len() <= MAX_PHOTO
 }
 
-/// `sendPhoto` as `multipart/form-data`: the chat, the caption, the photo.
-fn photo_form(chat: i64, caption: Option<&str>, image: &Image) -> (String, Vec<u8>) {
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let boundary = (0u128..1024)
-        .map(|n| {
-            format!(
-                "moli-{:032x}",
-                seed.wrapping_add(n.wrapping_mul(0x9e37_79b9_7f4a_7c15))
-            )
-        })
-        .find(|b| !image.bytes.windows(b.len()).any(|w| w == b.as_bytes()))
-        .unwrap_or_else(|| format!("moli-{seed:032x}-end"));
-    let mut body = Vec::with_capacity(image.bytes.len() + 2048);
-    let mut field = |name: &str, value: &str| {
-        body.extend_from_slice(
-            format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
-            )
-            .as_bytes(),
-        );
-    };
-    field("chat_id", &chat.to_string());
+/// `sendPhoto` as `multipart/form-data`: the chat, the caption, the photo
+/// (`moli_net::multipart`: random boundary, image type from a fixed list).
+fn photo_form(chat: i64, caption: Option<&str>, image: &Image) -> Option<(String, Vec<u8>)> {
+    let chat = chat.to_string();
+    let mut fields = vec![("chat_id", chat.as_str())];
     if let Some(caption) = caption {
-        field("caption", caption);
+        fields.push(("caption", caption));
     }
-    let extension = match image.content_type.as_str() {
-        "image/png" => "png",
-        "image/webp" => "webp",
-        _ => "jpg",
-    };
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"image.{extension}\"\r\nContent-Type: {}\r\n\r\n",
-            image.content_type
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(&image.bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    (format!("multipart/form-data; boundary={boundary}"), body)
+    moli_net::multipart::form(&fields, "photo", &image.content_type, &image.bytes)
 }
 
 #[cfg(test)]
@@ -334,7 +321,7 @@ mod tests {
             content_type: "image/jpeg".into(),
             bytes: vec![0xFF, 0xD8, 0xFF, b'j'],
         };
-        let (content_type, body) = photo_form(-42, Some("Garage\nQuelqu'un"), &image);
+        let (content_type, body) = photo_form(-42, Some("Garage\nQuelqu'un"), &image).unwrap();
         let boundary = content_type
             .strip_prefix("multipart/form-data; boundary=")
             .unwrap();
@@ -345,7 +332,7 @@ mod tests {
             "name=\"photo\"; filename=\"image.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
         ));
         assert!(body.ends_with(&format!("j\r\n--{boundary}--\r\n")));
-        let (_, bare) = photo_form(1, None, &image);
+        let (_, bare) = photo_form(1, None, &image).unwrap();
         assert!(!String::from_utf8_lossy(&bare).contains("caption"));
     }
 
@@ -359,6 +346,7 @@ mod tests {
         assert!(!sendable(&image("image/jpeg", 0)));
         assert!(!sendable(&image("image/jpeg", MAX_PHOTO + 1)));
         assert!(!sendable(&image("text/html", 10)));
+        assert!(!sendable(&image("image/svg+xml", 10)));
     }
 
     #[test]

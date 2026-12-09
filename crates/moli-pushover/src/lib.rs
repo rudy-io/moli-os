@@ -25,6 +25,7 @@
 mod api;
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 
 use api::{Client, Failure, Message, Options, Quota, Web};
@@ -271,15 +272,26 @@ impl<'a> Sender<'a> {
         now: Instant,
         unix: u64,
     ) -> Outcome {
+        let (message, mut outcome) = match self.take(text, now, unix) {
+            Ok(taken) => taken,
+            Err(refused) => return refused,
+        };
+        let sent = self.client.send(&message, &self.options, image).await;
+        self.sent(sent, unix, &mut outcome);
+        outcome
+    }
+
+    /// The message `text` makes, counted by the cap, or why it does not leave.
+    fn take(&mut self, text: &str, now: Instant, unix: u64) -> Result<(Message, Outcome), Outcome> {
         let mut outcome = Outcome::default();
         match &self.stop {
             Some(Stop::Refused(why)) => {
                 outcome.result = Err(moli_i18n::tr!("pilotes.pushover.arrete", why = why));
-                return outcome;
+                return Err(outcome);
             }
             Some(Stop::Quota(until)) if unix < *until => {
                 outcome.result = Err(moli_i18n::tr!("pilotes.pushover.quota_epuise"));
-                return outcome;
+                return Err(outcome);
             }
             Some(Stop::Quota(_)) => {
                 self.stop = None;
@@ -289,7 +301,7 @@ impl<'a> Sender<'a> {
         }
         let Some(message) = message(text) else {
             outcome.result = Err(moli_i18n::tr!("pilotes.pushover.message_vide"));
-            return outcome;
+            return Err(outcome);
         };
         if !self.cap.take(now) {
             tracing::warn!(
@@ -302,9 +314,14 @@ impl<'a> Sender<'a> {
                 per_minute = self.cap.per_minute,
                 per_hour = self.cap.per_hour
             ));
-            return outcome;
+            return Err(outcome);
         }
-        match self.client.send(&message, &self.options, image).await {
+        Ok((message, outcome))
+    }
+
+    /// What Pushover answered, noted: the quota, or a stop for a refusal.
+    fn sent(&mut self, sent: Result<Option<Quota>, Failure>, unix: u64, outcome: &mut Outcome) {
+        match sent {
             Ok(quota) => {
                 outcome.quota = quota;
                 outcome.result = Ok(());
@@ -329,7 +346,24 @@ impl<'a> Sender<'a> {
                 outcome.result = Err(text);
             }
         }
-        outcome
+    }
+}
+
+/// A message with an image, sent on its own (an upload may take 15 s,
+/// longer than the hub waits for a driver): Pushover's answer comes back
+/// to the run loop. If the image cannot leave, the text leaves alone.
+async fn send_with_image(
+    client: Client<'static>,
+    options: Options,
+    message: Message,
+    image: Arc<Image>,
+) -> Result<Option<Quota>, Failure> {
+    match client.send(&message, &options, Some(&image)).await {
+        Err(Failure::Network(_) | Failure::Server { .. }) => {
+            tracing::warn!("pushover: the message with its image failed, the text leaves alone");
+            client.send(&message, &options, None).await
+        }
+        answered => answered,
     }
 }
 
@@ -422,24 +456,50 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     tracing::info!(instance = %ctx.instance(), devices = config.devices.len(), "pushover ready");
 
     let mut sender = Sender::new(client, config);
-    while let Some(command) = ctx.next_command().await {
+    let publisher = ctx.media_publisher();
+    // The answers of the messages sent with an image, as they come.
+    let (answered, mut answers) = tokio::sync::mpsc::unbounded_channel();
+    loop {
+        let command = tokio::select! {
+            command = ctx.next_command() => command,
+            Some(sent) = answers.recv() => {
+                let mut outcome = Outcome::default();
+                sender.sent(sent, unix_now(), &mut outcome);
+                if let Err(e) = &outcome.result {
+                    tracing::warn!(error = %e, "pushover: message with an image not sent");
+                    publisher.tell("Pushover", moli_i18n::tr!("pilotes.pushover.non_envoye", erreur = e));
+                }
+                // Already answered as accepted: its fate is shown, not returned.
+                let _ = show(ctx, &id, outcome);
+                continue;
+            }
+        };
+        let Some(command) = command else { break };
         let result = match (&*command.key, &command.value) {
             ("push", Value::Text(text)) => {
-                let image = command.attachment.as_deref();
-                let outcome = sender.push(text, image, Instant::now(), unix_now()).await;
-                if let Some(quota) = outcome.quota {
-                    publish_quota(ctx, &id, quota);
+                if let Some(image) = command.attachment.clone().filter(|i| api::attachable(i)) {
+                    // Counted by the cap now, sent on its own: the orders after it
+                    // never wait past their deadline. Answered as accepted.
+                    match sender.take(text, Instant::now(), unix_now()) {
+                        Ok((message, outcome)) => {
+                            let task = send_with_image(
+                                sender.client.clone(),
+                                sender.options.clone(),
+                                message,
+                                image,
+                            );
+                            let answered = answered.clone();
+                            tokio::spawn(async move {
+                                let _ = answered.send(task.await);
+                            });
+                            show(ctx, &id, outcome)
+                        }
+                        Err(outcome) => show(ctx, &id, outcome),
+                    }
+                } else {
+                    let outcome = sender.push(text, None, Instant::now(), unix_now()).await;
+                    show(ctx, &id, outcome)
                 }
-                if outcome.resumed {
-                    ctx.set_availability(&id, true);
-                    ctx.ready();
-                }
-                if let Some(reason) = outcome.stopped {
-                    tracing::warn!(instance = %ctx.instance(), "pushover: sending stopped");
-                    ctx.set_availability(&id, false);
-                    ctx.wait_for(reason);
-                }
-                outcome.result
             }
             ("push", _) => Err(moli_i18n::tr!("pilotes.pushover.message_texte")),
             _ => Err(moli_i18n::tr!(
@@ -450,6 +510,24 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         command.reply(result);
     }
     Ok(())
+}
+
+/// What a sending changed, shown on the device (quota, stop, resume); the
+/// sending's own answer.
+fn show(ctx: &DriverCtx, id: &DeviceId, outcome: Outcome) -> Result<(), String> {
+    if let Some(quota) = outcome.quota {
+        publish_quota(ctx, id, quota);
+    }
+    if outcome.resumed {
+        ctx.set_availability(id, true);
+        ctx.ready();
+    }
+    if let Some(reason) = outcome.stopped {
+        tracing::warn!(instance = %ctx.instance(), "pushover: sending stopped");
+        ctx.set_availability(id, false);
+        ctx.wait_for(reason);
+    }
+    outcome.result
 }
 
 /// The keys and devices checked, the quota read. `Ok(Err(reason))`: refused,

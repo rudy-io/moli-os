@@ -23,7 +23,11 @@
   message à 1 024 (limites de Pushover), avec « … », plutôt que refusés.
 - Image jointe : un automatisme peut joindre l'image d'une caméra (`image` du nœud `notify`). Elle
   part en `attachment` (formulaire `multipart`), 5 Mo au plus ; plus grande, ou pas une image, le
-  texte part seul. Le plafond compte le message une fois, avec ou sans image.
+  texte part seul. Le plafond compte le message une fois, avec ou sans image. Un message avec
+  image part à côté de la file du pilote (l'envoi peut prendre 15 s, plus que l'attente du hub) :
+  l'ordre est répondu dès qu'il est accepté, un échec réseau renvoie le texte seul, un échec
+  définitif est dit à la maison. Formulaire `moli_net::multipart` : séparateur tiré au hasard et
+  absent de tous les champs, type d'image pris dans une liste fixe (jpeg, png, webp, gif).
 - Vérifié sur un faux serveur (envoi, options, coupure, appareils, clés refusées, quota, plafond,
   pannes). Compte réel : à confirmer.
 - Reste : la priorité urgente (2, avec relance, accusé de réception et annulation), l'URL, la

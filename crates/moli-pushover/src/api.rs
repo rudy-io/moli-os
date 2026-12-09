@@ -100,6 +100,7 @@ pub(crate) struct Options {
     pub sound: Option<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Client<'a> {
     web: &'a dyn Web,
     token: String,
@@ -174,8 +175,11 @@ impl<'a> Client<'a> {
         if let Some(sound) = &options.sound {
             fields.push(("sound", sound));
         }
-        let request = match image.filter(|i| attachable(i)) {
-            Some(image) => multipart("/1/messages.json", &fields, image),
+        let request = match image
+            .filter(|i| attachable(i))
+            .and_then(|i| multipart("/1/messages.json", &fields, i))
+        {
+            Some(request) => request,
             None => post("/1/messages.json", form(&fields)),
         };
         let (headers, _) = self.exchange(request).await?;
@@ -250,65 +254,22 @@ fn quota(headers: &HeaderMap) -> Option<Quota> {
 
 /// An image Pushover takes: its type says image, its size fits.
 pub(crate) fn attachable(image: &Image) -> bool {
-    image.content_type.starts_with("image/")
+    moli_net::multipart::image_type(&image.content_type).is_some()
         && !image.bytes.is_empty()
         && image.bytes.len() <= MAX_IMAGE
 }
 
-/// `multipart/form-data`: the fields, then the image as `attachment`.
-fn multipart(path: &str, fields: &[(&str, &str)], image: &Image) -> Request<Full<Bytes>> {
-    let boundary = boundary(&image.bytes);
-    let mut body = Vec::with_capacity(image.bytes.len() + 1024);
-    for (name, value) in fields {
-        body.extend_from_slice(
-            format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
-            )
-            .as_bytes(),
-        );
-    }
-    let extension = match image.content_type.as_str() {
-        "image/png" => "png",
-        "image/webp" => "webp",
-        "image/gif" => "gif",
-        _ => "jpg",
-    };
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"image.{extension}\"\r\nContent-Type: {}\r\n\r\n",
-            image.content_type
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(&image.bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+/// `multipart/form-data`: the fields, then the image as `attachment`
+/// (`moli_net::multipart`: random boundary, image type from a fixed list).
+fn multipart(path: &str, fields: &[(&str, &str)], image: &Image) -> Option<Request<Full<Bytes>>> {
+    let (content_type, body) =
+        moli_net::multipart::form(fields, "attachment", &image.content_type, &image.bytes)?;
     Request::builder()
         .method(Method::POST)
         .uri(path)
-        .header(
-            CONTENT_TYPE,
-            format!("multipart/form-data; boundary={boundary}"),
-        )
+        .header(CONTENT_TYPE, content_type)
         .body(Full::new(Bytes::from(body)))
-        .unwrap_or_default()
-}
-
-/// A boundary the image does not contain (the fields are text Pushover
-/// reads whole: a line `--moli-…` in a message is near impossible, and only
-/// cuts that message).
-fn boundary(bytes: &[u8]) -> String {
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    (0u128..1024)
-        .map(|n| {
-            format!(
-                "moli-{:032x}",
-                seed.wrapping_add(n.wrapping_mul(0x9e37_79b9_7f4a_7c15))
-            )
-        })
-        .find(|b| !bytes.windows(b.len()).any(|w| w == b.as_bytes()))
-        .unwrap_or_else(|| format!("moli-{seed:032x}-end"))
+        .ok()
 }
 
 /// `application/x-www-form-urlencoded`, as browsers write it.
@@ -536,14 +497,6 @@ mod tests {
             assert!(asked.body.contains("message=Le+linge"));
             assert!(!asked.body.contains("attachment"));
         }
-    }
-
-    #[test]
-    fn the_boundary_is_never_in_the_image() {
-        let image = b"aaa--moli-bbb";
-        let b = boundary(image);
-        assert!(b.starts_with("moli-") && b.len() == 37);
-        assert!(!image.windows(b.len()).any(|w| w == b.as_bytes()));
     }
 
     #[tokio::test]

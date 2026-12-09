@@ -7,6 +7,7 @@
 
 pub mod lan;
 mod legacy;
+pub mod multipart;
 pub mod proto;
 pub mod raop;
 pub mod upnp;
