@@ -1234,7 +1234,9 @@ host = "192.168.1.x"
   point de la maison vaut `true` (une aide « Ne pas déranger » qu'un automatisme allume selon
   l'heure et le genre du jour, par exemple), rien n'est dit non plus, quelle que soit
   l'origine. Un point faux, inconnu ou pas encore là ne fait pas taire. Un point mal écrit est
-  refusé avec les options (`moli-os check-config`).
+  refusé avec les options (`moli-os check-config`) ; un point bien écrit mais que la maison n'a
+  toujours pas 2 minutes après le démarrage est dit une fois dans le journal (il ne fait taire
+  rien).
   Tout ce qui n'est pas propre au Sonos (le texte vérifié, la file de 3 au plus, l'abandon
   après 30 s d'attente, `quiet`, les heures calmes, `announce_volume`, `speaking`, la synthèse et la publication du son) est
   dans `crates/moli-announce` (avec `quiet_when`), pour toute enceinte qui parle ; le Sonos n'y ajoute que le clip
@@ -1311,14 +1313,19 @@ host = "192.168.1.x"
   DeviceAuth (`urn:x-cast:com.google.cast.tp.deviceauth`). À chaque connexion, Moli lui envoie
   un nonce de 32 octets ; elle signe (RSA PKCS#1, SHA-256) ce nonce suivi du certificat TLS de
   la connexion avec la clé de cette identité. Un autre nonce, un autre algorithme, une autre
-  identité ou un autre certificat TLS : refusé. Le mécanisme vient du travail de supermomo31
+  identité ou un autre certificat TLS : refusé. L'identité épinglée n'est **jamais remplacée en
+  silence** : une autre est refusée, même au premier contact (le démarrage et une annonce qui
+  épinglent en même temps gardent la première). **Sans coffre** (pas de clé maître), le pilote
+  attend (« impossible d'épingler l'identité ») au lieu de la réapprendre à chaque démarrage,
+  comme Hue et Dirigera. Le mécanisme vient du travail de supermomo31
   sur Cast (#129). Au démarrage, le journal dit l'identité et les validités des deux
   certificats (`cast speaker authenticated`). Une annonce, comme
   `tts.speak` de Home Assistant : le volume de l'enceinte est lu (`GET_STATUS`), celui de
   l'annonce réglé (`SET_VOLUME`), le *Default Media Receiver* de Google lancé (`LAUNCH`
   `CC1AD845`), le son chargé (`LOAD`, `audio/wav`) depuis l'adresse où Moli le publie, suivi
   jusqu'à `IDLE` / `FINISHED`, puis l'appli arrêtée (`STOP`) et le volume d'avant remis,
-  même quand le son a échoué. Le son est dit par **Piper en local** (Wyoming), publié 5 minutes
+  même quand le son a échoué. Une enceinte qui ne dit pas son volume garde le sien : l'annonce
+  est dite à ce volume plutôt qu'à un niveau que Moli ne saurait pas remettre. Le son est dit par **Piper en local** (Wyoming), publié 5 minutes
   sous un nom imprévisible (`GET /api/media/<128 bits>.wav`) : l'enceinte doit pouvoir joindre
   Moli à `media_base`.
 - **Configuration** : `host`, `media_base` (Moli tel que l'enceinte le joint), et `port`

@@ -8,7 +8,10 @@
 //! Assistant's `tts.speak`. Its volume is set for the announcement, then
 //! put back. Its TLS certificate changes by itself; what is pinned at first
 //! contact is its identity, the certificate it signs that TLS certificate
-//! with through DeviceAuth (secret `cast_identity`).
+//! with through DeviceAuth (secret `cast_identity`). Never replaced in
+//! silence: another identity is refused, and without a vault to keep it the
+//! driver waits rather than learn it again at each start (as Hue and
+//! Dirigera do).
 //! Whether it is there is asked by a bare TCP connection, which cuts nothing.
 
 use std::sync::{Arc, Mutex};
@@ -125,10 +128,8 @@ impl Speaker for Loudspeaker {
                 moli_net::cast::connect(&self.host, self.port, pinned.as_deref()).await?;
             if pinned.is_none() {
                 tell(&self.host, &who);
-                *self
-                    .identity
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("poisoned"))? = Some(who.fingerprint);
+                // The start may have pinned another meanwhile: that one holds.
+                adopt(&self.identity, &who.fingerprint)?;
             }
             moli_net::cast::say_on(stream, &url, f64::from(level) / 100.0, limit, || {
                 started.now();
@@ -154,10 +155,36 @@ fn length(wav: &[u8]) -> Duration {
     }
 }
 
+/// Pins `seen` unless an identity is already pinned; an identity other than
+/// the one pinned is refused (never replaced in silence).
+fn adopt(identity: &Mutex<Option<String>>, seen: &str) -> anyhow::Result<()> {
+    let mut pinned = identity.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
+    let kept = pinned.get_or_insert_with(|| seen.to_owned());
+    anyhow::ensure!(
+        kept == seen,
+        "cast speaker answered with another identity than the one pinned"
+    );
+    Ok(())
+}
+
 async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     let host = config.host.as_str();
     let id = ctx.device_id(host);
     let mut stored = ctx.secret(IDENTITY);
+    // Without a vault, the identity learned would be learned again at each
+    // start, from whoever answers first: wait for one instead.
+    if stored.is_none() && !ctx.can_store_secrets() {
+        let problem = ctx.secrets_problem().map_or_else(
+            || moli_i18n::tr!("pilotes.cast.coffre_indisponible"),
+            str::to_owned,
+        );
+        ctx.wait_for(moli_i18n::tr!(
+            "pilotes.cast.epinglage_impossible",
+            problem = problem
+        ));
+        ctx.cancelled().await;
+        return Ok(());
+    }
     let identity = Arc::new(Mutex::new(stored.clone()));
     let speaker = Loudspeaker {
         host: host.to_owned(),
@@ -180,8 +207,8 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     match moli_net::cast::connect(host, config.port, stored.as_deref()).await {
         Ok((_, who)) => {
             tell(host, &who);
-            if let Ok(mut known) = identity.lock() {
-                known.get_or_insert(who.fingerprint);
+            if let Err(e) = adopt(&identity, &who.fingerprint) {
+                tracing::warn!(host, error = %format!("{e:#}"), "cast speaker refused");
             }
         }
         Err(e) => {
@@ -282,6 +309,20 @@ fn device(ctx: &DriverCtx, id: &DeviceId, host: &str, announcements: &Announceme
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_identity_is_pinned_once_and_never_replaced() {
+        let identity = Mutex::new(None);
+        adopt(&identity, "aa").unwrap();
+        adopt(&identity, "aa").unwrap();
+        assert!(adopt(&identity, "bb").is_err(), "another one is refused");
+        assert_eq!(identity.lock().unwrap().as_deref(), Some("aa"));
+        let pinned = Mutex::new(Some("aa".to_owned()));
+        assert!(
+            adopt(&pinned, "bb").is_err(),
+            "pinned at start, refused at play"
+        );
+    }
 
     #[test]
     fn a_speaker_needs_its_address_and_moli_s() {

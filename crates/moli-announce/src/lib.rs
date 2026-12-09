@@ -266,7 +266,7 @@ where
 
 /// A driver's announcements: its [`Announcer`] when they are configured,
 /// and the silence.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Announcements {
     announcer: Option<Arc<Announcer>>,
     /// While set and ahead, nothing is said (ms since the epoch).
@@ -277,6 +277,20 @@ pub struct Announcements {
     quiet_hours: bool,
     /// Nothing is said while this point of the house is true.
     quiet_when: Option<PointId>,
+    /// When the announcements began: a `quiet_when` point still unknown a
+    /// while later is said in the log, once.
+    since: std::time::Instant,
+    quiet_when_checked: bool,
+}
+
+/// Time the house's drivers have to show their points before a
+/// `quiet_when` that names none is said to be wrong.
+const QUIET_WHEN_GRACE: Duration = Duration::from_secs(120);
+
+impl Default for Announcements {
+    fn default() -> Self {
+        Self::new(None)
+    }
 }
 
 impl Announcements {
@@ -289,6 +303,8 @@ impl Announcements {
             speaking,
             quiet_hours: false,
             quiet_when: None,
+            since: std::time::Instant::now(),
+            quiet_when_checked: false,
         }
     }
 
@@ -486,6 +502,23 @@ impl Announcements {
             self.quiet_until = None;
             set_quiet(ctx, id, None);
         }
+        if let Some(point) = self.unknown_quiet_when(ctx) {
+            // A typo would silence nothing, unseen: said once.
+            tracing::warn!(%point, device = %id, "quiet_when names no point of the house: it silences nothing");
+        }
+    }
+
+    /// The `quiet_when` point, once, if the house still has no such point a
+    /// while after the start.
+    fn unknown_quiet_when(&mut self, ctx: &DriverCtx) -> Option<PointId> {
+        if self.quiet_when_checked || self.since.elapsed() < QUIET_WHEN_GRACE {
+            return None;
+        }
+        self.quiet_when_checked = true;
+        self.quiet_when
+            .as_ref()
+            .filter(|p| ctx.read(p).is_none())
+            .cloned()
     }
 }
 

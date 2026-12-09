@@ -1,4 +1,4 @@
-//! Google Cast v2 (TLS 8009, the device's self-signed certificate pinned):
+//! Google Cast v2 (TLS 8009, the device's identity pinned through DeviceAuth):
 //! the frames (a 4-byte length, then a small protobuf envelope around
 //! JSON), and an announcement said through the Default Media Receiver.
 //!
@@ -12,7 +12,8 @@
 //! receiver's volume is read, the announcement's level set, the Default
 //! Media Receiver launched (what played stops), the sound loaded from the
 //! address Moli publishes it at, followed until it is over, then the app
-//! stopped and the volume put back.
+//! stopped and the volume put back. A device that does not say its volume
+//! keeps it: never a level Moli could not put back.
 
 use std::time::Duration;
 
@@ -346,12 +347,18 @@ async fn announce<W: AsyncWrite + Unpin>(
         .await?;
     let status = receiver_status(line, Some(asked)).await?;
     undo.volume = status["volume"]["level"].as_f64();
-    line.send(
-        RECEIVER,
-        NS_RECEIVER,
-        json!({ "type": "SET_VOLUME", "volume": { "level": level.clamp(0.0, 1.0) } }),
-    )
-    .await?;
+    // The announcement's level only when the one before is known: otherwise
+    // the device would stay at it.
+    if undo.volume.is_some() {
+        line.send(
+            RECEIVER,
+            NS_RECEIVER,
+            json!({ "type": "SET_VOLUME", "volume": { "level": level.clamp(0.0, 1.0) } }),
+        )
+        .await?;
+    } else {
+        tracing::warn!("cast device gave no volume: announced at its own");
+    }
     line.send(
         RECEIVER,
         NS_RECEIVER,
@@ -582,6 +589,11 @@ mod tests {
             let id = body["requestId"].clone();
             asked.push((ns.clone(), body.clone()));
             let answers: Vec<Vec<u8>> = match body["type"].as_str().unwrap_or_default() {
+                "GET_STATUS" if end == "no_volume" => vec![tell(
+                    RECEIVER,
+                    NS_RECEIVER,
+                    json!({ "type": "RECEIVER_STATUS", "requestId": id, "status": {} }),
+                )],
                 "GET_STATUS" => vec![tell(
                     RECEIVER,
                     NS_RECEIVER,
@@ -627,6 +639,8 @@ mod tests {
                         ),
                     ];
                     said.push(match end {
+                        "no_volume" => tell("web-7", NS_MEDIA, json!({ "type": "MEDIA_STATUS", "status": [
+                            { "playerState": "IDLE", "idleReason": "FINISHED", "mediaSessionId": 1 }] })),
                         "load_failed" => tell("web-7", NS_MEDIA, json!({ "type": "LOAD_FAILED", "requestId": id })),
                         reason => tell("web-7", NS_MEDIA, json!({ "type": "MEDIA_STATUS", "status": [
                             { "playerState": "IDLE", "idleReason": reason, "mediaSessionId": 1 }] })),
@@ -644,6 +658,9 @@ mod tests {
                 }
             }
             if body["type"] == "SET_VOLUME" && asked.iter().any(|(_, b)| b["type"] == "STOP") {
+                return asked;
+            }
+            if end == "no_volume" && body["type"] == "STOP" {
                 return asked;
             }
         }
@@ -718,6 +735,31 @@ mod tests {
             let tail: Vec<String> = kinds(&asked).into_iter().rev().take(2).collect();
             assert_eq!(tail, ["SET_VOLUME", "STOP"], "{end}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_device_that_keeps_its_volume_quiet_keeps_its_volume() {
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        let device = tokio::spawn(device(theirs, "no_volume"));
+        say_on(
+            ours,
+            "http://moli/x.wav",
+            0.9,
+            Duration::from_secs(5),
+            || {},
+        )
+        .await
+        .unwrap();
+        let asked = device.await.unwrap();
+        assert!(
+            !kinds(&asked).iter().any(|k| k == "SET_VOLUME"),
+            "no level Moli could not put back: {:?}",
+            kinds(&asked)
+        );
+        assert!(
+            kinds(&asked).iter().any(|k| k == "LOAD"),
+            "said all the same"
+        );
     }
 
     #[tokio::test]
