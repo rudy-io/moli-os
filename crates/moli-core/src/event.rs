@@ -38,6 +38,18 @@ pub enum Event {
         point: PointId,
         ts: u64,
     },
+    /// An impulse that left (#430): a relay with no state of its own (a
+    /// gate, a garage door) was pulsed, its driver said so. Every one is an
+    /// event, as a button press is: automations wait for it (`when_state …
+    /// to: "cycle"`), the history keeps it. Never for an order held, refused,
+    /// late or failed. `origin`: who gave the order.
+    Pulsed {
+        point: PointId,
+        ts: u64,
+        origin: Origin,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
+    },
     Availability {
         device: DeviceId,
         online: bool,
