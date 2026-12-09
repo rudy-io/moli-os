@@ -711,5 +711,13 @@
   "systeme.calendrier.enregistrer": "Enregistrer",
   "systeme.calendrier.adresse_titre": "Adresse de l'agenda « {nom} »",
   "systeme.calendrier.adresse_gardee": "Adresse de « {nom} » gardée : l'agenda arrive dans la minute.",
-  "systeme.calendrier.adresse_erreur": "L'adresse n'a pas été gardée : {message}"
+  "systeme.calendrier.adresse_erreur": "L'adresse n'a pas été gardée : {message}",
+  "systeme.infra.pc.frequence": "Vitesse",
+  "systeme.infra.pc.mhz_sur": "{mhz} MHz sur {max}",
+  "systeme.infra.pc.temperature": "Température",
+  "systeme.infra.pc.ralentit_vers": "ralentit vers 80°",
+  "systeme.infra.pc.alim_now": "Alimentation trop faible en ce moment : la carte se ralentit et peut redémarrer d'elle-même. Il lui faut une alimentation de 3 A (5,1 V).",
+  "systeme.infra.pc.alim_seen": "L'alimentation a faibli depuis le démarrage (la carte s'est ralentie un moment). Si ça revient, il lui faut une alimentation de 3 A (5,1 V).",
+  "systeme.infra.pc.alim_ok": "Alimentation correcte depuis le démarrage.",
+  "systeme.infra.pc.bride": "processeur bridé (économie)"
 }

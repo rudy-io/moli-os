@@ -514,6 +514,8 @@
     display: block;
   }
 
+  /* More pages than the screen is tall (a 1080p wall screen): the list
+     scrolls on its own, by touch too, without moving the page. */
   .rail ul {
     position: relative;
     list-style: none;
@@ -528,6 +530,7 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+    touch-action: pan-y;
     scrollbar-width: none;
     mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 18px), transparent);
   }
@@ -1010,6 +1013,7 @@
       overflow-x: auto;
       overflow-y: hidden;
       overscroll-behavior-x: contain;
+      touch-action: pan-x;
       scrollbar-width: none;
       justify-content: safe center;
       padding: 0;
