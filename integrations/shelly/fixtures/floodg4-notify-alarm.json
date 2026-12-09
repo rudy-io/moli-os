@@ -1,0 +1,4 @@
+[
+  {"src":"shellyfloodg4-aabbccddee03","dst":"shellyfloodg4-aabbccddee03/events","method":"NotifyStatus","params":{"ts":1796700100.94,"flood:0":{"alarm":true}}},
+  {"src":"shellyfloodg4-aabbccddee03","dst":"shellyfloodg4-aabbccddee03/events","method":"NotifyStatus","params":{"ts":1796700104.65,"flood:0":{"alarm":false}}}
+]

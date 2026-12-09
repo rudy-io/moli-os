@@ -1895,9 +1895,7 @@ fn build_driver(
         "voltalis" => Arc::new(moli_voltalis::Voltalis::new(
             config.options.clone().try_into().with_context(context)?,
         )),
-        "shelly" => Arc::new(moli_shelly::Shelly::new(
-            config.options.clone().try_into().with_context(context)?,
-        )),
+        "shelly" => configured_driver(config, moli_shelly::Shelly::new)?,
         "airzone" => configured_driver(config, moli_airzone::Airzone::new)?,
         "izypower" => Arc::new(moli_izypower::Izypower::new(
             config.options.clone().try_into().with_context(context)?,
