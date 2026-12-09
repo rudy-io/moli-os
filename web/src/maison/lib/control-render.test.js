@@ -1405,6 +1405,52 @@ test('the Accueil’s remote card says what the TV shows, its picture in the scr
   home.home.present = present;
 });
 
+test('the house’s own card gathers the entrance: impulses with their door, the gate, the camera', () => {
+  const now = Date.now();
+  hub.devices = {
+    'porte:voiture': {
+      id: 'porte:voiture', native_name: 'Porte voiture', label: { room: 'Garage' }, online: true, members: [],
+      points: [point('impulse', enumeration('cycle'), true, 'control')], state: {},
+    },
+    'z2m:porte': {
+      id: 'z2m:porte', native_name: 'Capteur', label: {}, online: true, members: [],
+      points: [point('contact', { type: 'binary' }, false, 'contact'), { ...point('temperature', number(), false), unit: '°C' }],
+      state: { contact: { value: false, ts: now - 12 * 60_000 }, temperature: { value: 8.5 } },
+    },
+    'z2m:portail': {
+      id: 'z2m:portail', native_name: 'Portail', label: {}, online: true, members: [],
+      points: [point('state_l1', { type: 'binary' }, true, 'on_off')], state: { state_l1: { value: false } },
+    },
+  };
+  home.home.config = {
+    cards: [{
+      id: 'entrees-sorties', title: 'Entrées/Sorties', icon: 'gate',
+      rows: [
+        [{ point: 'z2m:portail/state_l1', name: 'Portail voiture' }],
+        [{ point: 'porte:voiture/impulse', name: 'Garage 1', state: 'z2m:porte/contact' }, { point: 'z2m:porte/temperature', name: 'Garage' }],
+        [{ device: 'disparu:1', name: 'Atelier', missing: true }],
+      ],
+    }],
+  };
+  let html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /Entrées\/Sorties/);
+  assert.ok(html.indexOf('class="grid') < html.indexOf('Entrées/Sorties'), 'no `home` list: a card of the grid');
+  assert.ok(html.indexOf('class="notices') < html.indexOf('Entrées/Sorties'), 'the alerts stay above');
+  assert.ok(html.indexOf('Entrées/Sorties') < html.indexOf('card lights'), 'first of the grid');
+  assert.match(html, /Garage 1<\/b>(<!--[^>]*-->)*<small[^>]*>Ouvert · il y a 12 min<\/small>/, 'the impulse says what its door does');
+  assert.match(html, /<button class="pad[^"]* open[^"]*"[^>]*aria-label="Garage 1 : Impulsion"/, 'open: in the warning colour');
+  assert.match(html, /Portail voiture/);
+  assert.match(html, /8,5 °C/);
+  assert.match(html, /Atelier<\/b><small[^>]*>Indisponible<\/small>/, 'a lost device: unavailable, the page holds');
+  // Listed in `home`: in the grid, where the list puts it.
+  home.home.config = { ...home.home.config, home: ['custom:entrees-sorties'] };
+  html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /class="custom-slot/);
+  // Not listed: gone.
+  home.home.config = { ...home.home.config, home: ['routines'] };
+  assert.doesNotMatch(render(components.Accueil, { props: {} }).body, /Entrées\/Sorties/);
+});
+
 test('home.json `home` chooses the Accueil’s cards and their order', () => {
   hub.devices = {};
   const present = home.home.present;
