@@ -4,7 +4,8 @@
 //! - `GET`: everyone in the household (the picture of a person they live
 //!   with); `?v=` in the address only breaks the cache.
 //! - `PUT` (the image itself: JPEG, PNG or WebP, at most [`MAX`]) and
-//!   `DELETE`: an owner, or the person themself.
+//!   `DELETE`: anyone of the household but a guest (a family photo, like
+//!   on the fridge), and a guest for their own.
 //!
 //! The dashboard makes the picture small and square before sending it.
 //! Kept beside `people.json`, in `photos/<id>`, never sent elsewhere.
@@ -92,7 +93,7 @@ pub(crate) async fn get(
     }
 }
 
-/// An owner, or the person themself.
+/// Anyone of the household but a guest; a guest, their own photo only.
 fn may_change(
     caller: &Caller,
     humans: &Sessions,
@@ -100,7 +101,11 @@ fn may_change(
     headers: &axum::http::HeaderMap,
     id: &str,
 ) -> bool {
-    caller.person.as_ref().is_some_and(|p| p.id == id) || is_owner(caller, humans, persons, headers)
+    match caller.person.as_ref() {
+        Some(p) if p.id == id => true,
+        Some(p) if p.is_guest() => false,
+        _ => caller.is_household() || is_owner(caller, humans, persons, headers),
+    }
 }
 
 pub(crate) async fn put(

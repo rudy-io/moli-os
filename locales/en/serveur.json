@@ -202,6 +202,6 @@
   "serveur.calendrier.inconnu": "this online calendar is not declared in the configuration",
   "serveur.calendrier.adresse_invalide": "the address must start with https://, http:// or webcal://",
   "serveur.personnes.photo_absente": "No photo for this person",
-  "serveur.personnes.photo_interdite": "Only an owner, or the person themself, changes their photo",
+  "serveur.personnes.photo_interdite": "A guest changes only their own photo",
   "serveur.personnes.photo_invalide": "A JPEG, PNG or WebP photo of 600 kB at most"
 }

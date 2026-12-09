@@ -202,6 +202,6 @@
   "serveur.calendrier.inconnu": "ce calendrier en ligne n'est pas déclaré dans la configuration",
   "serveur.calendrier.adresse_invalide": "l'adresse doit commencer par https://, http:// ou webcal://",
   "serveur.personnes.photo_absente": "Pas de photo pour cette personne",
-  "serveur.personnes.photo_interdite": "Seul un propriétaire, ou la personne elle-même, change sa photo",
+  "serveur.personnes.photo_interdite": "Un invité ne change que sa propre photo",
   "serveur.personnes.photo_invalide": "Une photo JPEG, PNG ou WebP de 600 Ko au plus"
 }

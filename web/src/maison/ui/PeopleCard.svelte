@@ -90,8 +90,8 @@
     }
   }
 
-  // An owner changes anyone's photo; a person their own.
-  const mayPhoto = (p) => people.owner || people.me?.id === p.id;
+  // Anyone of the house changes the photos; a guest only their own.
+  const mayPhoto = (p) => people.me?.role !== 'guest' || people.me?.id === p.id;
   let picking = $state(null); // the person whose photo is being chosen
   let picker;
 
@@ -187,6 +187,10 @@
             <button class="ghost small" onclick={() => edit(p)}>{t('personnes.carte.modifier')}</button>
             {#if p.photo}<button class="ghost small" onclick={() => dropPhoto(p)}>{t('personnes.photo.retirer')}</button>{/if}
             <button class="ghost small danger" onclick={() => remove(p)} aria-label={t('personnes.carte.retirer')}><Icon name="trash" size={16} /></button>
+          </div>
+        {:else if p.photo && mayPhoto(p)}
+          <div class="actions">
+            <button class="ghost small" onclick={() => dropPhoto(p)}>{t('personnes.photo.retirer')}</button>
           </div>
         {/if}
       </li>
