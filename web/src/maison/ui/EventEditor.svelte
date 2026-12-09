@@ -276,6 +276,12 @@
     cursor: pointer;
   }
 
+  /* A switch: an outline when off, filled when on. */
+  .pill {
+    background: transparent;
+    box-shadow: inset 0 0 0 2px var(--line);
+  }
+
   .pill.on,
   .primary {
     background: var(--ink);
