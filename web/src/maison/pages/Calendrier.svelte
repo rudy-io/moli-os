@@ -959,13 +959,15 @@
   .away {
     position: absolute;
     z-index: 0;
-    display: block;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
     padding: 0;
     border: 0;
     border-radius: 8px;
     background:
-      repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 16%, transparent) 0 8px, color-mix(in srgb, var(--c) 7%, transparent) 8px 16px);
-    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 35%, transparent);
+      repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 9%, transparent) 0 6px, transparent 6px 14px);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, transparent);
     color: var(--ink-2);
     font: inherit;
     text-align: left;
