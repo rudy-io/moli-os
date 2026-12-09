@@ -32,6 +32,11 @@ fn error(status: StatusCode, key: &str) -> Response {
     (status, Json(json!({ "error": moli_i18n::tr(key) }))).into_response()
 }
 
+/// A JPEG, PNG or WebP picture.
+pub(crate) fn is_picture(bytes: &[u8]) -> bool {
+    kind(bytes).is_some()
+}
+
 /// The image's kind, by its first bytes: only pictures are kept.
 fn kind(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -123,7 +128,10 @@ pub(crate) async fn put(
         return error(StatusCode::NOT_FOUND, "serveur.personnes.inconnue");
     };
     if bytes.len() > MAX || kind(&bytes).is_none() {
-        return error(StatusCode::UNPROCESSABLE_ENTITY, "serveur.personnes.photo_invalide");
+        return error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "serveur.personnes.photo_invalide",
+        );
     }
     let write = async {
         if let Some(dir) = path.parent() {
@@ -136,7 +144,10 @@ pub(crate) async fn put(
     };
     if let Err(e) = write.await {
         tracing::warn!(person = id, error = %e, "photo not written");
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "serveur.personnes.pas_ecrit");
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "serveur.personnes.pas_ecrit",
+        );
     }
     Json(json!({ "photo": stamp(&persons, &id) })).into_response()
 }
@@ -156,8 +167,13 @@ pub(crate) async fn delete(
     };
     match tokio::fs::remove_file(&path).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => StatusCode::NO_CONTENT.into_response(),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "serveur.personnes.pas_ecrit"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "serveur.personnes.pas_ecrit",
+        ),
     }
 }
 

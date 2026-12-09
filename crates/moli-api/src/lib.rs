@@ -27,6 +27,7 @@ mod changes;
 pub mod connector;
 mod connector_http;
 mod directory;
+mod family;
 mod guard;
 mod integrations;
 mod limit;
@@ -250,6 +251,16 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
     Router::new()
         .merge(weather::routes(options.weather.clone()))
         .merge(pantry::routes(options.pantry.clone(), humans))
+        // The family's chores, routines, meals, countdowns and own events.
+        .merge(family::routes(
+            Arc::new(family::Family::open(
+                options
+                    .home_path
+                    .as_deref()
+                    .and_then(std::path::Path::parent),
+            )),
+            humans,
+        ))
         .route("/api/infra", get(rest::infra))
         .layer(Extension(rest::InfraFile(infra)))
         .route("/api/calendars", get(calendars::list))

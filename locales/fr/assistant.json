@@ -302,5 +302,8 @@
   "assistant.tools.energy.from": "Date locale de début incluse YYYY-MM-DD, pour period=custom.",
   "assistant.tools.energy.to": "Date locale de fin exclue YYYY-MM-DD, pour period=custom.",
   "assistant.tools.find.description": "Lecture des appareils actuellement allumés, éteints, ouverts, fermés, injoignables ou à batterie faible. Filtres optionnels room et kind (light, plug, cover, climate, media).",
-  "assistant.tools.problems.description": "Lecture des problèmes actuels : alarmes, appareils injoignables, batteries faibles et validations en attente. Ne change rien."
+  "assistant.tools.problems.description": "Lecture des problèmes actuels : alarmes, appareils injoignables, batteries faibles et validations en attente. Ne change rien.",
+  "assistant.flyer.question": "photo d’un document (événements)",
+  "assistant.flyer.events_one": "{count} événement lu",
+  "assistant.flyer.events_other": "{count} événements lus"
 }

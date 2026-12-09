@@ -203,5 +203,13 @@
   "serveur.calendrier.adresse_invalide": "l'adresse doit commencer par https://, http:// ou webcal://",
   "serveur.personnes.photo_absente": "Pas de photo pour cette personne",
   "serveur.personnes.photo_interdite": "Un invité ne change que sa propre photo",
-  "serveur.personnes.photo_invalide": "Une photo JPEG, PNG ou WebP de 600 Ko au plus"
+  "serveur.personnes.photo_invalide": "Une photo JPEG, PNG ou WebP de 600 Ko au plus",
+  "serveur.famille.inconnu": "Introuvable : peut-être retiré depuis un autre écran",
+  "serveur.famille.invite": "Un invité ne change pas les affaires de la famille",
+  "serveur.famille.nom": "Un nom de 1 à 80 caractères",
+  "serveur.famille.jour": "Un jour au format AAAA-MM-JJ",
+  "serveur.famille.heure": "Une heure au format HH:MM",
+  "serveur.famille.trop": "Trop d’éléments d’un coup",
+  "serveur.famille.pas_assez": "Pas assez d’étoiles pour cette récompense",
+  "serveur.famille.photo": "Une photo JPEG, PNG ou WebP"
 }

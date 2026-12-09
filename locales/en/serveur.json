@@ -203,5 +203,13 @@
   "serveur.calendrier.adresse_invalide": "the address must start with https://, http:// or webcal://",
   "serveur.personnes.photo_absente": "No photo for this person",
   "serveur.personnes.photo_interdite": "A guest changes only their own photo",
-  "serveur.personnes.photo_invalide": "A JPEG, PNG or WebP photo of 600 kB at most"
+  "serveur.personnes.photo_invalide": "A JPEG, PNG or WebP photo of 600 kB at most",
+  "serveur.famille.inconnu": "Not found: maybe removed from another screen",
+  "serveur.famille.invite": "A guest does not change the family's things",
+  "serveur.famille.nom": "A name of 1 to 80 characters",
+  "serveur.famille.jour": "A day as YYYY-MM-DD",
+  "serveur.famille.heure": "An hour as HH:MM",
+  "serveur.famille.trop": "Too many items at once",
+  "serveur.famille.pas_assez": "Not enough stars for this reward",
+  "serveur.famille.photo": "A JPEG, PNG or WebP photo"
 }

@@ -1,0 +1,938 @@
+//! `/api/famille`: what the family does together on the wall's screen,
+//! beside the calendar. Kept in `famille.json`, beside `people.json`.
+//!
+//! - chores: who does what and on which days, each worth stars; a tick on
+//!   the screen gives them. Rewards cost stars.
+//! - routines: a person's steps for a moment of the day (the morning, the
+//!   evening), ticked each day.
+//! - meals: the day's lunch and dinner, and what they need (sent to the
+//!   pantry's list by the page).
+//! - countdowns: a day the family waits for.
+//! - events: the family's own calendar, written here (the online calendars
+//!   are read only); a photo of a note or a poster proposes some.
+//!
+//! People are named as the calendar names them (`person` of a calendar):
+//! the children have no account. Anyone of the household reads; anyone but
+//! a guest writes.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use axum::extract::Path as UrlPath;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use axum::{Extension, Json, Router};
+use base64::Engine as _;
+use moli_runtime::Hub;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::assistant::Moli;
+use crate::caller::Caller;
+use crate::session::Sessions;
+
+pub(crate) const FILE: &str = "famille.json";
+/// Photos of one document, base64 in JSON (a few phone photos).
+const MAX_UPLOAD: usize = 12 * 1024 * 1024;
+/// The most of each kind of thing kept.
+const MAX_ITEMS: usize = 300;
+const MAX_NAME: usize = 80;
+/// Ticks and meals older than this go (the stars they gave stay counted).
+const KEEP_DAYS: i64 = 120;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Book {
+    pub chores: Vec<Chore>,
+    pub rewards: Vec<Reward>,
+    pub routines: Vec<Routine>,
+    pub countdowns: Vec<Countdown>,
+    pub events: Vec<Event>,
+    /// Day (`YYYY-MM-DD`) → its meals.
+    pub meals: BTreeMap<String, Meal>,
+    pub done: Vec<Done>,
+    pub steps: Vec<StepDone>,
+    pub spent: Vec<Spent>,
+    /// Stars of ticks forgotten (older than [`KEEP_DAYS`]), per person.
+    pub banked: BTreeMap<String, i64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Chore {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub person: String,
+    /// 1 (Monday) to 7; none: every day.
+    pub days: Vec<u8>,
+    pub stars: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Reward {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub stars: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Routine {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub person: String,
+    /// `matin`, `midi`, `soir`…: when it shows first.
+    pub when: String,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Step {
+    pub name: String,
+    pub icon: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Countdown {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub day: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Event {
+    pub id: String,
+    pub name: String,
+    pub day: String,
+    /// `HH:MM`; none: all day long.
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub location: Option<String>,
+    pub note: Option<String>,
+    /// Whom it is for (calendar persons); none: the family.
+    pub people: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Meal {
+    pub midi: String,
+    pub soir: String,
+    pub ingredients: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Done {
+    pub chore: String,
+    pub person: String,
+    pub day: String,
+    pub stars: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct StepDone {
+    pub routine: String,
+    pub step: usize,
+    pub day: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Spent {
+    pub reward: String,
+    pub name: String,
+    pub person: String,
+    pub stars: u32,
+    pub at: u64,
+}
+
+impl Book {
+    /// Each person's stars: earned (ticks, and those banked) less spent.
+    pub fn stars(&self) -> BTreeMap<String, i64> {
+        let mut out = self.banked.clone();
+        for d in &self.done {
+            *out.entry(d.person.clone()).or_default() += i64::from(d.stars);
+        }
+        for s in &self.spent {
+            *out.entry(s.person.clone()).or_default() -= i64::from(s.stars);
+        }
+        out
+    }
+
+    /// Ticks and meals before `day` less [`KEEP_DAYS`] go; their stars are
+    /// banked.
+    fn forget_before(&mut self, oldest: &str) {
+        let (old, kept): (Vec<Done>, Vec<Done>) = std::mem::take(&mut self.done)
+            .into_iter()
+            .partition(|d| d.day.as_str() < oldest);
+        for d in old {
+            *self.banked.entry(d.person).or_default() += i64::from(d.stars);
+        }
+        self.done = kept;
+        self.steps.retain(|s| s.day.as_str() >= oldest);
+        self.meals.retain(|day, _| day.as_str() >= oldest);
+        self.spent.truncate(MAX_ITEMS * 4);
+    }
+}
+
+pub(crate) struct Family {
+    path: Option<PathBuf>,
+    book: tokio::sync::Mutex<Book>,
+}
+
+static IDS: AtomicU64 = AtomicU64::new(0);
+
+/// A new id: the time and a counter, enough within one house.
+fn new_id() -> String {
+    let n = IDS.fetch_add(1, Ordering::Relaxed);
+    format!("{:x}{:03x}", moli_core::now_ms(), n % 4096)
+}
+
+impl Family {
+    pub(crate) fn open(data_dir: Option<&Path>) -> Self {
+        let path = data_dir.map(|d| d.join(FILE));
+        let book = path
+            .as_deref()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|raw| match serde_json::from_slice(&raw) {
+                Ok(book) => Some(book),
+                Err(e) => {
+                    tracing::warn!(error = %e, "famille.json does not read: starting empty");
+                    None
+                }
+            })
+            .unwrap_or_default();
+        Self {
+            path,
+            book: tokio::sync::Mutex::new(book),
+        }
+    }
+
+    async fn save(&self, book: &Book) -> std::io::Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let bytes = serde_json::to_vec_pretty(book).map_err(std::io::Error::other)?;
+        let part = path.with_extension("json.part");
+        tokio::fs::write(&part, bytes).await?;
+        tokio::fs::rename(&part, path).await
+    }
+
+    /// Changes the book and keeps it; the answer is the book as the page
+    /// reads it.
+    async fn change(&self, f: impl FnOnce(&mut Book) -> Result<(), Refused>) -> Response {
+        let mut book = self.book.lock().await;
+        let mut next = book.clone();
+        if let Err(r) = f(&mut next) {
+            return r.into_response();
+        }
+        if let Ok(oldest) = today().checked_sub(jiff::Span::new().days(KEEP_DAYS)) {
+            next.forget_before(&oldest.to_string());
+        }
+        if let Err(e) = self.save(&next).await {
+            tracing::warn!(error = %e, "famille.json not written");
+            return Refused::Store.into_response();
+        }
+        *book = next;
+        shown(&book)
+    }
+}
+
+fn today() -> jiff::civil::Date {
+    jiff::Zoned::now().date()
+}
+
+fn shown(book: &Book) -> Response {
+    let mut v = serde_json::to_value(book).unwrap_or_default();
+    v["stars"] = json!(book.stars());
+    if let Some(o) = v.as_object_mut() {
+        o.remove("banked");
+    }
+    Json(v).into_response()
+}
+
+enum Refused {
+    Invalid(String),
+    NotFound,
+    Guest,
+    Store,
+}
+
+impl IntoResponse for Refused {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            Self::Invalid(why) => (StatusCode::UNPROCESSABLE_ENTITY, why),
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                moli_i18n::tr!("serveur.famille.inconnu"),
+            ),
+            Self::Guest => (
+                StatusCode::FORBIDDEN,
+                moli_i18n::tr!("serveur.famille.invite"),
+            ),
+            Self::Store => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                moli_i18n::tr!("serveur.personnes.pas_ecrit"),
+            ),
+        };
+        (status, Json(json!({ "error": message }))).into_response()
+    }
+}
+
+fn may_read(caller: &Caller) -> Result<(), Refused> {
+    if caller.is_household() {
+        Ok(())
+    } else {
+        Err(Refused::Guest)
+    }
+}
+
+fn may_write(caller: &Caller) -> Result<(), Refused> {
+    may_read(caller)?;
+    if caller
+        .person
+        .as_ref()
+        .is_some_and(crate::people::PersonRef::is_guest)
+    {
+        return Err(Refused::Guest);
+    }
+    Ok(())
+}
+
+fn invalid(key: &str) -> Refused {
+    Refused::Invalid(moli_i18n::tr(key))
+}
+
+/// A name as kept: trimmed, one line, not empty, not too long.
+fn name(text: &str) -> Result<String, Refused> {
+    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.is_empty() || one.chars().count() > MAX_NAME {
+        return Err(invalid("serveur.famille.nom"));
+    }
+    Ok(one)
+}
+
+/// A short free text (an icon, a person, a place): trimmed, cut.
+fn short(text: &str) -> String {
+    text.trim().chars().take(MAX_NAME * 2).collect()
+}
+
+fn day(text: &str) -> Result<String, Refused> {
+    text.trim()
+        .parse::<jiff::civil::Date>()
+        .map(|d| d.to_string())
+        .map_err(|_| invalid("serveur.famille.jour"))
+}
+
+fn hour(text: Option<&str>) -> Result<Option<String>, Refused> {
+    let Some(text) = text.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let (h, m) = text
+        .split_once(':')
+        .ok_or_else(|| invalid("serveur.famille.heure"))?;
+    match (h.parse::<u8>(), m.parse::<u8>()) {
+        (Ok(h), Ok(m)) if h < 24 && m < 60 => Ok(Some(format!("{h:02}:{m:02}"))),
+        _ => Err(invalid("serveur.famille.heure")),
+    }
+}
+
+fn id_or_new(id: &str) -> String {
+    let id = id.trim();
+    if id.is_empty() || id.len() > 40 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        new_id()
+    } else {
+        id.to_owned()
+    }
+}
+
+fn too_many<T>(list: &[T]) -> Result<(), Refused> {
+    if list.len() > MAX_ITEMS {
+        Err(invalid("serveur.famille.trop"))
+    } else {
+        Ok(())
+    }
+}
+
+fn clean_chore(c: Chore) -> Result<Chore, Refused> {
+    let mut days: Vec<u8> = c.days.into_iter().filter(|d| (1..=7).contains(d)).collect();
+    days.sort_unstable();
+    days.dedup();
+    if days.len() == 7 {
+        days.clear();
+    }
+    Ok(Chore {
+        id: id_or_new(&c.id),
+        name: name(&c.name)?,
+        icon: short(&c.icon),
+        person: short(&c.person),
+        days,
+        stars: c.stars.clamp(1, 20),
+    })
+}
+
+#[allow(clippy::needless_pass_by_value)] // as the other cleaners, by value
+fn clean_reward(r: Reward) -> Result<Reward, Refused> {
+    Ok(Reward {
+        id: id_or_new(&r.id),
+        name: name(&r.name)?,
+        icon: short(&r.icon),
+        stars: r.stars.clamp(1, 1000),
+    })
+}
+
+fn clean_routine(r: Routine) -> Result<Routine, Refused> {
+    if r.steps.len() > 20 {
+        return Err(invalid("serveur.famille.trop"));
+    }
+    Ok(Routine {
+        id: id_or_new(&r.id),
+        name: name(&r.name)?,
+        icon: short(&r.icon),
+        person: short(&r.person),
+        when: short(&r.when),
+        steps: r
+            .steps
+            .into_iter()
+            .map(|s| {
+                Ok(Step {
+                    name: name(&s.name)?,
+                    icon: short(&s.icon),
+                })
+            })
+            .collect::<Result<_, Refused>>()?,
+    })
+}
+
+#[allow(clippy::needless_pass_by_value)] // as the other cleaners, by value
+fn clean_countdown(c: Countdown) -> Result<Countdown, Refused> {
+    Ok(Countdown {
+        id: id_or_new(&c.id),
+        name: name(&c.name)?,
+        icon: short(&c.icon),
+        day: day(&c.day)?,
+    })
+}
+
+fn clean_event(e: Event) -> Result<Event, Refused> {
+    let start = hour(e.start.as_deref())?;
+    let end = if start.is_some() {
+        hour(e.end.as_deref())?
+    } else {
+        None
+    };
+    let mut people: Vec<String> = e
+        .people
+        .iter()
+        .map(|p| short(p))
+        .filter(|p| !p.is_empty())
+        .collect();
+    people.dedup();
+    Ok(Event {
+        id: id_or_new(&e.id),
+        name: name(&e.name)?,
+        day: day(&e.day)?,
+        start,
+        end,
+        location: e.location.map(|l| short(&l)).filter(|l| !l.is_empty()),
+        note: e.note.map(|l| short(&l)).filter(|l| !l.is_empty()),
+        people,
+    })
+}
+
+type Fam = Extension<Arc<Family>>;
+
+async fn read(Extension(family): Fam, caller: Caller) -> Response {
+    if let Err(r) = may_read(&caller) {
+        return r.into_response();
+    }
+    shown(&*family.book.lock().await)
+}
+
+/// Each item of a list read and cleaned.
+fn each<T: for<'de> Deserialize<'de>, U>(
+    list: Vec<serde_json::Value>,
+    clean: fn(T) -> Result<U, Refused>,
+) -> Result<Vec<U>, Refused> {
+    list.into_iter()
+        .map(|v| {
+            serde_json::from_value::<T>(v)
+                .map_err(|e| Refused::Invalid(e.to_string()))
+                .and_then(clean)
+        })
+        .collect()
+}
+
+/// The whole list of one kind (as the page edits it).
+async fn put_list(
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(kind): UrlPath<String>,
+    Json(list): Json<Vec<serde_json::Value>>,
+) -> Response {
+    if let Err(r) = may_write(&caller) {
+        return r.into_response();
+    }
+    if let Err(r) = too_many(&list) {
+        return r.into_response();
+    }
+    match kind.as_str() {
+        "taches" => match each(list, clean_chore) {
+            Ok(list) => {
+                family
+                    .change(|b| {
+                        // A chore gone takes its ticks of the days to come, not its stars.
+                        b.chores = list;
+                        Ok(())
+                    })
+                    .await
+            }
+            Err(r) => r.into_response(),
+        },
+        "recompenses" => match each(list, clean_reward) {
+            Ok(list) => {
+                family
+                    .change(|b| {
+                        b.rewards = list;
+                        Ok(())
+                    })
+                    .await
+            }
+            Err(r) => r.into_response(),
+        },
+        "routines" => match each(list, clean_routine) {
+            Ok(list) => {
+                family
+                    .change(|b| {
+                        let steps: HashMap<&str, usize> = list
+                            .iter()
+                            .map(|r| (r.id.as_str(), r.steps.len()))
+                            .collect();
+                        b.steps
+                            .retain(|s| steps.get(s.routine.as_str()).is_some_and(|n| s.step < *n));
+                        b.routines = list;
+                        Ok(())
+                    })
+                    .await
+            }
+            Err(r) => r.into_response(),
+        },
+        "comptes" => match each(list, clean_countdown) {
+            Ok(list) => {
+                family
+                    .change(|b| {
+                        b.countdowns = list;
+                        Ok(())
+                    })
+                    .await
+            }
+            Err(r) => r.into_response(),
+        },
+        _ => Refused::NotFound.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct OnDay {
+    day: String,
+}
+
+/// A chore ticked (or unticked) on a day: its stars to its person.
+async fn tick_chore(
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<OnDay>,
+) -> Response {
+    if let Err(r) = may_write(&caller) {
+        return r.into_response();
+    }
+    let on = match day(&body.day) {
+        Ok(d) => d,
+        Err(r) => return r.into_response(),
+    };
+    family
+        .change(|b| {
+            let chore = b
+                .chores
+                .iter()
+                .find(|c| c.id == id)
+                .ok_or(Refused::NotFound)?
+                .clone();
+            if let Some(i) = b.done.iter().position(|d| d.chore == id && d.day == on) {
+                b.done.remove(i);
+            } else {
+                b.done.push(Done {
+                    chore: chore.id,
+                    person: chore.person,
+                    day: on,
+                    stars: chore.stars,
+                });
+            }
+            Ok(())
+        })
+        .await
+}
+
+async fn tick_step(
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath((id, step)): UrlPath<(String, usize)>,
+    Json(body): Json<OnDay>,
+) -> Response {
+    if let Err(r) = may_write(&caller) {
+        return r.into_response();
+    }
+    let on = match day(&body.day) {
+        Ok(d) => d,
+        Err(r) => return r.into_response(),
+    };
+    family
+        .change(|b| {
+            let routine = b
+                .routines
+                .iter()
+                .find(|r| r.id == id)
+                .ok_or(Refused::NotFound)?;
+            if step >= routine.steps.len() {
+                return Err(Refused::NotFound);
+            }
+            if let Some(i) = b
+                .steps
+                .iter()
+                .position(|s| s.routine == id && s.step == step && s.day == on)
+            {
+                b.steps.remove(i);
+            } else {
+                b.steps.push(StepDone {
+                    routine: id.clone(),
+                    step,
+                    day: on,
+                });
+            }
+            Ok(())
+        })
+        .await
+}
+
+#[derive(Deserialize)]
+struct Taker {
+    person: String,
+}
+
+/// A reward taken: its stars leave the person's.
+async fn take_reward(
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<Taker>,
+) -> Response {
+    if let Err(r) = may_write(&caller) {
+        return r.into_response();
+    }
+    family
+        .change(|b| {
+            let reward = b
+                .rewards
+                .iter()
+                .find(|r| r.id == id)
+                .ok_or(Refused::NotFound)?
+                .clone();
+            let person = short(&body.person);
+            let has = b.stars().get(&person).copied().unwrap_or(0);
+            if has < i64::from(reward.stars) {
+                return Err(invalid("serveur.famille.pas_assez"));
+            }
+            b.spent.insert(
+                0,
+                Spent {
+                    reward: reward.id,
+                    name: reward.name,
+                    person,
+                    stars: reward.stars,
+                    at: moli_core::now_ms(),
+                },
+            );
+            Ok(())
+        })
+        .await
+}
+
+/// The day's meals (all empty: none).
+async fn put_meal(
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(on): UrlPath<String>,
+    Json(meal): Json<Meal>,
+) -> Response {
+    if let Err(r) = may_write(&caller) {
+        return r.into_response();
+    }
+    let on = match day(&on) {
+        Ok(d) => d,
+        Err(r) => return r.into_response(),
+    };
+    let meal = Meal {
+        midi: short(&meal.midi),
+        soir: short(&meal.soir),
+        ingredients: meal
+            .ingredients
+            .iter()
+            .map(|i| short(i))
+            .filter(|i| !i.is_empty())
+            .take(40)
+            .collect(),
+    };
+    family
+        .change(|b| {
+            if meal == Meal::default() {
+                b.meals.remove(&on);
+            } else {
+                b.meals.insert(on, meal);
+            }
+            Ok(())
+        })
+        .await
+}
+
+async fn add_event(Extension(family): Fam, caller: Caller, Json(event): Json<Event>) -> Response {
+    if let Err(r) = may_write(&caller) {
+        return r.into_response();
+    }
+    let event = match clean_event(Event {
+        id: String::new(),
+        ..event
+    }) {
+        Ok(e) => e,
+        Err(r) => return r.into_response(),
+    };
+    family
+        .change(|b| {
+            too_many(&b.events)?;
+            b.events.push(event);
+            Ok(())
+        })
+        .await
+}
+
+async fn set_event(
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(id): UrlPath<String>,
+    Json(event): Json<Event>,
+) -> Response {
+    if let Err(r) = may_write(&caller) {
+        return r.into_response();
+    }
+    let event = match clean_event(Event {
+        id: id.clone(),
+        ..event
+    }) {
+        Ok(e) => e,
+        Err(r) => return r.into_response(),
+    };
+    family
+        .change(|b| {
+            let slot = b
+                .events
+                .iter_mut()
+                .find(|e| e.id == id)
+                .ok_or(Refused::NotFound)?;
+            *slot = event;
+            Ok(())
+        })
+        .await
+}
+
+async fn drop_event(
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    if let Err(r) = may_write(&caller) {
+        return r.into_response();
+    }
+    family
+        .change(|b| {
+            let before = b.events.len();
+            b.events.retain(|e| e.id != id);
+            if b.events.len() == before {
+                Err(Refused::NotFound)
+            } else {
+                Ok(())
+            }
+        })
+        .await
+}
+
+#[derive(Deserialize)]
+struct Photos {
+    photos: Vec<String>,
+    #[serde(default)]
+    people: Vec<String>,
+}
+
+/// The events a photo of a document announces, proposed (nothing kept).
+async fn read_document(
+    Extension(Moli(moli)): Extension<Moli>,
+    caller: Caller,
+    Json(body): Json<Photos>,
+) -> Response {
+    if let Err(r) = may_write(&caller) {
+        return r.into_response();
+    }
+    let photos: Result<Vec<Vec<u8>>, _> = body
+        .photos
+        .iter()
+        .map(|p| base64::engine::general_purpose::STANDARD.decode(p.trim()))
+        .collect();
+    let Ok(photos) = photos else {
+        return invalid("serveur.famille.photo").into_response();
+    };
+    if photos.iter().any(|p| !crate::photos::is_picture(p)) {
+        return invalid("serveur.famille.photo").into_response();
+    }
+    let Some(moli) = moli else {
+        return crate::assistant::failure(&moli_assistant::AssistantError::NotConfigured(
+            "no assistant".into(),
+        ));
+    };
+    let people: Vec<String> = body
+        .people
+        .iter()
+        .map(|p| short(p))
+        .filter(|p| !p.is_empty())
+        .take(20)
+        .collect();
+    match moli.read_flyer(&photos, &people).await {
+        Ok(read) => Json(read).into_response(),
+        Err(e) => crate::assistant::failure(&e),
+    }
+}
+
+pub(crate) fn routes(family: Arc<Family>, humans: &Arc<Sessions>) -> Router<Hub> {
+    Router::new()
+        .route("/api/famille", get(read))
+        .route("/api/famille/listes/{kind}", put(put_list))
+        .route("/api/famille/taches/{id}/fait", post(tick_chore))
+        .route("/api/famille/routines/{id}/etapes/{step}", post(tick_step))
+        .route("/api/famille/recompenses/{id}/prendre", post(take_reward))
+        .route("/api/famille/repas/{day}", put(put_meal))
+        .route("/api/famille/evenements", post(add_event))
+        .route(
+            "/api/famille/evenements/{id}",
+            put(set_event).merge(delete(drop_event)),
+        )
+        .route(
+            "/api/famille/lire",
+            crate::upload(post(read_document), MAX_UPLOAD, humans),
+        )
+        .layer(Extension(family))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stars_are_earned_spent_and_kept_when_ticks_are_forgotten() {
+        let mut b = Book::default();
+        b.done.push(Done {
+            chore: "a".into(),
+            person: "Alex".into(),
+            day: "2026-01-01".into(),
+            stars: 3,
+        });
+        b.done.push(Done {
+            chore: "a".into(),
+            person: "Alex".into(),
+            day: "2026-12-01".into(),
+            stars: 2,
+        });
+        b.spent.push(Spent {
+            reward: "r".into(),
+            name: "Glace".into(),
+            person: "Alex".into(),
+            stars: 4,
+            at: 0,
+        });
+        assert_eq!(b.stars().get("Alex"), Some(&1));
+        b.forget_before("2026-06-01");
+        assert_eq!(b.done.len(), 1);
+        assert_eq!(b.stars().get("Alex"), Some(&1));
+    }
+
+    #[test]
+    fn things_are_cleaned_before_kept() {
+        let c = clean_chore(Chore {
+            name: "  Mettre   la table ".into(),
+            days: vec![9, 1, 1, 3],
+            stars: 0,
+            ..Chore::default()
+        })
+        .ok()
+        .unwrap();
+        assert_eq!(
+            (c.name.as_str(), c.days.clone(), c.stars),
+            ("Mettre la table", vec![1, 3], 1)
+        );
+        assert!(!c.id.is_empty());
+        assert!(
+            clean_chore(Chore {
+                name: " ".into(),
+                ..Chore::default()
+            })
+            .is_err()
+        );
+        let e = clean_event(Event {
+            name: "Spectacle".into(),
+            day: "2026-12-18".into(),
+            start: Some("9:5".into()),
+            end: Some("10:00".into()),
+            ..Event::default()
+        })
+        .ok()
+        .unwrap();
+        assert_eq!(e.start.as_deref(), Some("09:05"));
+        let e = clean_event(Event {
+            name: "Sortie".into(),
+            day: "2026-12-18".into(),
+            end: Some("10:00".into()),
+            ..Event::default()
+        })
+        .ok()
+        .unwrap();
+        assert_eq!(e.end, None);
+        assert!(
+            clean_event(Event {
+                name: "x".into(),
+                day: "18/12".into(),
+                ..Event::default()
+            })
+            .is_err()
+        );
+        assert!(
+            clean_event(Event {
+                name: "x".into(),
+                day: "2026-12-18".into(),
+                start: Some("25:00".into()),
+                ..Event::default()
+            })
+            .is_err()
+        );
+    }
+}
