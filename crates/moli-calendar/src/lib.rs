@@ -311,8 +311,14 @@ async fn refresh(
     let meta = match tokio::fs::metadata(path).await {
         Ok(meta) => meta,
         Err(e) => {
+            // An online calendar not fetched yet: no file until then.
+            let key = if calendar.online {
+                "pilotes.calendar.premiere_lecture"
+            } else {
+                "pilotes.calendar.fichier_absent"
+            };
             loaded.problem = Some(moli_i18n::tr!(
-                "pilotes.calendar.fichier_absent",
+                key,
                 nom = calendar.name,
                 fichier = calendar.file_name(),
                 erreur = e

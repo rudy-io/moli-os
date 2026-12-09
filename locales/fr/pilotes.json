@@ -1413,5 +1413,6 @@
   "pilotes.calendar.adresse_injoignable": "Calendrier « {nom} » : l'adresse en ligne ne répond pas ({erreur}) ; la dernière copie reste lue",
   "pilotes.host.frequence_processeur": "Vitesse du processeur",
   "pilotes.host.sous_tension": "Alimentation trop faible",
-  "pilotes.host.sous_tension_vue": "Alimentation trop faible depuis le démarrage"
+  "pilotes.host.sous_tension_vue": "Alimentation trop faible depuis le démarrage",
+  "pilotes.calendar.premiere_lecture": "Calendrier « {nom} » : première lecture en cours, ses événements arrivent dans la minute"
 }

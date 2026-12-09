@@ -81,7 +81,12 @@ pub(crate) async fn read_text(path: &Path, calendar: &CalendarConfig) -> Result<
     };
     let meta = tokio::fs::metadata(path)
         .await
-        .map_err(|e| problem("fichier_absent", e.to_string()))?;
+        // An online calendar not fetched yet (its address just given): no
+        // file is expected until then.
+        .map_err(|e| {
+            let key = if calendar.online { "premiere_lecture" } else { "fichier_absent" };
+            problem(key, e.to_string())
+        })?;
     if meta.len() > MAX_FILE {
         return Err(problem(
             "fichier_illisible",

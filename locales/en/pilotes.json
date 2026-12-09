@@ -1413,5 +1413,6 @@
   "pilotes.calendar.adresse_injoignable": "Calendar “{nom}”: the online address does not answer ({erreur}); the last copy is still read",
   "pilotes.host.frequence_processeur": "Processor speed",
   "pilotes.host.sous_tension": "Power supply too weak",
-  "pilotes.host.sous_tension_vue": "Power supply too weak since start-up"
+  "pilotes.host.sous_tension_vue": "Power supply too weak since start-up",
+  "pilotes.calendar.premiere_lecture": "Calendar “{nom}”: first read under way, its events arrive within the minute"
 }
