@@ -3,19 +3,16 @@
   "serveur.acces.a_la_maison": "refused from outside: do it from home",
   "serveur.limite.trop_de_demandes": "too many requests in a row: try again in a few seconds",
   "serveur.limite.trop_de_flux": "too many live streams open: close a tab or try again later",
-
   "serveur.pilote.absent": "no {pilote} driver in moli.toml",
   "serveur.cle.assistant_humain": "only a person (with the code) can give a key",
   "serveur.enregistrement.humain": "only a person (with the code) can switch the satellites’ recordings on and listen to them",
   "serveur.cle.tuya_humain": "only a person (with the code) can give keys",
   "serveur.cle.tuya_pilote_inconnu": "no tuya driver with that name",
   "serveur.cle.tuya_invalide": "these are not Tuya keys (letters and digits: the Access ID, then the 32-character Access Secret)",
-
   "serveur.machine.jeton_refuse": "token refused",
   "serveur.machine.foyer_seulement": "household only",
   "serveur.machine.sans_agent": "machine without a Moli agent",
   "serveur.machine.distance_humain": "only a person (with the house code) can open the PC remotely",
-
   "serveur.telephone.foyer_seulement": "only the household can pair a phone",
   "serveur.telephone.personne_seulement": "only a person of the house pairs a phone: enter the code first",
   "serveur.telephone.retrait_humain": "only a person (with the code) can remove a phone",
@@ -23,14 +20,12 @@
   "serveur.telephone.jeton_refuse": "unknown phone or token refused: pair the app again",
   "serveur.telephone.notice_titre": "New phone",
   "serveur.telephone.notice_appaire": "A phone ({id}) has just been paired from {by}: it will receive the house’s notifications. Name given: {name}",
-
   "serveur.appli.aucune": "no app version left on the house",
   "serveur.appli.connexion_access": "this sign-in step comes after Cloudflare Access, for a person of the house",
   "serveur.appli.lien_invalide": "invalid sign-in link: start signing in again from the app",
   "serveur.appli.code_refuse": "sign-in code unknown, already used or expired: start signing in again",
   "serveur.appli.connexion_faite": "Signed in. Back to the Moli app…",
   "serveur.appli.revenir": "Back to Moli",
-
   "serveur.plan.fichier_illisible": "plan.json: {error}",
   "serveur.plan.humain_arrange": "only a person (with the code) can rearrange the plan",
   "serveur.plan.humain_ajoute": "only a person (with the code) can add a plan",
@@ -58,7 +53,6 @@
   "serveur.plan.trop_d_appareils": "at most {max} devices per floor",
   "serveur.plan.etage_sans_taille": "“{name}”: a drawn floor needs a size (size, in cm)",
   "serveur.plan.placement_invalide": "invalid placement for {id}",
-
   "serveur.code.proprietaire_seul": "only the owner of the house (signed in through Cloudflare Access) can choose the code",
   "serveur.code.actuel_d_abord": "the current code first",
   "serveur.code.actuel_incorrect": "incorrect current code",
@@ -79,13 +73,11 @@
   "serveur.code.notice_suspendu_internet": "{max} wrong passwords or codes from the Internet in under an hour: signing in from the Internet is suspended for an hour. At home, the code still works.",
   "serveur.code.journal_installation": "first start: open the dashboard (http://<this machine’s address>:8790) and type this setup code",
   "serveur.session.humain_seulement": "only a person (with the code) can send this",
-
   "serveur.camera.piece_protegee": "protected room “{room}”: images are for a human session only",
   "serveur.impression.tableau_seulement": "printing: from the house’s dashboard only",
   "serveur.impression.type_manquant": "document type missing (content-type)",
   "serveur.impression.trop_lourde": "page too large (16 MB at most)",
   "serveur.impression.refusee": "the printer won’t accept the document",
-
   "serveur.systeme.brique.guard": "Guard",
   "serveur.systeme.brique.history": "History",
   "serveur.systeme.brique.energy": "Energy",
@@ -97,7 +89,6 @@
   "serveur.systeme.surface.atelier.quoi": "every device, for tinkering",
   "serveur.systeme.surface.mcp.quoi": "Claude, Codex… control it through tools",
   "serveur.systeme.surface.rest.quoi": "scripts and apps",
-
   "serveur.garde.piece_protegee": "protected room ({room})",
   "serveur.garde.appareil_protege": "protected device ({name})",
   "serveur.garde.sans_piece_connue": "device with no known room",
@@ -132,18 +123,15 @@
   "serveur.garde.changer_piece_humain": "only a human can change this device’s room ({why})",
   "serveur.garde.heure_invalide": "invalid time {heure}: {error}",
   "serveur.garde.fuseau_inconnu": "unknown time zone {fuseau}: {error}",
-
   "serveur.coffre.illisible": "vault unreadable: {error}",
   "serveur.coffre.cle_absente": "master key missing (MOLI_MASTER_KEY)",
   "serveur.coffre.nouvelle_cle": "new master key: keep a copy off this machine (backups don’t include it, and without it the vault can’t be read)",
-
   "serveur.config.depart_ecrite": "first start: starter configuration written",
   "serveur.config.depart_non_ecrite": "starter configuration not written: default settings, in memory",
   "serveur.fuseau.section": "{section} timezone: per-section setting accepted but deprecated; write it once for the whole house, in [server]: timezone = \"{zone}\"",
   "serveur.fuseau.systeme": "no time zone written: the system's is used ({zone}). Write it in [server] timezone so it no longer depends on the machine",
   "serveur.fuseau.systeme_utc": "no time zone written, and the system says {zone}: in a container this is almost never the house's. Automations, energy days and quiet hours follow that clock: write [server] timezone",
   "serveur.fuseau.inconnu": "no time zone written, and the system gives none: UTC is used. Write [server] timezone (e.g. \"Europe/Paris\")",
-
   "serveur.energie.lecture_seule": "read-only",
   "serveur.energie.appareil": "Energy",
   "serveur.energie.modele": "Meters",
@@ -174,7 +162,6 @@
   "serveur.energie.point.month_production_kwh": "Solar production this month",
   "serveur.energie.point.month_self_consumption_rate": "Self-consumption this month",
   "serveur.demo.reserve": "not in the demo: this change would stay for the next visitors",
-
   "serveur.personnes.mot_de_passe_court": "a password of {min} characters at least",
   "serveur.personnes.trop": "too many people in the house",
   "serveur.personnes.zones_trop": "too many zones",
@@ -213,5 +200,8 @@
   "serveur.briques.enregistrement_impossible": "Unable to save the brick choice.",
 
   "serveur.calendrier.inconnu": "this online calendar is not declared in the configuration",
-  "serveur.calendrier.adresse_invalide": "the address must start with https://, http:// or webcal://"
+  "serveur.calendrier.adresse_invalide": "the address must start with https://, http:// or webcal://",
+  "serveur.personnes.photo_absente": "No photo for this person",
+  "serveur.personnes.photo_interdite": "Only an owner, or the person themself, changes their photo",
+  "serveur.personnes.photo_invalide": "A JPEG, PNG or WebP photo of 600 kB at most"
 }

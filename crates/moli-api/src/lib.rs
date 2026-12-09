@@ -36,6 +36,7 @@ mod overkiz;
 mod pantry;
 mod people;
 mod people_api;
+mod photos;
 mod whereabouts;
 
 pub use whereabouts::INSTANCE as PEOPLE_INSTANCE;
@@ -302,6 +303,13 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
         .route(
             "/api/people/{id}",
             put(people_api::update).delete(people_api::remove),
+        )
+        .route(
+            "/api/people/{id}/photo",
+            get(photos::get)
+                .put(photos::put)
+                .delete(photos::delete)
+                .layer(DefaultBodyLimit::max(photos::MAX)),
         )
         .route("/api/people/{id}/invite", post(people_api::invite))
         .route("/api/people/{id}/password", put(people_api::password))

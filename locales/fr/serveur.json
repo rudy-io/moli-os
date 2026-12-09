@@ -3,19 +3,16 @@
   "serveur.acces.a_la_maison": "refusé depuis l'extérieur : à faire depuis la maison",
   "serveur.limite.trop_de_demandes": "trop de demandes à la suite : réessaie dans quelques secondes",
   "serveur.limite.trop_de_flux": "trop de flux en direct ouverts : ferme un onglet ou réessaie plus tard",
-
   "serveur.pilote.absent": "pas de pilote {pilote} dans moli.toml",
   "serveur.cle.assistant_humain": "seule une personne (code) donne une clé",
   "serveur.enregistrement.humain": "seule une personne (code) allume les enregistrements des boîtiers et les écoute",
   "serveur.cle.tuya_humain": "seule une personne (code) donne des clés",
   "serveur.cle.tuya_pilote_inconnu": "pas de pilote tuya de ce nom",
   "serveur.cle.tuya_invalide": "ce ne sont pas des clés Tuya (lettres et chiffres : Access ID, puis Access Secret de 32 caractères)",
-
   "serveur.machine.jeton_refuse": "jeton refusé",
   "serveur.machine.foyer_seulement": "réservé au foyer",
   "serveur.machine.sans_agent": "machine sans agent Moli",
   "serveur.machine.distance_humain": "seule une personne (code PIN) ouvre le PC à distance",
-
   "serveur.telephone.foyer_seulement": "seul le foyer appaire un téléphone",
   "serveur.telephone.personne_seulement": "seule une personne de la maison appaire un téléphone : entrer le code d'abord",
   "serveur.telephone.retrait_humain": "seule une personne (code) retire un téléphone",
@@ -23,14 +20,12 @@
   "serveur.telephone.jeton_refuse": "téléphone inconnu ou jeton refusé : réappairer l'appli",
   "serveur.telephone.notice_titre": "Nouveau téléphone",
   "serveur.telephone.notice_appaire": "Un téléphone ({id}) vient d'être appairé depuis {by} : il recevra les notifications de la maison. Nom donné : {name}",
-
   "serveur.appli.aucune": "aucune version de l'appli déposée sur la maison",
   "serveur.appli.connexion_access": "ce passage de connexion se fait après Cloudflare Access, par une personne de la maison",
   "serveur.appli.lien_invalide": "lien de connexion invalide : relancer la connexion depuis l'appli",
   "serveur.appli.code_refuse": "code de connexion inconnu, déjà utilisé ou expiré : relancer la connexion",
   "serveur.appli.connexion_faite": "Connexion faite. Retour dans l'appli Moli…",
   "serveur.appli.revenir": "Revenir dans Moli",
-
   "serveur.plan.fichier_illisible": "plan.json : {error}",
   "serveur.plan.humain_arrange": "seule une personne (code) arrange le plan",
   "serveur.plan.humain_ajoute": "seule une personne (code) ajoute un plan",
@@ -58,7 +53,6 @@
   "serveur.plan.trop_d_appareils": "{max} appareils au plus par étage",
   "serveur.plan.etage_sans_taille": "« {name} » : un étage dessiné a une taille (size, en cm)",
   "serveur.plan.placement_invalide": "placement invalide pour {id}",
-
   "serveur.code.proprietaire_seul": "seul le propriétaire de la maison (connecté par Cloudflare Access) choisit le code",
   "serveur.code.actuel_d_abord": "le code actuel d'abord",
   "serveur.code.actuel_incorrect": "code actuel incorrect",
@@ -79,13 +73,11 @@
   "serveur.code.notice_suspendu_internet": "{max} mots de passe ou codes faux depuis Internet en moins d'une heure : la connexion depuis Internet est suspendue une heure. À la maison, le code marche toujours.",
   "serveur.code.journal_installation": "première mise en route : ouvrez le tableau de bord (http://<adresse de cette machine>:8790) et tapez ce code d'installation",
   "serveur.session.humain_seulement": "seule une personne (code) envoie ceci",
-
   "serveur.camera.piece_protegee": "pièce protégée « {room} » : image réservée à une session humaine",
   "serveur.impression.tableau_seulement": "imprimer : depuis le tableau de bord de la maison seulement",
   "serveur.impression.type_manquant": "type du document manquant (content-type)",
   "serveur.impression.trop_lourde": "page trop lourde (16 Mo au plus)",
   "serveur.impression.refusee": "l'imprimante ne prend pas le document",
-
   "serveur.systeme.brique.guard": "Garde",
   "serveur.systeme.brique.history": "Historique",
   "serveur.systeme.brique.energy": "Énergie",
@@ -97,7 +89,6 @@
   "serveur.systeme.surface.atelier.quoi": "tous les appareils, pour bricoler",
   "serveur.systeme.surface.mcp.quoi": "Claude, Codex… pilotent par outils",
   "serveur.systeme.surface.rest.quoi": "scripts et applications",
-
   "serveur.garde.piece_protegee": "pièce protégée ({room})",
   "serveur.garde.appareil_protege": "appareil protégé ({name})",
   "serveur.garde.sans_piece_connue": "appareil sans pièce connue",
@@ -132,18 +123,15 @@
   "serveur.garde.changer_piece_humain": "seul un humain peut changer la pièce de cet appareil ({why})",
   "serveur.garde.heure_invalide": "heure invalide {heure} : {error}",
   "serveur.garde.fuseau_inconnu": "fuseau inconnu {fuseau} : {error}",
-
   "serveur.coffre.illisible": "coffre de secrets illisible : {error}",
   "serveur.coffre.cle_absente": "clé maître absente (MOLI_MASTER_KEY)",
   "serveur.coffre.nouvelle_cle": "nouvelle clé maître : gardez-en une copie hors de cette machine (les sauvegardes ne la contiennent pas, et sans elle le coffre est illisible)",
-
   "serveur.config.depart_ecrite": "première mise en route : configuration de départ écrite",
   "serveur.config.depart_non_ecrite": "configuration de départ non écrite : réglages par défaut, en mémoire",
   "serveur.fuseau.section": "{section} timezone : réglage par section accepté mais déprécié ; écris-le une fois pour toute la maison, dans [server] : timezone = \"{zone}\"",
   "serveur.fuseau.systeme": "aucun fuseau écrit : celui du système est pris ({zone}). Écris-le dans [server] timezone pour qu'il ne dépende plus de la machine",
   "serveur.fuseau.systeme_utc": "aucun fuseau écrit, et le système dit {zone} : dans un conteneur, ce n'est presque jamais celui de la maison. Les automatismes, les jours d'énergie et les heures calmes suivent cette heure-là : écris [server] timezone",
   "serveur.fuseau.inconnu": "aucun fuseau écrit, et le système n'en donne aucun : UTC est utilisé. Écris [server] timezone (par exemple \"Europe/Paris\")",
-
   "serveur.energie.lecture_seule": "lecture seule",
   "serveur.energie.appareil": "Énergie",
   "serveur.energie.modele": "Compteurs",
@@ -174,7 +162,6 @@
   "serveur.energie.point.month_production_kwh": "Production solaire du mois",
   "serveur.energie.point.month_self_consumption_rate": "Autoconsommation du mois",
   "serveur.demo.reserve": "pas dans la démo : ce changement resterait pour les visiteurs suivants",
-
   "serveur.personnes.mot_de_passe_court": "un mot de passe de {min} caractères au moins",
   "serveur.personnes.trop": "trop de personnes dans la maison",
   "serveur.personnes.zones_trop": "trop de zones",
@@ -213,5 +200,8 @@
   "serveur.briques.enregistrement_impossible": "Impossible d’enregistrer le choix de la brique.",
 
   "serveur.calendrier.inconnu": "ce calendrier en ligne n'est pas déclaré dans la configuration",
-  "serveur.calendrier.adresse_invalide": "l'adresse doit commencer par https://, http:// ou webcal://"
+  "serveur.calendrier.adresse_invalide": "l'adresse doit commencer par https://, http:// ou webcal://",
+  "serveur.personnes.photo_absente": "Pas de photo pour cette personne",
+  "serveur.personnes.photo_interdite": "Seul un propriétaire, ou la personne elle-même, change sa photo",
+  "serveur.personnes.photo_invalide": "Une photo JPEG, PNG ou WebP de 600 Ko au plus"
 }

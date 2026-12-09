@@ -5,8 +5,9 @@
   import { weatherOf } from '../lib/icons.js';
   import { sky, watchSky, days as forecastDays } from '../lib/sky.svelte.js';
   import { calendarPresent } from '../lib/calendars.js';
-  import { VIEWS, dayOf, dateOf, addDays, monday, span, step, legend, byDay, holidaysOf, daysOf, waiting, readHiddenCalendars, firstOfMonth, timed, lanes, hoursShown, people } from '../lib/agenda.js';
+  import { VIEWS, dayOf, dateOf, addDays, monday, span, step, legend, byDay, holidaysOf, daysOf, waiting, readHiddenCalendars, firstOfMonth, timed, lanes, hoursShown, people, stripes } from '../lib/agenda.js';
   import Icon from '../ui/Icon.svelte';
+  import { people as household, loadPeople, photoByName } from '../lib/people.svelte.js';
 
   /** « Calendrier »: the family's days, read from across the room (the
    *  wall's page). It fills the screen, never scrolls. The week and the day
@@ -52,9 +53,10 @@
     const seen = new Map();
     for (const day of shownDays) {
       for (const e of perDay.get(day) ?? []) {
-        const key = `${e.instance}:${e.calendar}`;
-        if (!seen.has(key)) seen.set(key, new Set());
-        seen.get(key).add(e.key);
+        for (const key of e.calendars) {
+          if (!seen.has(key)) seen.set(key, new Set());
+          seen.get(key).add(e.key);
+        }
       }
     }
     const byCalendar = new Map([...seen].map(([k, s]) => [k, s.size]));
@@ -94,6 +96,8 @@
   let touched = Date.now();
   onMount(() => {
     const stop = watchSky();
+    // The people's photos, for their chips (their initial until then).
+    if (!household.loaded) loadPeople();
     const tick = setInterval(() => {
       const before = dayOf(now);
       now = new Date();
@@ -171,6 +175,10 @@
   }
 
   const initial = (name) => (name ?? '?').trim().charAt(0).toUpperCase();
+  const photo = (name) => (household.loaded ? photoByName(name) : null);
+  // Several people's event: their colours in bands (`strength` as a lone
+  // event's tint), else the event's own colour from the stylesheet.
+  const bands = (e, strength) => (e.colors?.length > 1 ? stripes(e.colors, e.over ? 11 : strength) : null);
 
   // The schedule's columns: the week's days, or the day's people. Along
   // the top, what lasts all day (or goes on from the day before, so a
@@ -190,7 +198,8 @@
     return persons
       .filter((p) => !isOff(p))
       .map((p) => {
-        const own = list.filter((e) => p.keys.includes(`${e.instance}:${e.calendar}`));
+        // A shared event shows in each of its people's columns.
+        const own = list.filter((e) => e.calendars.some((k) => p.keys.includes(k)));
         return { ...p, today: anchor === today, past: anchor < today, band: band(own), events: placed(own) };
       })
       .filter((c) => c.band.length || c.events.length);
@@ -241,7 +250,7 @@
       {#each persons as c (c.key)}
         <li>
           <button class:off={isOff(c)} style:--c={c.color} onclick={() => toggle(c)} aria-pressed={!isOff(c)}>
-            <span class="who" aria-hidden="true">{initial(c.name)}</span>
+            <span class="who" aria-hidden="true">{#if photo(c.name)}<img src={photo(c.name)} alt="" />{:else}{initial(c.name)}{/if}</span>
             <span class="pname">{c.name}</span>
             <span class="pcount num">{counts.get(c.key) ?? 0}</span>
           </button>
@@ -285,7 +294,7 @@
                 {/if}
                 {#if holidays.get(c.day)}<span class="hol">{holidays.get(c.day)}</span>{/if}
               {:else}
-                <span class="person" style:--c={c.color}><span class="who">{initial(c.name)}</span>{c.name}</span>
+                <span class="person" style:--c={c.color}><span class="who">{#if photo(c.name)}<img src={photo(c.name)} alt="" />{:else}{initial(c.name)}{/if}</span>{c.name}</span>
               {/if}
             </div>
           {/each}
@@ -294,7 +303,7 @@
             {#each columns as c (c.key)}
               <div class="bandcell" class:past={view === 'semaine' && c.past}>
                 {#each c.band as e (e.key)}
-                  <button class="ev pill" class:over={e.over} style:--c={e.color} onclick={() => (open = e)}>
+                  <button class="ev pill" class:over={e.over} style:--c={e.color} style:background={bands(e, 42)} onclick={() => (open = e)}>
                     <span class="name">{e.name}</span>
                     {#if e.continues && e.endHour}<span class="hour num">{hours(e)}</span>{/if}
                   </button>
@@ -320,6 +329,8 @@
                       class:tight={view === 'semaine' && e.lanes > 2}
                       class:marked={view === 'semaine' && e.lanes === 1}
                       style:--c={e.color}
+                      style:background={bands(e, 24)}
+                      style:--n-people={e.people.length}
                       style:top={at(e.from)}
                       style:height={`calc(${at(e.to)} - ${at(e.from)} - 3px)`}
                       style:left={`calc(${(e.lane / e.lanes) * 100}% + 3px)`}
@@ -329,7 +340,9 @@
                       <span class="name">{e.name}</span>
                       <span class="hour num">{hours(e)}</span>
                       {#if e.location && view === 'jour'}<span class="place">{e.location}</span>{/if}
-                      {#if view === 'semaine' && e.lanes === 1}<span class="who tiny" aria-hidden="true">{initial(e.calendarName)}</span>{/if}
+                      {#if e.people.length > 1}
+                        <span class="whos" aria-hidden="true">{#each e.people as name, i (name)}<span class="who tiny" style:--c={e.colors[i]}>{#if photo(name)}<img src={photo(name)} alt="" />{:else}{initial(name)}{/if}</span>{/each}</span>
+                      {:else if view === 'semaine' && e.lanes === 1}<span class="who tiny" aria-hidden="true">{#if photo(e.person)}<img src={photo(e.person)} alt="" />{:else}{initial(e.person ?? e.calendarName)}{/if}</span>{/if}
                     </button>
                   {/each}
                   {#if c.today && nowShown}
@@ -368,7 +381,7 @@
             {#if list.length > MAX_IN_CELL}<span class="plus num">+{list.length - MAX_IN_CELL}</span>{/if}
           </span>
           {#each list.slice(0, MAX_IN_CELL) as e (e.key)}
-            <span class="mini" class:allday={e.allDay} style:--c={e.color}>
+            <span class="mini" class:allday={e.allDay} style:--c={e.color} style:background={bands(e, e.allDay ? 42 : 24)}>
               {#if !e.allDay}<span class="num">{e.hour}</span>{/if}
               <span class="name">{e.name}</span>
             </span>
@@ -385,12 +398,12 @@
   <button class="scrim" aria-label={t('calendrier.fermer')} onclick={() => (open = null)}></button>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="cal-event" style:--c={open.color}>
     <div class="sheethead">
-      <span class="who big" aria-hidden="true">{initial(open.calendarName)}</span>
+      {#each open.people.length > 1 ? open.people : [open.person ?? open.calendarName] as name, i (name)}<span class="who big" style:--c={open.colors[i] ?? open.color} aria-hidden="true">{#if photo(name)}<img src={photo(name)} alt="" />{:else}{initial(name)}{/if}</span>{/each}
       <h2 id="cal-event">{open.name}</h2>
     </div>
     <p class="when"><Icon name="clock" size={20} />{when(open)}</p>
     {#if open.location}<p class="when"><Icon name="map" size={20} />{open.location}</p>{/if}
-    <p class="when"><Icon name="calendar" size={20} />{open.calendarName}</p>
+    <p class="when"><Icon name="calendar" size={20} />{open.people.length > 1 ? open.people.join(', ') : open.calendarName}</p>
     <button class="close" onclick={() => (open = null)}>{t('calendrier.fermer')}</button>
   </div>
 {/if}
@@ -609,6 +622,27 @@
     font-size: 15px;
     font-weight: 750;
     line-height: 1;
+  }
+
+  .who img {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+
+  /* Everyone of a shared event, side by side on its corner. */
+  .whos {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    display: flex;
+  }
+
+  .slot .whos .who.tiny {
+    position: static;
+    margin-left: -5px;
+    box-shadow: 0 0 0 2px var(--surface);
   }
 
   .people .who {
@@ -944,6 +978,10 @@
     width: 22px;
     height: 22px;
     font-size: 12px;
+  }
+
+  .slot:has(.whos) .name {
+    padding-right: calc(17px * var(--n-people, 2) + 8px);
   }
 
   .slot.marked .name {

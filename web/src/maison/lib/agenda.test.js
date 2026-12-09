@@ -105,3 +105,23 @@ test('one person, several calendars: one chip, one colour', async () => {
   assert.deepEqual(shown.map((c) => c.color), ['#2f7dd1', '#2f7dd1', PALETTE[2]]);
   assert.deepEqual(people(shown).map((p) => [p.name, p.keys]), [['Alex', ['a:perso', 'a:pro']], ['Famille', ['a:famille']]]);
 });
+
+test("one event in several people's calendars shows once, with everyone's colour", async () => {
+  const { byDay, stripes } = await import('./agenda.js');
+  const data = {
+    calendars: [
+      { instance: 'a', id: 'p1', name: 'Alex', person: 'Alex', color: '#111111' },
+      { instance: 'a', id: 'p2', name: 'Sam', person: 'Sam', color: '#222222' },
+    ],
+    events: [
+      { instance: 'a', calendar: 'p1', name: 'Spectacle ', all_day: false, start: '2026-12-09T18:00', end: '2026-12-09T19:00' },
+      { instance: 'a', calendar: 'p2', name: 'spectacle', all_day: false, start: '2026-12-09T18:00', end: '2026-12-09T19:00' },
+      { instance: 'a', calendar: 'p2', name: 'Spectacle', all_day: false, start: '2026-12-09T20:00', end: '2026-12-09T21:00' },
+    ],
+  };
+  const day = byDay(data, ['2026-12-09']).get('2026-12-09');
+  assert.equal(day.length, 2);
+  assert.deepEqual([day[0].people, day[0].colors, day[0].calendars], [['Alex', 'Sam'], ['#111111', '#222222'], ['a:p1', 'a:p2']]);
+  assert.deepEqual(day[1].people, ['Sam']);
+  assert.match(stripes(['#111111', '#222222']), /repeating-linear-gradient\(135deg, .*#111111.* 0px 14px, .*#222222.* 14px 28px\)/);
+});

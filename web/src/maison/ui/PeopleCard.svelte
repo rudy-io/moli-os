@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { hub, home } from '../lib/home.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
-  import { people, loadPeople, savePerson, removePerson, invite, setPassword, assignPhone, signOut, whereabouts, colorOf, ROLES } from '../lib/people.svelte.js';
+  import { people, loadPeople, savePerson, removePerson, invite, setPassword, assignPhone, signOut, whereabouts, colorOf, ROLES, photoUrl, setPhoto, removePhoto } from '../lib/people.svelte.js';
   import Icon from './Icon.svelte';
   import Login from './Login.svelte';
 
@@ -90,6 +90,41 @@
     }
   }
 
+  // An owner changes anyone's photo; a person their own.
+  const mayPhoto = (p) => people.owner || people.me?.id === p.id;
+  let picking = $state(null); // the person whose photo is being chosen
+  let picker;
+
+  function choosePhoto(p) {
+    picking = p.id;
+    picker.value = '';
+    picker.click();
+  }
+
+  async function photoChosen() {
+    const file = picker.files?.[0];
+    if (!file || !picking) return;
+    message = '';
+    busy = true;
+    try {
+      await setPhoto(picking, file);
+    } catch (err) {
+      message = err.message;
+    } finally {
+      busy = false;
+      picking = null;
+    }
+  }
+
+  async function dropPhoto(p) {
+    message = '';
+    try {
+      await removePhoto(p.id);
+    } catch (err) {
+      message = err.message;
+    }
+  }
+
   const phonesOf = (id) => people.phones.filter((ph) => ph.person === id);
   const unassigned = $derived(people.phones.filter((ph) => !ph.person));
   const date = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
@@ -123,10 +158,19 @@
   {#if people.error}<p class="error">{people.error}</p>{/if}
   {#if message}<p class="error" role="alert">{message}</p>{/if}
 
+  <input class="picker" type="file" accept="image/*" bind:this={picker} onchange={photoChosen} hidden />
+
   <ul class="list">
     {#each people.list as p (p.id)}
       <li>
-        <span class="dot" style:background={colorOf(p)}>{p.name.slice(0, 1).toUpperCase()}</span>
+        {#if mayPhoto(p)}
+          <button class="dot" class:busy={busy && picking === p.id} style:background={colorOf(p)} onclick={() => choosePhoto(p)} aria-label={t('personnes.photo.choisir', { name: p.name })} title={t('personnes.photo.choisir', { name: p.name })}>
+            {#if photoUrl(p)}<img src={photoUrl(p)} alt="" />{:else}{p.name.slice(0, 1).toUpperCase()}{/if}
+            <span class="cam" aria-hidden="true"><Icon name="camera" size={12} /></span>
+          </button>
+        {:else}
+          <span class="dot" style:background={colorOf(p)}>{#if photoUrl(p)}<img src={photoUrl(p)} alt="" />{:else}{p.name.slice(0, 1).toUpperCase()}{/if}</span>
+        {/if}
         <div class="who">
           <b>{p.name}</b>
           <span class="muted">
@@ -141,6 +185,7 @@
           <div class="actions">
             <button class="ghost small" onclick={() => sendInvite(p)}>{p.has_password ? t('personnes.carte.reinviter') : t('personnes.carte.inviter')}</button>
             <button class="ghost small" onclick={() => edit(p)}>{t('personnes.carte.modifier')}</button>
+            {#if p.photo}<button class="ghost small" onclick={() => dropPhoto(p)}>{t('personnes.photo.retirer')}</button>{/if}
             <button class="ghost small danger" onclick={() => remove(p)} aria-label={t('personnes.carte.retirer')}><Icon name="trash" size={16} /></button>
           </div>
         {/if}
@@ -280,14 +325,48 @@
   }
 
   .dot {
+    position: relative;
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
     border-radius: 50%;
     color: #fff;
+    font: inherit;
     font-weight: 750;
     flex: none;
+  }
+
+  button.dot {
+    cursor: pointer;
+  }
+
+  .dot img {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+
+  .dot.busy {
+    opacity: 0.5;
+  }
+
+  /* Says the circle takes a photo. */
+  .dot .cam {
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--ink-2);
+    box-shadow: 0 0 0 1px var(--line);
   }
 
   .who {

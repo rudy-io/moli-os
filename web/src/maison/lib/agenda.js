@@ -146,6 +146,7 @@ export function byDay(data, days, hidden = new Set(), now = '') {
         key: `${calendar.key}:${event.start}:${event.name}`,
         color: calendar.color,
         calendarName: calendar.name,
+        person: calendar.person,
         // Begun another day: shown as running all day long.
         allDay: event.all_day || !starts,
         hour: starts ? event.start.slice(11, 16) : null,
@@ -155,10 +156,47 @@ export function byDay(data, days, hidden = new Set(), now = '') {
       });
     }
   }
+  for (const [day, list] of out) out.set(day, shared(list));
   for (const list of out.values()) {
     list.sort((a, b) => Number(b.allDay) - Number(a.allDay) || (a.hour ?? '').localeCompare(b.hour ?? '') || a.name.localeCompare(b.name));
   }
   return out;
+}
+
+/** A name as people read it: same words whatever the case and spaces. */
+const sameName = (name) => String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** One event in several people's calendars (an outing invited to both
+ *  parents…): shown once, with everyone's colour. Same name, same start,
+ *  same end; each keeps `calendars` (their keys), `people` and `colors`. */
+export function shared(list) {
+  const out = [];
+  const seen = new Map();
+  for (const e of list) {
+    const calendarKey = `${e.instance}:${e.calendar}`;
+    const id = `${sameName(e.name)}|${e.start}|${e.end}|${e.allDay}`;
+    const first = seen.get(id);
+    if (first) {
+      if (!first.calendars.includes(calendarKey)) first.calendars.push(calendarKey);
+      if (e.person && !first.people.includes(e.person)) {
+        first.people.push(e.person);
+        first.colors.push(e.color);
+      }
+      continue;
+    }
+    const kept = { ...e, calendars: [calendarKey], people: e.person ? [e.person] : [], colors: [e.color] };
+    seen.set(id, kept);
+    out.push(kept);
+  }
+  return out;
+}
+
+/** The background of an event shared by several people: their colours in
+ *  diagonal bands, softened like a lone event's (`strength`, in %). */
+export function stripes(colors, strength = 24) {
+  const width = 14;
+  const bands = colors.map((c, i) => `color-mix(in srgb, ${c} ${strength}%, var(--surface)) ${i * width}px ${(i + 1) * width}px`);
+  return `repeating-linear-gradient(135deg, ${bands.join(', ')})`;
 }
 
 /** The public holiday of each day: `Map(day → name)`. */

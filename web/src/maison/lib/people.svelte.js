@@ -50,6 +50,46 @@ export async function removePerson(id) {
   await loadPeople();
 }
 
+/** A person's photo (an address that changes with it), or null. */
+export const photoUrl = (p) => (p?.photo ? `/api/people/${encodeURIComponent(p.id)}/photo?v=${p.photo}` : null);
+
+/** A name as people write it: no case, no accents, no extra spaces. */
+const plain = (name) => String(name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+/** The photo of the person of that name (a calendar names its person). */
+export function photoByName(name) {
+  const key = plain(name);
+  return photoUrl(people.list.find((p) => plain(p.name) === key));
+}
+
+/** A picture made a small square (its middle), as a JPEG: a phone photo of
+ *  several megabytes becomes about 50 kB. */
+async function square(file, size = 512) {
+  const image = await createImageBitmap(file);
+  const side = Math.min(image.width, image.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = Math.min(size, side);
+  canvas.getContext('2d').drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
+  image.close?.();
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(t('personnes.photo.illisible')))), 'image/jpeg', 0.86));
+}
+
+export async function setPhoto(id, file) {
+  const body = await square(file).catch(() => {
+    throw new Error(t('personnes.photo.illisible'));
+  });
+  const res = await fetch(`/api/people/${encodeURIComponent(id)}/photo`, { method: 'PUT', headers: { 'content-type': 'image/jpeg', 'x-moli-origin': 'ui' }, body });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error ?? t('personnes.erreur', { status: res.status }));
+  await loadPeople();
+}
+
+export async function removePhoto(id) {
+  const res = await fetch(`/api/people/${encodeURIComponent(id)}/photo`, { method: 'DELETE', headers: { 'x-moli-origin': 'ui' } });
+  if (!res.ok) throw new Error(t('personnes.erreur', { status: res.status }));
+  await loadPeople();
+}
+
 /** `{code, expires}`: shown once, to give to the person. */
 export const invite = (id) => call('POST', `/api/people/${encodeURIComponent(id)}/invite`);
 
