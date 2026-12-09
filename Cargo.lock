@@ -2654,6 +2654,7 @@ dependencies = [
  "moli-net",
  "moli-runtime",
  "ring",
+ "rumqttc",
  "serde",
  "serde_json",
  "tokio",

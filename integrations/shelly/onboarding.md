@@ -7,8 +7,18 @@
    Nommer les sorties dans l'application Shelly, ou plus tard dans Moli (étiquettes).
 3. Mot de passe (conseillé une fois l'installation finie) : le poser dans l'application
    Shelly, puis le ranger par un tube : `moli-os secrets set <instance> password`.
+   **Shelly sur pile** (Flood Gen4…) : il dort, Moli l'écoute sur le broker MQTT de la maison.
+   Dans sa page web (le réveiller d'un appui pour l'ouvrir) ou l'application : MQTT activé,
+   serveur `<broker>:1883`, un compte du broker à lui (qui n'écrit que sous son préfixe),
+   « RPC status notifications over MQTT » coché. L'instance Moli n'a pas de `host` mais
+   `mqtt = { host = "<broker>", topic_prefix = "shellyfloodg4-<mac>", username = "<compte de Moli>", name = "Fuite pompe" }`,
+   et le mot de passe du compte de Moli : `moli-os secrets set <instance> mqtt_password`.
+   Ses appareils apparaissent à son premier réveil : un appui sur son bouton après le
+   redémarrage de Moli.
 4. `moli-os check-config`, redémarrer Moli.
-5. Tester, humain présent : lire la puissance d'une sortie et du compteur, puis couper et
+5. Détecteur de fuite : un linge humide sur la sonde, `water_leak` passe à vrai dans la seconde
+   puis revient à faux ; poser alors les alertes « fuite » et « muet » (disponibilité).
+6. Tester, humain présent : lire la puissance d'une sortie et du compteur, puis couper et
    remettre une sortie **neutre** (jamais une charge dont on ne connaît pas l'effet : un
    chauffe-eau sur contacteur, une pompe). Une pince d'arrivée générale doit donner une
    puissance positive quand la maison soutire, négative quand elle injecte : sinon, la
