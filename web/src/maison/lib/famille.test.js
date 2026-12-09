@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { weekday, choresOf, stepsOf, countdowns, asAgenda, ingredientsOf, momentOf } from './famille.js';
+import { weekday, choresOf, stepsOf, countdowns, asAgenda, ingredientsOf, momentOf, schedulesOn, holidayOn } from './famille.js';
 
 const book = {
   chores: [
@@ -57,4 +57,25 @@ test('the family\'s own events go in their people\'s calendars', () => {
     ['famille', '2026-12-20T10:00', '2026-12-20T11:30', false],
   ]);
   assert.equal(got[0].moli, 'x');
+});
+
+test('a schedule: its weekdays, the first Wednesday of the month, never on holidays', () => {
+  const b = {
+    schedules: [
+      { id: 'c', name: 'Crèche', person: 'Sam', start: '08:30', end: '17:00', days: [1, 2, 4, 5], monthly: [{ weekday: 3, nth: 1 }], school: false, off: ['2027-01-11'], changed: { '2027-01-12': { start: '08:30', end: '12:00' } } },
+      { id: 'e', name: 'École', person: 'Alex', start: '08:45', end: '16:30', days: [1, 2, 4, 5], monthly: [{ weekday: 5, nth: -1 }], school: true, off: [], changed: {} },
+    ],
+  };
+  const holidays = [{ name: 'Vacances de Noël', from: '2026-12-19', until: '2027-01-04' }];
+  const names = (day, closed) => schedulesOn(b, day, holidays, closed).map((s) => `${s.name} ${s.start}-${s.end}`);
+  // Wednesday 6 January 2027: the first of the month (school holidays over).
+  assert.deepEqual(names('2027-01-06'), ['Crèche 08:30-17:00']);
+  assert.deepEqual(names('2027-01-13'), []); // the second Wednesday
+  assert.deepEqual(names('2027-01-08'), ['École 08:45-16:30', 'Crèche 08:30-17:00']);
+  assert.deepEqual(names('2027-01-11'), ['École 08:45-16:30']); // a day off
+  assert.deepEqual(names('2027-01-12'), ['École 08:45-16:30', 'Crèche 08:30-12:00']); // other hours
+  assert.deepEqual(names('2026-12-21'), ['Crèche 08:30-17:00']); // school holidays
+  assert.deepEqual(names('2026-12-21', new Set(['2026-12-21'])), []); // a public holiday
+  assert.equal(holidayOn(holidays, '2027-01-03'), 'Vacances de Noël');
+  assert.equal(holidayOn(holidays, '2027-01-04'), null);
 });

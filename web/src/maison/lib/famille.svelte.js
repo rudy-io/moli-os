@@ -3,7 +3,7 @@
 // and the calendar.
 import { t } from '../../lib/i18n.svelte.js';
 
-export const famille = $state({ loaded: false, book: null, error: '' });
+export const famille = $state({ loaded: false, book: null, error: '', holidays: [], zone: '' });
 
 const headers = { 'content-type': 'application/json', 'x-moli-origin': 'ui' };
 
@@ -64,4 +64,22 @@ export async function readDocument(files, people) {
   const photos = await Promise.all([...files].slice(0, 3).map((f) => jpeg(f)));
   const read = await call('POST', '/api/famille/lire', { photos, people });
   return read.events ?? [];
+}
+
+/** The school holidays of the family's zone (read again by the server once
+ *  a day): `[{name, from, until}]`. */
+export async function loadHolidays() {
+  try {
+    const read = await call('GET', '/api/famille/vacances');
+    famille.holidays = read.holidays ?? [];
+    famille.zone = read.zone ?? '';
+  } catch {
+    // Without them, a school's schedule shows in the holidays too.
+  }
+}
+
+/** The school holidays' zone: `A`, `B`, `C`, or '' for none. */
+export async function saveZone(zone) {
+  await change('PUT', '/api/famille/zone', { zone });
+  await loadHolidays();
 }

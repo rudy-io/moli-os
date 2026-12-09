@@ -61,6 +61,54 @@ pub(crate) struct Book {
     /// The photos of the calendar's people who have no account (a child),
     /// by their name made plain (`alex`) → when it changed (ms).
     pub photos: BTreeMap<String, u64>,
+    /// When each child is away: the nursery, school, a club, week after week.
+    pub schedules: Vec<Schedule>,
+    /// The school holidays' zone (`A`, `B`, `C`; empty: none), whose holidays
+    /// a schedule marked `school` skips.
+    pub school_zone: String,
+}
+
+/// A time a person is somewhere, again and again: the days of the week, and
+/// some days of the month (« the first Wednesday »). Public holidays never
+/// have it; school holidays neither when it is `school`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Schedule {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub person: String,
+    /// `HH:MM`.
+    pub start: String,
+    pub end: String,
+    /// 1 (Monday) to 7, every week.
+    pub days: Vec<u8>,
+    /// Days of the month besides.
+    pub monthly: Vec<Monthly>,
+    /// Not during the school holidays.
+    pub school: bool,
+    /// First and last day (`YYYY-MM-DD`), if it has them.
+    pub from: Option<String>,
+    pub until: Option<String>,
+    /// Days it does not happen (an outing, an illness).
+    pub off: Vec<String>,
+    /// Days it happens at other hours.
+    pub changed: BTreeMap<String, Hours>,
+}
+
+/// « The `nth` `weekday` of the month »: `nth` 1 to 4, or -1 for the last.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Monthly {
+    pub weekday: u8,
+    pub nth: i8,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Hours {
+    pub start: String,
+    pub end: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -193,6 +241,8 @@ impl Book {
 
 pub(crate) struct Family {
     path: Option<PathBuf>,
+    /// The school holidays read last: (zone, when (ms), the holidays).
+    holidays: tokio::sync::Mutex<Option<(String, u64, Vec<Holidays>)>>,
     /// `photos-famille/<who>` beside the book.
     photos: Option<PathBuf>,
     book: tokio::sync::Mutex<Book>,
@@ -223,6 +273,7 @@ impl Family {
             .unwrap_or_default();
         Self {
             path,
+            holidays: tokio::sync::Mutex::new(None),
             photos,
             book: tokio::sync::Mutex::new(book),
         }
@@ -461,6 +512,56 @@ fn clean_event(e: Event) -> Result<Event, Refused> {
     })
 }
 
+fn clean_schedule(s: Schedule) -> Result<Schedule, Refused> {
+    let mut days: Vec<u8> = s.days.into_iter().filter(|d| (1..=7).contains(d)).collect();
+    days.sort_unstable();
+    days.dedup();
+    let mut monthly: Vec<Monthly> = s
+        .monthly
+        .into_iter()
+        .filter(|m| (1..=7).contains(&m.weekday) && (m.nth == -1 || (1..=4).contains(&m.nth)))
+        .take(12)
+        .collect();
+    monthly.dedup();
+    let start = hour(Some(&s.start))?.ok_or_else(|| invalid("serveur.famille.heure"))?;
+    let end = hour(Some(&s.end))?.ok_or_else(|| invalid("serveur.famille.heure"))?;
+    let mut off: Vec<String> = s.off.iter().map(|d| day(d)).collect::<Result<_, _>>()?;
+    off.sort();
+    off.dedup();
+    if off.len() > 400 || s.changed.len() > 400 {
+        return Err(invalid("serveur.famille.trop"));
+    }
+    let changed = s
+        .changed
+        .into_iter()
+        .map(|(d, h)| {
+            let start = hour(Some(&h.start))?.ok_or_else(|| invalid("serveur.famille.heure"))?;
+            let end = hour(Some(&h.end))?.ok_or_else(|| invalid("serveur.famille.heure"))?;
+            Ok((day(&d)?, Hours { start, end }))
+        })
+        .collect::<Result<_, Refused>>()?;
+    let bound = |d: Option<String>| {
+        d.filter(|d| !d.trim().is_empty())
+            .map(|d| day(&d))
+            .transpose()
+    };
+    Ok(Schedule {
+        id: id_or_new(&s.id),
+        name: name(&s.name)?,
+        icon: short(&s.icon),
+        person: short(&s.person),
+        start,
+        end,
+        days,
+        monthly,
+        school: s.school,
+        from: bound(s.from)?,
+        until: bound(s.until)?,
+        off,
+        changed,
+    })
+}
+
 type Fam = Extension<Arc<Family>>;
 
 async fn read(Extension(family): Fam, caller: Caller) -> Response {
@@ -504,6 +605,17 @@ async fn put_list(
                     .change(|b| {
                         // A chore gone takes its ticks of the days to come, not its stars.
                         b.chores = list;
+                        Ok(())
+                    })
+                    .await
+            }
+            Err(r) => r.into_response(),
+        },
+        "horaires" => match each(list, clean_schedule) {
+            Ok(list) => {
+                family
+                    .change(|b| {
+                        b.schedules = list;
                         Ok(())
                     })
                     .await
@@ -831,6 +943,129 @@ async fn read_document(
     }
 }
 
+/// School holidays, as local days: `from` (first day) to `until` (the day
+/// after the last).
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub(crate) struct Holidays {
+    pub name: String,
+    pub from: String,
+    pub until: String,
+}
+
+/// The national education's calendar of a zone's school holidays.
+fn holidays_url(zone: &str) -> Option<String> {
+    matches!(zone, "A" | "B" | "C").then(|| {
+        format!(
+            "https://fr.ftp.opendatasoft.com/openscol/fr-en-calendrier-scolaire/Zone-{zone}.ics"
+        )
+    })
+}
+
+/// The holidays a calendar file gives for the pupils, from a year ago on
+/// (teachers' own days left out).
+fn holidays_of(text: &str) -> Vec<Holidays> {
+    let tz = jiff::tz::TimeZone::get("Europe/Paris").unwrap_or(jiff::tz::TimeZone::UTC);
+    let since = today()
+        .checked_sub(jiff::Span::new().days(400))
+        .unwrap_or_else(|_| today());
+    let mut out: Vec<Holidays> = moli_calendar::ics::parse(text, &tz)
+        .events
+        .into_iter()
+        .filter(|e| e.until >= since && !e.name.to_lowercase().contains("enseignant"))
+        .map(|e| Holidays {
+            name: e.name.trim().to_owned(),
+            from: e.from.to_string(),
+            // A day given as both start and end is that one day.
+            until: if e.until > e.from {
+                e.until
+            } else {
+                e.from.tomorrow().unwrap_or(e.from)
+            }
+            .to_string(),
+        })
+        .collect();
+    out.sort_by(|a, b| a.from.cmp(&b.from));
+    out.dedup();
+    out
+}
+
+const HOLIDAYS_EVERY_MS: u64 = 24 * 3600 * 1000;
+
+/// `GET /api/famille/vacances`: the zone's school holidays, read again once
+/// a day (the last ones read kept when the address does not answer, and a
+/// copy beside the book for a start without network).
+async fn school_holidays(Extension(family): Fam, caller: Caller) -> Response {
+    if let Err(r) = may_read(&caller) {
+        return r.into_response();
+    }
+    let zone = family.book.lock().await.school_zone.clone();
+    let Some(url) = holidays_url(&zone) else {
+        return Json(json!({ "zone": zone, "holidays": [] })).into_response();
+    };
+    let mut kept = family.holidays.lock().await;
+    let now = moli_core::now_ms();
+    let fresh = kept
+        .as_ref()
+        .is_some_and(|(z, at, _)| *z == zone && now.saturating_sub(*at) < HOLIDAYS_EVERY_MS);
+    if !fresh {
+        let copy = family
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(|d| d.join(format!("vacances-scolaires-{zone}.ics")));
+        let text = match moli_calendar::online::fetch(&url).await {
+            Ok(bytes) => {
+                if let Some(copy) = &copy {
+                    let _ = tokio::fs::write(copy, &bytes).await;
+                }
+                Some(String::from_utf8_lossy(&bytes).into_owned())
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "school holidays not read");
+                match &copy {
+                    Some(copy) => tokio::fs::read_to_string(copy).await.ok(),
+                    None => None,
+                }
+            }
+        };
+        match text {
+            Some(text) => *kept = Some((zone.clone(), now, holidays_of(&text))),
+            // Tried again in an hour rather than at each page.
+            None if kept.as_ref().is_none_or(|(z, _, _)| *z != zone) => {
+                *kept = Some((
+                    zone.clone(),
+                    now - HOLIDAYS_EVERY_MS + 3_600_000,
+                    Vec::new(),
+                ));
+            }
+            None => {}
+        }
+    }
+    let list = kept.as_ref().map(|(_, _, l)| l.clone()).unwrap_or_default();
+    Json(json!({ "zone": zone, "holidays": list })).into_response()
+}
+
+#[derive(Deserialize)]
+struct ZoneBody {
+    zone: String,
+}
+
+async fn put_zone(Extension(family): Fam, caller: Caller, Json(body): Json<ZoneBody>) -> Response {
+    if let Err(r) = may_write(&caller) {
+        return r.into_response();
+    }
+    let zone = body.zone.trim().to_uppercase();
+    if !zone.is_empty() && holidays_url(&zone).is_none() {
+        return invalid("serveur.famille.zone").into_response();
+    }
+    family
+        .change(|b| {
+            b.school_zone = zone;
+            Ok(())
+        })
+        .await
+}
+
 /// A photo's name: a person's name made plain by the page (`alex`,
 /// `jean-pierre`), never a path.
 fn who(text: &str) -> Result<String, Refused> {
@@ -950,6 +1185,8 @@ pub(crate) fn routes(family: Arc<Family>, humans: &Arc<Sessions>) -> Router<Hub>
         .route("/api/famille/routines/{id}/etapes/{step}", post(tick_step))
         .route("/api/famille/recompenses/{id}/prendre", post(take_reward))
         .route("/api/famille/repas/{day}", put(put_meal))
+        .route("/api/famille/vacances", get(school_holidays))
+        .route("/api/famille/zone", put(put_zone))
         .route("/api/famille/evenements", post(add_event))
         .route(
             "/api/famille/evenements/{id}",
@@ -971,6 +1208,52 @@ pub(crate) fn routes(family: Arc<Family>, humans: &Arc<Sessions>) -> Router<Hub>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn school_holidays_are_read_from_the_calendar() {
+        let year = today().year() + 1;
+        let text = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:{year}0410\r\nDTEND;VALUE=DATE:{year}0426\r\nSUMMARY:Vacances de Printemps\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:{year}0831\r\nDTEND;VALUE=DATE:{year}0903\r\nSUMMARY:Vacances d'Été(prérentrée Enseignants)\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20170101\r\nDTEND;VALUE=DATE:20170102\r\nSUMMARY:Ancien\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let got = holidays_of(&text);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].from, format!("{year}-04-10"));
+        assert_eq!(got[0].until, format!("{year}-04-26"));
+        assert!(holidays_url("C").is_some());
+        assert!(holidays_url("../x").is_none());
+    }
+
+    #[test]
+    fn a_schedule_is_kept_clean() {
+        let s = clean_schedule(Schedule {
+            name: "Crèche".into(),
+            person: "Sam".into(),
+            start: "8:30".into(),
+            end: "17:00".into(),
+            days: vec![5, 1, 9, 1],
+            monthly: vec![
+                Monthly { weekday: 3, nth: 1 },
+                Monthly { weekday: 3, nth: 7 },
+            ],
+            off: vec!["2027-01-08".into()],
+            ..Schedule::default()
+        })
+        .ok()
+        .unwrap();
+        assert_eq!(s.start, "08:30");
+        assert_eq!(s.days, vec![1, 5]);
+        assert_eq!(s.monthly, vec![Monthly { weekday: 3, nth: 1 }]);
+        assert!(!s.id.is_empty());
+        assert!(
+            clean_schedule(Schedule {
+                name: "x".into(),
+                start: "25:00".into(),
+                end: "10:00".into(),
+                ..Schedule::default()
+            })
+            .is_err()
+        );
+    }
 
     #[test]
     fn a_photo_name_is_never_a_path() {

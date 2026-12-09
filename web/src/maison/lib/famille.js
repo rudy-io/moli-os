@@ -84,5 +84,44 @@ export const EMOJIS = {
   taches: ['🧹', '🛏️', '🍽️', '🧺', '🪥', '🐶', '🐱', '🌱', '🗑️', '📚', '🎒', '🧸', '👕', '🚿', '🥕', '⭐'],
   routines: ['🌅', '🌙', '🪥', '👕', '🥣', '🎒', '🛁', '📖', '😴', '🧴', '👟', '💧', '🧸', '🙏'],
   recompenses: ['🍦', '🎬', '🎮', '🛝', '🍕', '📺', '🎁', '🧁', '🏊', '🎨', '🚲', '⭐'],
+  horaires: ['🧸', '🏫', '🎒', '⚽', '🎨', '🏊', '🎵', '🥋', '🩰', '👵', '🚌', '🏡'],
   comptes: ['🎄', '🎂', '🏖️', '✈️', '🎃', '🐣', '🎉', '⛷️', '🏕️', '🎒', '🎁', '❤️'],
 };
+
+// ---- Schedules: when a child is at the nursery, at school, at a club ----
+
+/** The week of the month a day falls in (1 for days 1 to 7…). */
+const nthOf = (day) => Math.ceil(Number(day.slice(8)) / 7);
+/** Whether a day is the month's last of its weekday. */
+const isLastOf = (day) => addDays(day, 7).slice(5, 7) !== day.slice(5, 7);
+
+/** The school holidays a day is in (their name), or null. `holidays`:
+ *  `[{name, from, until}]`, `until` the day after the last. */
+export const holidayOn = (holidays, day) => (holidays ?? []).find((h) => h.from <= day && day < h.until)?.name ?? null;
+
+/** Whether a schedule happens on a day by its rule (its days of the week,
+ *  its days of the month), before holidays and days off. */
+export function ruleHolds(s, day) {
+  const wd = weekday(day);
+  if (s.days?.includes(wd)) return true;
+  return (s.monthly ?? []).some((m) => m.weekday === wd && (m.nth === -1 ? isLastOf(day) : m.nth === nthOf(day)));
+}
+
+/** The schedules that happen on a day, with that day's hours: never on a
+ *  public holiday (`closed`, a Set or Map of days), nor in the school
+ *  holidays for a school's, nor on a day taken off. */
+export function schedulesOn(book, day, holidays, closed) {
+  const out = [];
+  for (const s of book?.schedules ?? []) {
+    if ((s.from && day < s.from) || (s.until && day > s.until)) continue;
+    if (s.off?.includes(day) || closed?.has?.(day)) continue;
+    if (s.school && holidayOn(holidays, day)) continue;
+    if (!ruleHolds(s, day)) continue;
+    const h = s.changed?.[day];
+    out.push({ ...s, day, start: h?.start ?? s.start, end: h?.end ?? s.end, moved: !!h });
+  }
+  return out.sort((a, b) => a.person.localeCompare(b.person) || a.start.localeCompare(b.start));
+}
+
+/** Minutes since midnight of `HH:MM`. */
+export const minutesOf = (hour) => Number(hour.slice(0, 2)) * 60 + Number(hour.slice(3, 5));

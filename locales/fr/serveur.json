@@ -210,6 +210,7 @@
   "serveur.famille.jour": "Un jour au format AAAA-MM-JJ",
   "serveur.famille.heure": "Une heure au format HH:MM",
   "serveur.famille.trop": "Trop d’éléments d’un coup",
+  "serveur.famille.zone": "Une zone de vacances scolaires : A, B ou C",
   "serveur.famille.pas_assez": "Pas assez d’étoiles pour cette récompense",
   "serveur.famille.photo": "Une photo JPEG, PNG ou WebP"
 }

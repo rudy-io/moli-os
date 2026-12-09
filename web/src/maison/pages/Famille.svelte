@@ -2,8 +2,8 @@
   import { onMount } from 'svelte';
   import { t } from '../../lib/i18n.svelte.js';
   import { dayOf, addDays, monday, dateOf, legend, people as personsOf } from '../lib/agenda.js';
-  import { choresOf, stepsOf, countdowns, momentOf, ingredientsOf, EMOJIS } from '../lib/famille.js';
-  import { famille, loadFamille, saveList, tickChore, tickStep, takeReward, saveMeal, addToShopping } from '../lib/famille.svelte.js';
+  import { choresOf, stepsOf, countdowns, momentOf, ingredientsOf, EMOJIS, schedulesOn, holidayOn } from '../lib/famille.js';
+  import { famille, loadFamille, loadHolidays, saveZone, saveList, tickChore, tickStep, takeReward, saveMeal, addToShopping } from '../lib/famille.svelte.js';
   import { people as household, loadPeople, photoByName, hasPhoto, setPhotoByName, removePhotoByName } from '../lib/people.svelte.js';
   import Icon from '../ui/Icon.svelte';
 
@@ -11,7 +11,7 @@
    *  child's chores (stars) and the routine of the moment. The week's
    *  meals, the rewards the stars buy, the days awaited. Everything is
    *  changed where it is shown: « Modifier » turns the tiles editable. */
-  const TABS = ['jour', 'repas', 'recompenses', 'comptes'];
+  const TABS = ['jour', 'horaires', 'repas', 'recompenses', 'comptes'];
   let tab = $state('jour');
   let editing = $state(false);
   let selected = $state(null); // the tile being changed: `${kind}:${id}`
@@ -23,6 +23,7 @@
   // The family as the calendar knows it (a person per calendar's person),
   // without the family's own calendar.
   let calendars = $state([]);
+  let closed = $state(new Set()); // today's public holiday, if it is one
   const family = $derived(personsOf(legend(calendars)).filter((p) => p.name.toLowerCase() !== 'famille'));
   const colorOf = (name) => family.find((p) => p.name === name)?.color ?? 'var(--ink-3)';
   const photo = (name) => (household.loaded ? photoByName(name) : null);
@@ -45,10 +46,14 @@
 
   onMount(() => {
     loadFamille();
+    loadHolidays();
     if (!household.loaded) loadPeople();
     fetch(`/api/agenda?from=${dayOf(new Date())}&days=1`)
       .then((r) => r.json())
-      .then((d) => (calendars = d.calendars ?? []))
+      .then((d) => {
+        calendars = d.calendars ?? [];
+        closed = new Set((d.holidays ?? []).map((h) => h.day));
+      })
       .catch(() => {});
     const tick = setInterval(() => (now = new Date()), 60_000);
     return () => clearInterval(tick);
@@ -64,7 +69,7 @@
   }
 
   // ---- Lists changed in place: the whole list is sent back. ----
-  const listOf = (kind) => ({ taches: book?.chores, recompenses: book?.rewards, routines: book?.routines, comptes: book?.countdowns })[kind] ?? [];
+  const listOf = (kind) => ({ taches: book?.chores, recompenses: book?.rewards, routines: book?.routines, comptes: book?.countdowns, horaires: book?.schedules })[kind] ?? [];
 
   function update(kind, id, patch) {
     const list = listOf(kind).map((x) => (x.id === id ? { ...x, ...patch } : x));
@@ -96,8 +101,23 @@
     const list = routinesOf(person);
     return list.find((r) => r.when === moment) ?? list.find((r) => MOMENTS.indexOf(r.when) > MOMENTS.indexOf(moment)) ?? null;
   }
-  // Who shows today: everyone with chores or routines; while changing, everyone.
-  const shown = $derived(editing ? family : family.filter((p) => choresOf(book, p.name, today).length || routinesOf(p.name).length));
+  // Where each one is today (nursery, school).
+  const awayToday = (name) => schedulesOn(book, today, famille.holidays, closed).filter((s) => s.person === name);
+  // Who shows today: everyone with chores, routines or somewhere to be;
+  // while changing, everyone.
+  const shown = $derived(editing ? family : family.filter((p) => choresOf(book, p.name, today).length || routinesOf(p.name).length || awayToday(p.name).length));
+
+  // ---- Schedules ----
+  const schedulesOf = (person) => (book?.schedules ?? []).filter((s) => s.person === person);
+  const NTH = [1, 2, 3, 4, -1];
+  const weekdayName = (n) => dateOf(addDays('2026-11-30', n - 1)).toLocaleDateString(undefined, { weekday: 'long' });
+  function toggleWeekday(s, n) {
+    const days = s.days.includes(n) ? s.days.filter((d) => d !== n) : [...s.days, n];
+    update('horaires', s.id, { days });
+  }
+  const setMonthly = (s, i, patch) => update('horaires', s.id, { monthly: s.monthly.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
+  const nextHolidays = $derived((famille.holidays ?? []).find((h) => h.until > today));
+  const until = (h) => addDays(h.until, -1);
   const stars = (name) => book?.stars?.[name] ?? 0;
 
   function toggleDay(chore, n) {
@@ -187,6 +207,12 @@
             {/if}
             <span class="stars num" aria-label={t('famille.etoiles', { count: stars(p.name) })}>⭐ {stars(p.name)}</span>
           </header>
+
+          {#if !editing}
+            {#each awayToday(p.name) as s (s.id)}
+              <p class="awayline">{s.icon} {s.name} <span class="num">{s.start} – {s.end}</span></p>
+            {/each}
+          {/if}
 
           {#if routine && !editing}
             {@const steps = stepsOf(book, routine, today)}
@@ -349,6 +375,78 @@
         {/each}
       </ul>
     {/if}
+  {:else if tab === 'horaires'}
+    <div class="zone">
+      <span>{t('famille.zone')}</span>
+      <span class="zones" role="group" aria-label={t('famille.zone')}>
+        {#each ['', 'A', 'B', 'C'] as z (z)}
+          <button class:on={(book.school_zone ?? '') === z} aria-pressed={(book.school_zone ?? '') === z} onclick={() => act(() => saveZone(z))}>{z ? t('famille.zone_lettre', { zone: z }) : t('famille.zone_aucune')}</button>
+        {/each}
+      </span>
+      {#if nextHolidays}<span class="muted">{t('famille.prochaines_vacances', { name: nextHolidays.name, du: dayNum(nextHolidays.from), au: dayNum(until(nextHolidays)) })}</span>{/if}
+    </div>
+    <div class="board" style:--n={Math.max(family.length, 1)}>
+      {#each family as p (p.key)}
+        <article class="person" style:--c={p.color}>
+          <header class="who">
+            <span class="face">{#if photo(p.name)}<img src={photo(p.name)} alt="" />{:else}{initial(p.name)}{/if}</span>
+            <b>{p.name}</b>
+          </header>
+          {#each schedulesOf(p.name) as s (s.id)}
+            <div class="chore editing sched" class:sel={isSelected('horaires', s.id)}>
+              <div class="crow">
+                <button class="emoji" onclick={() => select('horaires', s.id)} aria-label={t('famille.choisir_icone')}>{s.icon || '🧸'}</button>
+                <input class="inline" value={s.name} onchange={(e) => update('horaires', s.id, { name: e.currentTarget.value })} aria-label={t('famille.nom_horaire')} />
+                <button class="x" onclick={() => remove('horaires', s.id)} aria-label={t('famille.retirer')}><Icon name="close" size={16} /></button>
+              </div>
+              {#if isSelected('horaires', s.id)}
+                <div class="emojis">{#each EMOJIS.horaires as e (e)}<button onclick={() => update('horaires', s.id, { icon: e })}>{e}</button>{/each}</div>
+              {/if}
+              <div class="crow small hours">
+                <input type="time" value={s.start} onchange={(e) => e.currentTarget.value && update('horaires', s.id, { start: e.currentTarget.value })} aria-label={t('famille.debut')} />
+                <span>–</span>
+                <input type="time" value={s.end} onchange={(e) => e.currentTarget.value && update('horaires', s.id, { end: e.currentTarget.value })} aria-label={t('famille.fin')} />
+              </div>
+              <div class="crow small">
+                <span class="tiny">{t('famille.chaque_semaine')}</span>
+                <span class="days">
+                  {#each WEEK as d, i (i)}
+                    <button class:on={s.days.includes(i + 1)} onclick={() => toggleWeekday(s, i + 1)} aria-label={t(`famille.jour.${i + 1}`)}>{d}</button>
+                  {/each}
+                </span>
+              </div>
+              {#each s.monthly as m, i (i)}
+                <div class="crow small monthly">
+                  <select value={m.nth} onchange={(e) => setMonthly(s, i, { nth: Number(e.currentTarget.value) })} aria-label={t('famille.du_mois')}>
+                    {#each NTH as n (n)}<option value={n}>{t(n === -1 ? 'famille.nth.dernier' : `famille.nth.${n}`)}</option>{/each}
+                  </select>
+                  <select value={m.weekday} onchange={(e) => setMonthly(s, i, { weekday: Number(e.currentTarget.value) })} aria-label={t('famille.du_mois')}>
+                    {#each [1, 2, 3, 4, 5, 6, 7] as n (n)}<option value={n}>{weekdayName(n)}</option>{/each}
+                  </select>
+                  <span class="tiny">{t('famille.du_mois_fin')}</span>
+                  <button class="x" onclick={() => update('horaires', s.id, { monthly: s.monthly.filter((_, j) => j !== i) })} aria-label={t('famille.retirer')}><Icon name="close" size={14} /></button>
+                </div>
+              {/each}
+              <div class="crow small wrap">
+                <button class="ghostadd" onclick={() => update('horaires', s.id, { monthly: [...s.monthly, { weekday: 3, nth: 1 }] })}><Icon name="plus" size={14} />{t('famille.du_mois')}</button>
+                <button class="switch" class:on={s.school} aria-pressed={s.school} onclick={() => update('horaires', s.id, { school: !s.school })}>{t('famille.hors_vacances')}</button>
+              </div>
+              {#if s.off?.length}
+                <div class="crow small wrap">
+                  <span class="tiny">{t('famille.jours_sans')}</span>
+                  {#each s.off.filter((d) => d >= today) as d (d)}
+                    <button class="offday" onclick={() => update('horaires', s.id, { off: s.off.filter((x) => x !== d) })} aria-label={t('famille.retablir')}>{dayNum(d)} <Icon name="close" size={12} /></button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/each}
+          <div class="adds">
+            <button class="add" onclick={() => add('horaires', { name: t('famille.nouvel_horaire'), icon: '🧸', person: p.name, start: '08:30', end: '17:00', days: [1, 2, 4, 5], monthly: [], school: false, off: [], changed: {} })}><Icon name="plus" size={18} />{t('famille.horaire')}</button>
+          </div>
+        </article>
+      {/each}
+    </div>
   {:else if tab === 'comptes'}
     <div class="counts">
       {#each allCountdowns as c (c.id)}
@@ -480,6 +578,71 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+
+  /* ---- Schedules ---- */
+  .awayline {
+    margin: 0;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 16%, transparent) 0 8px, color-mix(in srgb, var(--c) 7%, transparent) 8px 16px);
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  .zone {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+    font-size: 17px;
+  }
+
+  .zones {
+    display: inline-flex;
+    gap: 6px;
+  }
+
+  .zones button,
+  .switch,
+  .ghostadd,
+  .offday {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--line);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .zones button.on,
+  .switch.on {
+    background: var(--ink);
+    box-shadow: none;
+    color: var(--surface);
+  }
+
+  .sched .hours input,
+  .sched select {
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 16px;
+  }
+
+  .crow.wrap {
+    flex-wrap: wrap;
   }
 
   /* While editing, a face takes a photo. */
