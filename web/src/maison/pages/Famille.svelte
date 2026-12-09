@@ -4,7 +4,7 @@
   import { dayOf, addDays, monday, dateOf, legend, people as personsOf } from '../lib/agenda.js';
   import { choresOf, stepsOf, countdowns, momentOf, ingredientsOf, EMOJIS } from '../lib/famille.js';
   import { famille, loadFamille, saveList, tickChore, tickStep, takeReward, saveMeal, addToShopping } from '../lib/famille.svelte.js';
-  import { people as household, loadPeople, photoByName } from '../lib/people.svelte.js';
+  import { people as household, loadPeople, photoByName, hasPhoto, setPhotoByName, removePhotoByName } from '../lib/people.svelte.js';
   import Icon from '../ui/Icon.svelte';
 
   /** « Famille »: what the family does together, on the wall. Today: each
@@ -27,6 +27,21 @@
   const colorOf = (name) => family.find((p) => p.name === name)?.color ?? 'var(--ink-3)';
   const photo = (name) => (household.loaded ? photoByName(name) : null);
   const initial = (name) => (name ?? '?').trim().charAt(0).toUpperCase();
+
+  // While editing, a face takes a photo (a child has no account: the family
+  // keeps theirs).
+  let picker = $state(null);
+  let picking = $state(null); // the name whose photo is being chosen
+  function choosePhoto(name) {
+    picking = name;
+    picker?.click();
+  }
+  async function photoChosen() {
+    const file = picker?.files?.[0];
+    if (picker) picker.value = '';
+    if (file && picking) await act(() => setPhotoByName(picking, file));
+    picking = null;
+  }
 
   onMount(() => {
     loadFamille();
@@ -153,14 +168,23 @@
         <button class="primary" onclick={() => (editing = true)}><Icon name="pencil" size={18} />{t('famille.commencer')}</button>
       </div>
     {/if}
+    <input type="file" accept="image/*" bind:this={picker} onchange={photoChosen} hidden />
     <div class="board" style:--n={Math.max(shown.length, 1)}>
       {#each shown as p (p.key)}
         {@const chores = choresOf(book, p.name, today)}
         {@const routine = routineNow(p.name)}
         <article class="person" style:--c={p.color}>
           <header class="who">
-            <span class="face">{#if photo(p.name)}<img src={photo(p.name)} alt="" />{:else}{initial(p.name)}{/if}</span>
-            <b>{p.name}</b>
+            {#if editing}
+              <button class="pick" onclick={() => choosePhoto(p.name)} aria-label={t('personnes.photo.choisir', { name: p.name })} title={t('personnes.photo.choisir', { name: p.name })}>
+                <span class="face">{#if photo(p.name)}<img src={photo(p.name)} alt="" />{:else}{initial(p.name)}{/if}</span>
+                <span class="cam" aria-hidden="true"><Icon name="camera" size={14} /></span>
+              </button>
+              <b>{p.name}{#if hasPhoto(p.name)}<button class="unphoto" onclick={() => act(() => removePhotoByName(p.name))}>{t('personnes.photo.retirer')}</button>{/if}</b>
+            {:else}
+              <span class="face">{#if photo(p.name)}<img src={photo(p.name)} alt="" />{:else}{initial(p.name)}{/if}</span>
+              <b>{p.name}</b>
+            {/if}
             <span class="stars num" aria-label={t('famille.etoiles', { count: stars(p.name) })}>⭐ {stars(p.name)}</span>
           </header>
 
@@ -456,6 +480,40 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+
+  /* While editing, a face takes a photo. */
+  .pick {
+    position: relative;
+    flex: none;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+  }
+
+  .pick .cam {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: 0 0 0 1px var(--line);
+  }
+
+  .unphoto {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-3);
+    font-size: 14px;
+    font-weight: 500;
   }
 
   /* ---- Today: a column per person ---- */

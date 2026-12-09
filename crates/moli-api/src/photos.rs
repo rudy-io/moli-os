@@ -38,7 +38,7 @@ pub(crate) fn is_picture(bytes: &[u8]) -> bool {
 }
 
 /// The image's kind, by its first bytes: only pictures are kept.
-fn kind(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn kind(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("image/jpeg")
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {

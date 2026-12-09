@@ -3,6 +3,7 @@
 // live through the hub like any other device.
 import { hub, refreshSession } from '../../lib/hub.svelte.js';
 import { t } from '../../lib/i18n.svelte.js';
+import { famille } from './famille.svelte.js';
 
 export const people = $state({
   loaded: false,
@@ -56,10 +57,50 @@ export const photoUrl = (p) => (p?.photo ? `/api/people/${encodeURIComponent(p.i
 /** A name as people write it: no case, no accents, no extra spaces. */
 const plain = (name) => String(name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
-/** The photo of the person of that name (a calendar names its person). */
+/** A name as the family's photos keep it (`alex`, `jean-pierre`). */
+export const photoKey = (name) =>
+  plain(name)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+
+/** The account of the person of that name, if they have one. */
+const accountOf = (name) => people.list.find((p) => plain(p.name) === plain(name));
+
+/** The photo of the person of that name (a calendar names its person): their
+ *  account's, else the one the family gave them (a child has no account). */
 export function photoByName(name) {
-  const key = plain(name);
-  return photoUrl(people.list.find((p) => plain(p.name) === key));
+  const own = photoUrl(accountOf(name));
+  if (own) return own;
+  const key = photoKey(name);
+  const at = famille.book?.photos?.[key];
+  return at ? `/api/famille/photos/${key}?v=${at}` : null;
+}
+
+/** Whether the person of that name has a photo. */
+export const hasPhoto = (name) => !!photoByName(name);
+
+/** Gives a photo to the person of that name: to their account if they have
+ *  one, else to the family's. */
+export async function setPhotoByName(name, file) {
+  const account = accountOf(name);
+  if (account) return setPhoto(account.id, file);
+  const body = await square(file).catch(() => {
+    throw new Error(t('personnes.photo.illisible'));
+  });
+  const res = await fetch(`/api/famille/photos/${photoKey(name)}`, { method: 'PUT', headers: { 'content-type': 'image/jpeg', 'x-moli-origin': 'ui' }, body });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error ?? t('personnes.erreur', { status: res.status }));
+  famille.book = json;
+}
+
+export async function removePhotoByName(name) {
+  const account = accountOf(name);
+  if (account?.photo) return removePhoto(account.id);
+  const res = await fetch(`/api/famille/photos/${photoKey(name)}`, { method: 'DELETE', headers: { 'x-moli-origin': 'ui' } });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error ?? t('personnes.erreur', { status: res.status }));
+  famille.book = json;
 }
 
 /** A picture made a small square (its middle), as a JPEG: a phone photo of

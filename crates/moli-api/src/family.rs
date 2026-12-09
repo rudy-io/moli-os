@@ -58,6 +58,9 @@ pub(crate) struct Book {
     pub spent: Vec<Spent>,
     /// Stars of ticks forgotten (older than [`KEEP_DAYS`]), per person.
     pub banked: BTreeMap<String, i64>,
+    /// The photos of the calendar's people who have no account (a child),
+    /// by their name made plain (`alex`) → when it changed (ms).
+    pub photos: BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -190,6 +193,8 @@ impl Book {
 
 pub(crate) struct Family {
     path: Option<PathBuf>,
+    /// `photos-famille/<who>` beside the book.
+    photos: Option<PathBuf>,
     book: tokio::sync::Mutex<Book>,
 }
 
@@ -204,6 +209,7 @@ fn new_id() -> String {
 impl Family {
     pub(crate) fn open(data_dir: Option<&Path>) -> Self {
         let path = data_dir.map(|d| d.join(FILE));
+        let photos = data_dir.map(|d| d.join("photos-famille"));
         let book = path
             .as_deref()
             .and_then(|p| std::fs::read(p).ok())
@@ -217,6 +223,7 @@ impl Family {
             .unwrap_or_default();
         Self {
             path,
+            photos,
             book: tokio::sync::Mutex::new(book),
         }
     }
@@ -824,6 +831,117 @@ async fn read_document(
     }
 }
 
+/// A photo's name: a person's name made plain by the page (`alex`,
+/// `jean-pierre`), never a path.
+fn who(text: &str) -> Result<String, Refused> {
+    let ok = !text.is_empty()
+        && text.len() <= 40
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if ok {
+        Ok(text.to_owned())
+    } else {
+        Err(Refused::NotFound)
+    }
+}
+
+async fn get_photo(
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(name): UrlPath<String>,
+) -> Response {
+    if let Err(r) = may_read(&caller) {
+        return r.into_response();
+    }
+    let (Ok(name), Some(dir)) = (who(&name), &family.photos) else {
+        return Refused::NotFound.into_response();
+    };
+    match tokio::fs::read(dir.join(name)).await {
+        Ok(bytes) => match crate::photos::kind(&bytes) {
+            Some(kind) => (
+                [
+                    (axum::http::header::CONTENT_TYPE, kind),
+                    // The address changes with the photo (`?v=`).
+                    (axum::http::header::CACHE_CONTROL, "private, max-age=604800"),
+                ],
+                bytes,
+            )
+                .into_response(),
+            None => Refused::NotFound.into_response(),
+        },
+        Err(_) => Refused::NotFound.into_response(),
+    }
+}
+
+/// A photo given (`bytes`) or taken away (`None`): anyone of the household
+/// but a guest, like the account's photos.
+async fn change_photo(
+    family: &Family,
+    caller: &Caller,
+    name: &str,
+    bytes: Option<&[u8]>,
+) -> Response {
+    if let Err(r) = may_write(caller) {
+        return r.into_response();
+    }
+    let (Ok(name), Some(dir)) = (who(name), family.photos.clone()) else {
+        return Refused::NotFound.into_response();
+    };
+    if let Some(bytes) = bytes
+        && (bytes.len() > crate::photos::MAX || !crate::photos::is_picture(bytes))
+    {
+        return invalid("serveur.personnes.photo_invalide").into_response();
+    }
+    let path = dir.join(&name);
+    let written = match bytes {
+        Some(bytes) => {
+            async {
+                tokio::fs::create_dir_all(&dir).await?;
+                let part = path.with_extension("part");
+                tokio::fs::write(&part, bytes).await?;
+                tokio::fs::rename(&part, &path).await
+            }
+            .await
+        }
+        None => match tokio::fs::remove_file(&path).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        },
+    };
+    if let Err(e) = written {
+        tracing::warn!(error = %e, "family photo not written");
+        return Refused::Store.into_response();
+    }
+    let at = bytes.map(|_| moli_core::now_ms());
+    family
+        .change(|b| {
+            match at {
+                Some(at) => b.photos.insert(name, at),
+                None => b.photos.remove(&name),
+            };
+            Ok(())
+        })
+        .await
+}
+
+async fn put_photo(
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(name): UrlPath<String>,
+    bytes: axum::body::Bytes,
+) -> Response {
+    change_photo(&family, &caller, &name, Some(&bytes)).await
+}
+
+async fn drop_photo(
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(name): UrlPath<String>,
+) -> Response {
+    change_photo(&family, &caller, &name, None).await
+}
+
 pub(crate) fn routes(family: Arc<Family>, humans: &Arc<Sessions>) -> Router<Hub> {
     Router::new()
         .route("/api/famille", get(read))
@@ -838,6 +956,12 @@ pub(crate) fn routes(family: Arc<Family>, humans: &Arc<Sessions>) -> Router<Hub>
             put(set_event).merge(delete(drop_event)),
         )
         .route(
+            "/api/famille/photos/{who}",
+            get(get_photo)
+                .merge(put(put_photo))
+                .merge(delete(drop_photo)),
+        )
+        .route(
             "/api/famille/lire",
             crate::upload(post(read_document), MAX_UPLOAD, humans),
         )
@@ -847,6 +971,15 @@ pub(crate) fn routes(family: Arc<Family>, humans: &Arc<Sessions>) -> Router<Hub>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_photo_name_is_never_a_path() {
+        assert!(who("alex").is_ok());
+        assert!(who("jean-pierre2").is_ok());
+        for bad in ["", "../people.json", "Alex", "a/b", "é", &"x".repeat(41)] {
+            assert!(who(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn stars_are_earned_spent_and_kept_when_ticks_are_forgotten() {
