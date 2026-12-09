@@ -880,12 +880,17 @@ impl Heating {
     /// `mode_minutes` (0: until the next local midnight); 0 °C, *off*:
     /// every room cut to its valves' lowest. The frost guard gives way.
     /// The rooms the mode cuts are kept (`mode_cut`): its end lifts those
-    /// alone; a room off by hand is left as it is.
+    /// alone; a room off by hand is left as it is. A warm mode lifts the
+    /// rooms `mode_cut` names — cut by the house or by a mode — back to
+    /// its temperature, and a mode replacing another keeps the list.
     fn apply_mode(&self, ctx: &DriverCtx, hrun: &mut HouseRun, runs: &mut [RoomRun], name: &str) {
         let Some(mode) = hrun.calendar.modes.iter().find(|m| m.name == name).cloned() else {
             return;
         };
         let until_ms = self.mode_end(hrun.mode_minutes);
+        // A mode replacing another keeps what was cut: the list carries
+        // on, its end still lifts those rooms alone.
+        let replacing = hrun.mode.is_some();
         hrun.mode = Some(mode.name.clone());
         hrun.mode_until_ms = Some(until_ms);
         ctx.set_state(&hrun.id, "mode", Value::from(mode.name.as_str()));
@@ -895,15 +900,16 @@ impl Heating {
             Value::Int(i64::from(hrun.mode_minutes)),
         );
         ctx.set_state(&hrun.id, "mode_until", temporary::show(Some(until_ms)));
-        // The cutting starts clean: the rooms off under the house's
-        // switch are the mode's to lift at its end.
-        hrun.mode_cut = if hrun.off {
+        // The cutting: rooms off under the house's switch are this
+        // mode's to lift at its end; a mode replacing another keeps the
+        // list it finds; a mode applied cold starts clean.
+        if hrun.off {
             hrun.off = false;
             ctx.set_state(&hrun.id, "system_mode", Value::from("auto"));
-            self.rooms.iter().map(|room| room.id.clone()).collect()
-        } else {
-            Vec::new()
-        };
+            hrun.mode_cut = self.rooms.iter().map(|room| room.id.clone()).collect();
+        } else if !replacing {
+            hrun.mode_cut = Vec::new();
+        }
         self.give_mode(ctx, hrun, runs, &mode, until_ms);
         tracing::info!(
             mode = %mode.name,
@@ -930,8 +936,9 @@ impl Heating {
 
     /// Every room to a mode's temperature: held until its end, or off at
     /// 0 °C (the valves' lowest, never below their bounds). The rooms an
-    /// Off mode cuts are kept (`mode_cut`); a room already off is left as
-    /// it is, and a warm mode leaves it off.
+    /// Off mode cuts are kept (`mode_cut`); a warm mode lifts those it
+    /// names back to its temperature, and leaves a room off by hand as
+    /// it is.
     fn give_mode(
         &self,
         ctx: &DriverCtx,
@@ -951,8 +958,9 @@ impl Heating {
                 }
                 continue;
             }
-            if run.mode == Mode::Off {
-                // Off by hand, or cut by what came before: left as it is.
+            if run.mode == Mode::Off && !hrun.mode_cut.contains(&room.id) {
+                // Off by hand, out of the mode's memory: left as it is.
+                // Cut by the house or by a mode: the warm mode lifts it.
                 continue;
             }
             self.end_boost(room, run, "mode");

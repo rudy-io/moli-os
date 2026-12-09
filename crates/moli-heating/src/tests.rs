@@ -1887,6 +1887,61 @@ async fn only_the_rooms_a_mode_cut_go_back_to_auto() {
 }
 
 #[tokio::test]
+async fn a_warm_mode_heats_the_rooms_the_house_cut() {
+    let (hub, cancel) = house_with_calendar().await;
+    let room = |key: &str| format!("chauffage:parents/{key}");
+    // The house's own switch cuts every room…
+    order(&hub, "chauffage:maison/system_mode", Value::from("off"))
+        .await
+        .unwrap();
+    until_text(&hub, &room("system_mode"), "off").await;
+    // …a warm mode applied now lifts them back to its temperature, the
+    // house to `auto`, the cut rooms kept for the mode's end.
+    order(&hub, "chauffage:maison/mode", Value::from("Confort"))
+        .await
+        .unwrap();
+    until_text(&hub, "chauffage:maison/mode", "Confort").await;
+    until_text(&hub, "chauffage:maison/system_mode", "auto").await;
+    until_text(&hub, &room("system_mode"), "auto").await;
+    until(&hub, &room("occupied_heating_setpoint"), 19.0).await;
+    assert_eq!(
+        hub.state(&point("chauffage:maison/mode_cut"))
+            .map(|s| s.value),
+        Some(Value::from(r#"["parents"]"#))
+    );
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn no_room_stays_cut_when_a_warm_mode_replaces_an_off_mode() {
+    let (hub, cancel) = house_with_calendar().await;
+    let room = |key: &str| format!("chauffage:parents/{key}");
+    // An Off mode cuts every room, kept in `mode_cut`…
+    order(&hub, "chauffage:maison/mode", Value::from("Off"))
+        .await
+        .unwrap();
+    until_text(&hub, &room("system_mode"), "off").await;
+    // …a warm mode applied over it lifts them (the list carries on)…
+    order(&hub, "chauffage:maison/mode", Value::from("Confort"))
+        .await
+        .unwrap();
+    until_text(&hub, "chauffage:maison/mode", "Confort").await;
+    until(&hub, &room("occupied_heating_setpoint"), 19.0).await;
+    // …and its end leaves none of them cut.
+    order(&hub, "chauffage:maison/mode", Value::from("programme"))
+        .await
+        .unwrap();
+    until_text(&hub, "chauffage:maison/mode", "programme").await;
+    until_text(&hub, &room("system_mode"), "auto").await;
+    let cut = hub
+        .state(&point("chauffage:maison/mode_cut"))
+        .map(|s| s.value);
+    let gone = matches!(cut, None | Some(Value::Null)) || cut == Some(Value::from("[]"));
+    assert!(gone, "{cut:?}");
+    cancel.cancel();
+}
+
+#[tokio::test]
 async fn an_off_mode_ended_while_moli_was_off_lifts_its_rooms() {
     let (hub, cancel) = stand_ins_running().await;
     let quick = |h: &mut Heating| h.minute = Duration::from_millis(100);

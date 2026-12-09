@@ -593,7 +593,10 @@ de la maison **ne sont jamais écrasées**. Pour jouer le calendrier, choisisson
   **`mode_until`** (lecture) : sa fin en RFC 3339, vide sans mode ; **`mode_cut`** (lecture) :
   les pièces qu'un mode à 0 °C a coupées. Un mode : chaque pièce en `auto` prend sa température
   en consigne **maintenue** jusqu'à la fin (comme un boost écrit), les boosts en cours
-  finissent ; une pièce déjà en `off` (éteinte à la main) est laissée telle quelle. Un mode à
+  finissent ; une pièce éteinte **à la main** (hors `mode_cut`) est laissée telle quelle — une
+  pièce coupée par la maison ou par un mode (`mode_cut`) remonte à la température du mode. Un
+  mode qui en remplace un autre **garde la liste** : ses pièces à elles restent à sa fin. Un
+  mode à
   0 °C met en `off` les pièces allumées, leurs vannes à leur plus bas — pas un « 0 °C strict » :
   le moteur n'écrit jamais sous le minimum d'une pièce — et retient **les pièces qu'il a
   coupées seules** (`mode_cut`) : à la fin, seules elles reviennent en `auto` (au journal). La
