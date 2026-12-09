@@ -3,6 +3,8 @@
   import { t } from '../../lib/i18n.svelte.js';
   import { dateOf } from '../lib/agenda.js';
   import { addEvent, saveEvent, dropEvent, readDocument } from '../lib/famille.svelte.js';
+  import { home } from '../lib/home.svelte.js';
+  import { isHumanOnly } from '../lib/cellier/errors.js';
   import Icon from './Icon.svelte';
 
   /** The family's own event, made or changed where it shows: the card of
@@ -82,7 +84,10 @@
       found = events.map((e) => ({ ...e, keep: true }));
     } catch (e) {
       found = null;
-      message = e.message;
+      // The house wants its code first (a person, not a script): asked,
+      // then the reading goes on.
+      if (isHumanOnly(e.message)) home.held = { label: t('famille.evenement.photo'), reason: e.message, custom: read };
+      else message = e.message;
     }
   }
 
@@ -104,8 +109,10 @@
   });
 </script>
 
+{#if !home.held}
 <button class="scrim" aria-label={t('calendrier.fermer')} onclick={onclose}></button>
-<div class="sheet" role="dialog" aria-modal="true" aria-label={t('famille.evenement.nouveau')} style:--c={tint}>
+{/if}
+<div class:hidden={!!home.held} class="sheet" role="dialog" aria-modal="true" aria-label={t('famille.evenement.nouveau')} style:--c={tint}>
   <input bind:this={picker} type="file" accept="image/*" capture="environment" multiple hidden onchange={read} />
 
   {#if found === 'reading'}
@@ -180,6 +187,10 @@
 </div>
 
 <style>
+  .hidden {
+    display: none !important;
+  }
+
   .scrim {
     position: fixed;
     inset: 0;
