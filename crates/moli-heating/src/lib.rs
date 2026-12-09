@@ -103,7 +103,6 @@ use moli_core::{
 use moli_runtime::{BoxFuture, CommandRequest, Driver, DriverCtx, Hub};
 use serde::Deserialize;
 
-use house::CALENDAR_PROGRAMME;
 pub use house::House;
 use house::{HouseRun, house_device};
 use regulation::{Shift, valve_heats, valve_setpoint, worth_sending};
@@ -445,16 +444,10 @@ impl Heating {
     #[must_use]
     pub fn new(hub: Hub, rooms: Vec<Room>, house: Option<House>, zone: jiff::tz::TimeZone) -> Self {
         // The calendar writes a programme of its own, so the weeks set by
-        // hand on the house's are never overwritten; added when none of
-        // the house's is already it.
+        // hand on the house's are never overwritten; the house makes room
+        // for it, counting it in its limit.
         let house = house.map(|mut house| {
-            if !house
-                .programmes
-                .iter()
-                .any(|p| house::key(p) == house::key(CALENDAR_PROGRAMME))
-            {
-                house.programmes.push(CALENDAR_PROGRAMME.to_owned());
-            }
+            house.room_for_the_calendar();
             house
         });
         Self {

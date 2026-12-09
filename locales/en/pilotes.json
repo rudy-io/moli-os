@@ -1369,6 +1369,7 @@
   "pilotes.chauffage.maison.modes_refuse": "Modes refused: 1 to 8 modes, unique names, temperatures 0 to 30 °C on the half degree",
   "pilotes.chauffage.maison.journees_refuse": "Day types refused: 1 to 8 types, slots from 00:00 to existing modes",
   "pilotes.chauffage.maison.semaine_refuse": "Week refused: the seven days, each to a day type",
+  "pilotes.chauffage.maison.calendrier_sans_place": "Calendar refused: the house is at its programme limit, no room for the calendar",
   "pilotes.chauffage.maison.mode_actif_refuse": "Unknown mode: one of the modes, or \"programme\"",
   "pilotes.chauffage.maison.mode_coupe": "Rooms cut by the mode",
   "pilotes.chauffage.maison.mode_actif_absence": "During an absence, only a person's order applies a mode"

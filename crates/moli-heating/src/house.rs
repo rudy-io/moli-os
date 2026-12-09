@@ -114,6 +114,20 @@ impl House {
     pub fn position(&self, name: &str) -> Option<usize> {
         self.programmes.iter().position(|p| p == name)
     }
+
+    /// A place for the calendar's own programme: added when none of the
+    /// house's is already it, and only while the house has room — the
+    /// calendar counts in the limit ([`MAX_PROGRAMMES`]).
+    pub fn room_for_the_calendar(&mut self) {
+        if self.programmes.len() < MAX_PROGRAMMES
+            && !self
+                .programmes
+                .iter()
+                .any(|p| key(p) == key(CALENDAR_PROGRAMME))
+        {
+            self.programmes.push(CALENDAR_PROGRAMME.to_owned());
+        }
+    }
 }
 
 /// A programme's key in its points: lowercase ASCII letters and digits,
@@ -769,6 +783,17 @@ impl Heating {
         let Some(text) = value else {
             return Err(moli_i18n::tr!("pilotes.chauffage.point_inconnu"));
         };
+        // The calendar counts in the house's programme limit: a house at
+        // the limit has no place for the calendar's own weeks.
+        if self
+            .house
+            .as_ref()
+            .is_some_and(|house| house.position(CALENDAR_PROGRAMME).is_none())
+        {
+            return Err(moli_i18n::tr!(
+                "pilotes.chauffage.maison.calendrier_sans_place"
+            ));
+        }
         self.calendar_write(ctx, hrun, runs, key, text)
             .map_err(|error| {
                 tracing::info!(%error, "heating: the calendar's write refused");

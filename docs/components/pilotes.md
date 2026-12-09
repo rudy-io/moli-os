@@ -584,8 +584,10 @@ complète qu'aux sept jours. Quand le trio est complet, il écrit les semaines d
 chaque température **bornée à la pièce** (min … max) — un mode à 0 °C y donne le minimum de la
 pièce, un mode à 30 °C son maximum. Ce programme est ajouté aux programmes de la maison s'il n'en
 porte déjà un dont la clé soit `calendrier` ; les semaines écrites à la main sur les programmes
-de la maison **ne sont jamais écrasées**. Pour jouer le calendrier, choisissons le programme
-« Calendrier » (ou un mode, ci-dessous).
+de la maison **ne sont jamais écrasées**. Le calendrier **compte dans la limite des programmes**
+(1 à 8) : une maison déjà pleine n'a pas de place pour lui — ses écritures sont refusées, en
+disant pourquoi. Pour jouer le calendrier, choisissons le programme « Calendrier » (ou un mode,
+ci-dessous).
 
 - **`mode`** (réglable) : `programme` (le calendrier joue) ou le nom d'un mode, appliqué
   aussitôt à toute la maison. **`mode_minutes`** (réglable, 0 à 720) : la durée du mode, 0
