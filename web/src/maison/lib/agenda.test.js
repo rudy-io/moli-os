@@ -94,3 +94,14 @@ test('the day\'s timeline: overlapping events side by side, hours widened to fit
   assert.deepEqual(hoursShown(list), { first: 0, last: 1200 });
   assert.deepEqual(hoursShown(timed([{ all_day: false, hour: '21:30', endHour: '23:10' }])), { first: 480, last: 1440 });
 });
+
+test('one person, several calendars: one chip, one colour', async () => {
+  const { legend, people, PALETTE } = await import('./agenda.js');
+  const shown = legend([
+    { instance: 'a', id: 'perso', name: 'Alex', person: 'Alex' },
+    { instance: 'a', id: 'pro', name: 'Alex (travail)', person: 'Alex', color: '#2f7dd1' },
+    { instance: 'a', id: 'famille', name: 'Famille' },
+  ]);
+  assert.deepEqual(shown.map((c) => c.color), ['#2f7dd1', '#2f7dd1', PALETTE[2]]);
+  assert.deepEqual(people(shown).map((p) => [p.name, p.keys]), [['Alex', ['a:perso', 'a:pro']], ['Famille', ['a:famille']]]);
+});

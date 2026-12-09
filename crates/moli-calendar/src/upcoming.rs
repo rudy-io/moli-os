@@ -217,6 +217,7 @@ mod tests {
             quiet,
             online: false,
             color: None,
+            person: None,
         }
     }
 

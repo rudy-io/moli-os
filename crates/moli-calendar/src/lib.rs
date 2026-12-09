@@ -77,6 +77,10 @@ pub struct CalendarConfig {
     /// Its colour on the dashboard's calendar: `#rrggbb`.
     #[serde(default)]
     pub color: Option<String>,
+    /// Whose it is, when one person has several calendars (`person =
+    /// "Alex"` on each): one chip and one column for them on the page.
+    #[serde(default)]
+    pub person: Option<String>,
 }
 
 impl CalendarConfig {
@@ -516,6 +520,7 @@ mod tests {
             quiet: true,
             online: false,
             color: None,
+            person: None,
         }
     }
 

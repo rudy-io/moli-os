@@ -725,6 +725,10 @@ pub struct CalendarView {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Whose calendar it is, when one person has several (a personal and a
+    /// work one…): the page shows them as one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
     pub online: bool,
     /// Whether its file could be read.
     pub read: bool,
@@ -805,6 +809,7 @@ impl crate::Calendar {
                 id: calendar.id.clone(),
                 name: calendar.name.clone(),
                 color: calendar.color.clone(),
+                person: calendar.person.clone(),
                 online: calendar.online,
                 read,
                 problem,
@@ -1035,6 +1040,7 @@ RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR\r\nEND:VEVENT\r\n";
                         quiet: false,
                         online: true,
                         color: Some("#e4572e".into()),
+                        person: None,
                     },
                     crate::CalendarConfig {
                         id: "ecole".into(),
@@ -1043,6 +1049,7 @@ RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR\r\nEND:VEVENT\r\n";
                         quiet: true,
                         online: false,
                         color: None,
+                        person: None,
                     },
                 ],
             },

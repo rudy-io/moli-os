@@ -32,6 +32,10 @@ mur. **Rien ne sort de la maison** : un calendrier en ligne est seulement lu.
 `color` (`#rrggbb`, facultatif) : la couleur du calendrier sur la page ; sans elle, une couleur
 d'une palette, dans l'ordre.
 
+`person` (facultatif) : à qui est le calendrier, quand une personne en a plusieurs (un perso, un
+pro…) : `person = "Alex"` sur chacun, et la page n'en montre qu'une pastille et qu'une
+colonne, dans une seule couleur.
+
 - `on` : un événement aujourd'hui ; `event` : son nom (plusieurs : séparés par des virgules) ;
 - `next`, `next_event`, `next_days` : le prochain événement qui commence après aujourd'hui (date
   `AAAA-MM-JJ`, nom, jours d'ici là).

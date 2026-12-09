@@ -75,11 +75,37 @@ export function step(view, anchor, direction) {
 /** Each calendar with its colour (its own, else the palette's, by order)
  *  and a key unique across drivers. */
 export function legend(calendars) {
-  return (calendars ?? []).map((c, i) => ({
-    ...c,
-    key: `${c.instance}:${c.id}`,
-    color: /^#[0-9a-f]{6}$/i.test(c.color ?? '') ? c.color : PALETTE[i % PALETTE.length],
-  }));
+  const valid = (color) => /^#[0-9a-f]{6}$/i.test(color ?? '');
+  // One person's calendars share a colour: the first one given, else the
+  // palette's for the first of them.
+  const byPerson = new Map();
+  (calendars ?? []).forEach((c, i) => {
+    const who = c.person || c.name;
+    if (!byPerson.has(who) || (!valid(byPerson.get(who).own) && valid(c.color))) {
+      byPerson.set(who, { own: valid(c.color) ? c.color : byPerson.get(who)?.own ?? null, palette: byPerson.get(who)?.palette ?? PALETTE[i % PALETTE.length] });
+    }
+  });
+  return (calendars ?? []).map((c) => {
+    const who = c.person || c.name;
+    const shared = byPerson.get(who);
+    return {
+      ...c,
+      key: `${c.instance}:${c.id}`,
+      person: who,
+      color: valid(c.color) ? c.color : (shared.own ?? shared.palette),
+    };
+  });
+}
+
+/** The people on the page: one per person (a calendar without one is its
+ *  own person), with the keys of their calendars and the first colour. */
+export function people(shown) {
+  const out = new Map();
+  for (const c of shown ?? []) {
+    if (!out.has(c.person)) out.set(c.person, { key: `p:${c.person}`, name: c.person, color: c.color, keys: [] });
+    out.get(c.person).keys.push(c.key);
+  }
+  return [...out.values()];
 }
 
 /** The day an event's time falls on (`AAAA-MM-JJ`). */

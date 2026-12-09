@@ -5,7 +5,7 @@
   import { weatherOf } from '../lib/icons.js';
   import { sky, watchSky, days as forecastDays } from '../lib/sky.svelte.js';
   import { calendarPresent } from '../lib/calendars.js';
-  import { VIEWS, dayOf, dateOf, addDays, monday, span, step, legend, byDay, holidaysOf, daysOf, waiting, readHiddenCalendars, firstOfMonth, timed, lanes, hoursShown } from '../lib/agenda.js';
+  import { VIEWS, dayOf, dateOf, addDays, monday, span, step, legend, byDay, holidaysOf, daysOf, waiting, readHiddenCalendars, firstOfMonth, timed, lanes, hoursShown, people } from '../lib/agenda.js';
   import Icon from '../ui/Icon.svelte';
 
   /** « Calendrier »: the family's days, read from across the room (the
@@ -39,6 +39,9 @@
   const asking = $derived(look);
   const shownDays = $derived(daysOf(look.from, look.days));
   const calendars = $derived(legend(data?.calendars));
+  // One chip and one column per person, whatever their number of calendars.
+  const persons = $derived(people(calendars));
+  const isOff = (p) => p.keys.every((k) => hidden.has(k));
   const perDay = $derived(byDay(data, shownDays, hidden, nowText));
   const holidays = $derived(holidaysOf(data));
   const missing = $derived(waiting(data?.calendars));
@@ -54,7 +57,8 @@
         seen.get(key).add(e.key);
       }
     }
-    return new Map([...seen].map(([k, s]) => [k, s.size]));
+    const byCalendar = new Map([...seen].map(([k, s]) => [k, s.size]));
+    return new Map(persons.map((p) => [p.key, p.keys.reduce((n, k) => n + (byCalendar.get(k) ?? 0), 0)]));
   });
 
   // The forecast's days, by date.
@@ -121,10 +125,13 @@
     if (next !== 'mois') anchor = today;
   }
 
-  function toggle(key) {
+  function toggle(person) {
     const next = new Set(hidden);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
+    const off = isOff(person);
+    for (const key of person.keys) {
+      if (off) next.delete(key);
+      else next.add(key);
+    }
     hidden = next;
     savePref('maison-calendrier-masques', JSON.stringify([...next]));
   }
@@ -180,11 +187,11 @@
     }
     if (view !== 'jour') return [];
     const list = perDay.get(anchor) ?? [];
-    return calendars
-      .filter((c) => !hidden.has(c.key))
-      .map((c) => {
-        const own = list.filter((e) => `${e.instance}:${e.calendar}` === c.key);
-        return { ...c, today: anchor === today, past: anchor < today, band: band(own), events: placed(own) };
+    return persons
+      .filter((p) => !isOff(p))
+      .map((p) => {
+        const own = list.filter((e) => p.keys.includes(`${e.instance}:${e.calendar}`));
+        return { ...p, today: anchor === today, past: anchor < today, band: band(own), events: placed(own) };
       })
       .filter((c) => c.band.length || c.events.length);
   });
@@ -229,11 +236,11 @@
     </nav>
   </header>
 
-  {#if calendars.length > 1}
+  {#if persons.length > 1}
     <ul class="people" aria-label={t('calendrier.legende')}>
-      {#each calendars as c (c.key)}
+      {#each persons as c (c.key)}
         <li>
-          <button class:off={hidden.has(c.key)} style:--c={c.color} onclick={() => toggle(c.key)} aria-pressed={!hidden.has(c.key)}>
+          <button class:off={isOff(c)} style:--c={c.color} onclick={() => toggle(c)} aria-pressed={!isOff(c)}>
             <span class="who" aria-hidden="true">{initial(c.name)}</span>
             <span class="pname">{c.name}</span>
             <span class="pcount num">{counts.get(c.key) ?? 0}</span>
