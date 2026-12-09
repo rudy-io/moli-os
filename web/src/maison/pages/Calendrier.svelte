@@ -164,7 +164,12 @@
         open = null;
       }
     }, 10_000);
-    const refresh = setInterval(load, REFRESH);
+    // The family's own (events, schedules, meals) may change from a phone.
+    const refresh = setInterval(() => {
+      load();
+      loadFamille();
+      loadHolidays();
+    }, REFRESH);
     const touch = () => (touched = Date.now());
     addEventListener('pointerdown', touch, { passive: true });
     addEventListener('keydown', touch);
