@@ -32,6 +32,10 @@ mur. **Rien ne sort de la maison** : un calendrier en ligne est seulement lu.
 `color` (`#rrggbb`, facultatif) : la couleur du calendrier sur la page ; sans elle, une couleur
 d'une palette, dans l'ordre.
 
+Un événement écrit par l'appli SimpleCal sans heure (elle le met de 9 h à 10 h pile) prend
+l'heure écrite dans son nom (« 19h30 théâtre », « dentiste 9h », « 14:30 ») pour une heure,
+sinon il compte pour la journée.
+
 `person` (facultatif) : à qui est le calendrier, quand une personne en a plusieurs (un perso, un
 pro…) : `person = "Alex"` sur chacun, et la page n'en montre qu'une pastille et qu'une
 colonne, dans une seule couleur.

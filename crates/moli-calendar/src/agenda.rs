@@ -326,6 +326,61 @@ struct Draft {
     except: Vec<Moment>,
     replaces: Option<Moment>,
     cancelled: bool,
+    /// The app that wrote it (`X-APPLE-CREATOR-IDENTITY`).
+    creator: Option<String>,
+}
+
+/// The app SimpleCal writes an event given no hour from 09:00 to 10:00: its
+/// owner often puts the hour in the name instead (« 19h30 théâtre »).
+const UNTIMED_BY: &str = "jp.simplecal";
+
+/// An hour written in a name: `19h30`, `9h`, `12 h 15`, `14:30`.
+fn time_in_name(name: &str) -> Option<Time> {
+    let chars: Vec<char> = name.chars().collect();
+    let digits = |from: usize| {
+        let mut end = from;
+        while end < chars.len() && end - from < 3 && chars[end].is_ascii_digit() {
+            end += 1;
+        }
+        end
+    };
+    let skip_spaces = |mut i: usize| {
+        while i < chars.len() && chars[i] == ' ' {
+            i += 1;
+        }
+        i
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let starts_number = chars[i].is_ascii_digit() && (i == 0 || !chars[i - 1].is_ascii_digit());
+        if !starts_number {
+            i += 1;
+            continue;
+        }
+        let end = digits(i);
+        let hour: String = chars[i..end].iter().collect();
+        let sep = skip_spaces(end);
+        if end - i <= 2 && sep < chars.len() && matches!(chars[sep], 'h' | 'H' | ':') {
+            let colon = chars[sep] == ':';
+            let after = skip_spaces(sep + 1);
+            let m_end = digits(after);
+            let minutes: String = chars[after..m_end].iter().collect();
+            // `h` then a letter is a word (« 3 heures », « 2 hommes »).
+            let word = !colon && m_end == after && chars.get(after).is_some_and(|c| c.is_alphabetic());
+            let minute = match minutes.len() {
+                2 => minutes.parse::<i8>().ok(),
+                0 if !colon => Some(0),
+                _ => None,
+            };
+            if let (Ok(h), Some(m), false) = (hour.parse::<i8>(), minute, word)
+                && let Ok(time) = Time::new(h, m, 0, 0)
+            {
+                return Some(time);
+            }
+        }
+        i = end;
+    }
+    None
 }
 
 fn days_after(day: Date, n: i64) -> Option<Date> {
@@ -341,11 +396,33 @@ impl Draft {
             }
             return;
         }
-        let Some(start) = self.start else {
+        let Some(mut start) = self.start else {
             agenda.skipped += 1;
             return;
         };
-        let length = match (&start, self.end, self.duration) {
+        let mut end = self.end;
+        // Given no hour in SimpleCal (09:00 to 10:00 sharp): at the hour
+        // written in its name, for an hour; else all day long.
+        if self.creator.as_deref() == Some(UNTIMED_BY)
+            && let Start::At(dt, z) = &start
+            && dt.time() == Time::constant(9, 0, 0, 0)
+            && let Some(Moment::At(e)) = end
+            && z.to_timestamp(*dt).is_ok_and(|at| e.duration_since(at) == SignedDuration::from_hours(1))
+        {
+            let (day, z) = (dt.date(), z.clone());
+            if let Some(time) = self.name.as_deref().and_then(time_in_name) {
+                let dt = day.to_datetime(time);
+                end = z
+                    .to_timestamp(dt)
+                    .ok()
+                    .map(|at| Moment::At(at + SignedDuration::from_hours(1)));
+                start = Start::At(dt, z);
+            } else {
+                start = Start::Day(day);
+                end = days_after(day, 1).map(Moment::Day);
+            }
+        }
+        let length = match (&start, end, self.duration) {
             (Start::Day(from), Some(Moment::Day(end)), _) => {
                 Length::Days(i64::from((end - *from).get_days()).max(1))
             }
@@ -432,6 +509,7 @@ pub fn parse(text_in: &str, zone: &TimeZone) -> Agenda {
                 "EXDATE" => event.except.extend(moments(&prop, zone)),
                 "RECURRENCE-ID" => event.replaces = moments(&prop, zone).first().copied(),
                 "STATUS" => event.cancelled = value == "CANCELLED",
+                "X-APPLE-CREATOR-IDENTITY" => event.creator = Some(prop.value.trim().to_owned()),
                 _ => {}
             },
             _ => {}
@@ -1082,6 +1160,55 @@ BEGIN:VEVENT\r\nSUMMARY:Réveillon\r\nDTSTART;VALUE=DATE:20261224\r\nEND:VEVENT\
             ]
         );
         assert_eq!(view.holidays.len(), 1, "Noël");
+    }
+
+    #[test]
+    fn simplecal_untimed_events_take_the_hour_in_their_name_or_the_whole_day() {
+        let text = "BEGIN:VEVENT
+UID:a
+SUMMARY:19h30 théâtre
+DTSTART;TZID=Europe/Paris:20261204T090000
+DTEND;TZID=Europe/Paris:20261204T100000
+X-APPLE-CREATOR-IDENTITY:jp.simplecal
+END:VEVENT
+BEGIN:VEVENT
+UID:b
+SUMMARY:Courses
+DTSTART;TZID=Europe/Paris:20261205T090000
+DTEND;TZID=Europe/Paris:20261205T100000
+X-APPLE-CREATOR-IDENTITY:jp.simplecal
+END:VEVENT
+BEGIN:VEVENT
+UID:c
+SUMMARY:Réunion
+DTSTART;TZID=Europe/Paris:20261206T090000
+DTEND;TZID=Europe/Paris:20261206T100000
+END:VEVENT
+";
+        let shown = times(text, d(2026, 12, 1), d(2026, 12, 8));
+        assert_eq!(
+            shown,
+            vec![
+                ("19h30 théâtre".into(), "2026-12-04T19:30".into(), "2026-12-04T20:30".into()),
+                ("Courses".into(), "2026-12-05".into(), "2026-12-06".into()),
+                // Written by another app: 09:00 is its hour.
+                ("Réunion".into(), "2026-12-06T09:00".into(), "2026-12-06T10:00".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn hours_read_in_names() {
+        let t = |s: &str| time_in_name(s).map(|t| (t.hour(), t.minute()));
+        assert_eq!(t("19h30 théâtre"), Some((19, 30)));
+        assert_eq!(t("Dentiste 9h"), Some((9, 0)));
+        assert_eq!(t("rdv 12 h 15"), Some((12, 15)));
+        assert_eq!(t("appel 14:30"), Some((14, 30)));
+        assert_eq!(t("15h 30 réunion"), Some((15, 30)));
+        assert_eq!(t("3 heures de route"), None);
+        assert_eq!(t("Anniversaire 2026"), None);
+        assert_eq!(t("25h"), None);
+        assert_eq!(t("Courses"), None);
     }
 
     #[test]
