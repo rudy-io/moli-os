@@ -6,16 +6,13 @@
   // type, reusing the names the engine already holds and never dropping one
   // (the stored week may still play it). Everything is written as the engine
   // reads it — JSON on `chauffage:maison`'s own points — and every save is
-  // checked there too.
-  //
-  // `bare`: rendered inside a room's card (the heating page's single tile),
-  // without its own card; alone otherwise.
+  // checked there too. It stands on its own card, head of the heating page.
   import { device, value, act, reachable, num } from '../lib/home.svelte.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
   import { DAYS, minutesOf, hhmm, programmeKey, GRID } from '../lib/schedule.js';
-  import { minuteAt, dragSlot, warmth } from '../lib/week.js';
+  import { minuteAt, dragSlot, insertSlot, warmth } from '../lib/week.js';
 
-  let { id, bare = false } = $props();
+  let { id } = $props();
 
   const MINUTES_IN_DAY = 24 * 60;
   const MAX_MODES = 8;
@@ -137,7 +134,8 @@
   }
 
   /** A new slot lands in the middle of the day's longest stretch, on the
-   *  grid — where the room's day editor puts one — never after the last. */
+   *  grid — where the room's day editor puts one — and takes its place in
+   *  time, never after the last. */
   function addSlot() {
     if (!dayDraft || dayDraft.slots.length >= MAX_SLOTS) return;
     const mins = dayDraft.slots.map((s) => minutesOf(s.time) ?? 0);
@@ -147,7 +145,7 @@
       const mid = Math.round((m + end) / 2 / GRID) * GRID;
       if (mid > m && mid < end && end - m > best.len) best = { len: end - m, at: mid };
     });
-    dayDraft.slots = [...dayDraft.slots, { time: hhmm(best.at), mode: modes[0]?.name ?? '' }];
+    dayDraft.slots = insertSlot(dayDraft.slots, { time: hhmm(best.at), mode: modes[0]?.name ?? '' });
   }
 
   /** The day's save: its slots as its day type — its own name kept when no
@@ -212,6 +210,11 @@
       holds(name).slots = slots.map((s) => ({ ...s }));
       next[day] = name;
     }
+    // The engine reads a week that is not the full seven as empty and refuses
+    // to write one: on a fresh house the days not being saved take the type
+    // just saved, so the week always arrives complete.
+    const filled = next[openDay] ?? '';
+    for (const day of DAYS) if (!next[day]) next[day] = filled;
     busy = true;
     const written = await act(`${id}/day_types`, JSON.stringify(types), t('maison.chauffage.maison.enregistrer'));
     if (written === 'ok' || written === 'held') {
@@ -282,7 +285,11 @@
   }
 </script>
 
-{#snippet house()}
+<section class="card maison" class:unreachable={!reachable(id)}>
+  <div class="card-head">
+    <h2>{t('maison.chauffage.maison.titre')}</h2>
+  </div>
+  <p class="muted">{t('maison.chauffage.maison.aide')}</p>
   <p class="state">
     {active === 'programme'
       ? t('maison.chauffage.maison.au_calendrier')
@@ -479,21 +486,7 @@
       {#if modesErr}<p class="err">{modesErr}</p>{/if}
     </div>
   {/if}
-{/snippet}
-
-{#if bare}
-  <div class="house" class:unreachable={!reachable(id)}>
-    {@render house()}
-  </div>
-{:else}
-  <section class="card maison" class:unreachable={!reachable(id)}>
-    <div class="card-head">
-      <h2>{t('maison.chauffage.maison.titre')}</h2>
-    </div>
-    <p class="muted">{t('maison.chauffage.maison.aide')}</p>
-    {@render house()}
-  </section>
-{/if}
+</section>
 
 <style>
   .maison {
@@ -502,13 +495,6 @@
     padding: 16px 18px;
     border-radius: var(--r-md);
     background: var(--surface-2);
-  }
-  .house {
-    display: grid;
-    gap: 12px;
-    margin-top: 4px;
-    padding-top: 12px;
-    border-top: 1px solid var(--surface-3);
   }
   .unreachable {
     opacity: 0.5;

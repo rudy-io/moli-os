@@ -37,6 +37,18 @@ export function dragBoundary(spec, steps, index, minute) {
   return moveStep(spec, steps, index, minute);
 }
 
+/** A slot added to a day type, in time's place: the day stays sorted, so its
+ *  bands and its boundaries read it in order however the slots were added. */
+export function insertSlot(slots, slot) {
+  const list = Array.isArray(slots) ? slots : [];
+  const at = minutesOf(slot?.time) ?? 0;
+  const out = [...list];
+  let i = 0;
+  while (i < out.length && (minutesOf(out[i]?.time) ?? 0) <= at) i += 1;
+  out.splice(i, 0, slot);
+  return out;
+}
+
 /** A day type's boundary dragged: the slot at `index` (never the first, at
  *  00:00) takes `minute` on the grid, kept one grid away from its neighbours
  *  (midnight and the end of the day included). The slots back as they are when

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DAYS, scheduleSpec, parseDay } from './schedule.js';
-import { warmth, bands, minuteAt, dragBoundary, dragSlot, now, copyWeek, MINUTES_IN_DAY } from './week.js';
+import { warmth, bands, minuteAt, dragBoundary, dragSlot, insertSlot, now, copyWeek, MINUTES_IN_DAY } from './week.js';
 
 const point = (key, kind, write = true) => ({ key, kind, access: { read: true, write }, semantic: 'other' });
 const thermostat = ({ min = 5, max = 25, days = DAYS } = {}) => ({
@@ -68,6 +68,24 @@ test('a day type boundary drags on the grid, a grid from its neighbours', () => 
     { time: '06:30', mode: 'c' },
   ];
   assert.deepEqual(dragSlot(tight, 1, 500), tight, 'neighbours too close to move');
+});
+
+test('a slot added mid-day lands in time\'s place and its boundary drags from there', () => {
+  const day = [
+    { time: '00:00', mode: 'nuit' },
+    { time: '06:00', mode: 'jour' },
+    { time: '18:00', mode: 'soir' },
+  ];
+  const added = insertSlot(day, { time: '12:00', mode: 'midi' });
+  assert.deepEqual(added.map((s) => s.time), ['00:00', '06:00', '12:00', '18:00']);
+  // The day reads in order: each boundary drags between its time neighbours.
+  assert.equal(dragSlot(added, 2, 600)[2].time, '10:00');
+  assert.equal(dragSlot(added, 2, 30)[2].time, '06:15', 'never onto the previous slot');
+  assert.equal(dragSlot(added, 3, 1400)[3].time, '23:15');
+  // Insertion keeps equal times after the ones already there, and a day
+  // without a readable time lands at midnight.
+  assert.deepEqual(insertSlot([], { time: '06:00', mode: 'a' }).map((s) => s.time), ['06:00']);
+  assert.equal(insertSlot(day, { time: 'bad', mode: 'b' })[0].time, '00:00');
 });
 
 test('today is said Monday first', () => {
