@@ -291,7 +291,9 @@
   // readable even when four things happen at once.
   const widthOf = (e) => (e.lanes === 1 ? 1 : Math.min(1.7 / e.lanes, 1 - e.lane / e.lanes));
   const range = $derived(hoursShown(columns.flatMap((c) => [...c.events, ...c.pieces])));
-  const RAIL = { semaine: 22, jour: 34 };
+  // The week: a thin bar per lane, side by side; a person's day: one wide
+  // bar, with its icon.
+  const railOf = (c) => (!c.pieces.length ? 0 : view === 'jour' ? 34 : c.pieces[0].lanes * 9 + 3);
   const banded = $derived(columns.some((c) => c.band.length));
   const nowShown = $derived(columns.some((c) => c.today) && nowMinutes >= range.first && nowMinutes <= range.last);
   const at = (m) => `${((m - range.first) / (range.last - range.first)) * 100}%`;
@@ -412,7 +414,7 @@
             {/each}
             <div class="lanes">
               {#each columns as c (c.key)}
-                <div class="col" class:past={view === 'semaine' && c.past} class:today={c.today} style:--rail={`${c.pieces.length ? RAIL[view] : 0}px`}>
+                <div class="col" class:past={view === 'semaine' && c.past} class:today={c.today} style:--rail={`${railOf(c)}px`}>
                   {#if c.today && nowShown}
                     <div class="nowshade" style:height={at(nowMinutes)}></div>
                   {/if}
@@ -422,8 +424,8 @@
                       class:moved={p.schedules.some((x) => x.moved)}
                       style:top={at(p.from)}
                       style:height={`calc(${at(p.to)} - ${at(p.from)})`}
-                      style:left={`calc(var(--rail) * ${p.lane / p.lanes} + 2px)`}
-                      style:width={`calc(var(--rail) / ${p.lanes} - 2px)`}
+                      style:left={view === 'jour' ? `calc(var(--rail) * ${p.lane / p.lanes} + 2px)` : `${3 + p.lane * 9}px`}
+                      style:width={view === 'jour' ? `calc(var(--rail) / ${p.lanes} - 2px)` : '6px'}
                       style:background={stripes(p.colors, p.kind === 'ride' ? 78 : 30)}
                       onclick={() => openPiece(p)}
                       title={pieceTitle(p)}
