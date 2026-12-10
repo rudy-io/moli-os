@@ -1369,5 +1369,18 @@
   "pilotes.sonos.surround_right": "Rear right",
   "pilotes.sonos.trueplay_available": "Trueplay calibration available",
   "pilotes.sonos.trueplay_enabled": "Trueplay enabled",
-  "pilotes.sonos.reglage_invalide": "Invalid Sonos tuning value"
+  "pilotes.sonos.reglage_invalide": "Invalid Sonos tuning value",
+  "pilotes.chauffage.maison.modes": "Heating modes",
+  "pilotes.chauffage.maison.journees": "Day types",
+  "pilotes.chauffage.maison.semaine": "Week",
+  "pilotes.chauffage.maison.mode_actif": "Mode",
+  "pilotes.chauffage.maison.mode_duree": "Mode length",
+  "pilotes.chauffage.maison.mode_fin": "Mode until",
+  "pilotes.chauffage.maison.modes_refuse": "Modes refused: 1 to 8 modes, unique names, temperatures 0 to 30 °C on the half degree",
+  "pilotes.chauffage.maison.journees_refuse": "Day types refused: 1 to 8 types, slots from 00:00 to existing modes",
+  "pilotes.chauffage.maison.semaine_refuse": "Week refused: the seven days, each to a day type",
+  "pilotes.chauffage.maison.calendrier_sans_place": "Calendar refused: the house is at its programme limit, no room for the calendar",
+  "pilotes.chauffage.maison.mode_actif_refuse": "Unknown mode: one of the modes, or \"programme\"",
+  "pilotes.chauffage.maison.mode_coupe": "Rooms cut by the mode",
+  "pilotes.chauffage.maison.mode_actif_absence": "During an absence, only a person's order applies a mode"
 }

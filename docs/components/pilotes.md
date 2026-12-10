@@ -558,6 +558,62 @@ programmes = ["Normal", "Télétravail", "Vacances"]   # le premier est celui pa
   pas un point d'un autre appareil ou qui est une aide, un `away_mode` qui n'est ni `off` ni un
   programme, et une pièce d'id `maison` (l'appareil de la maison).
 
+### Les modes et la semaine de la maison (`crates/moli-heating/src/modes.rs`)
+
+Au-dessus des programmes, la maison nomme ses températures et sa semaine : **Confort 19°, Eco
+17°, Absent 16°, Off 0°**, des types de journées (**Travail**, **Repos**) posés sur les jours.
+Tout vit sur `chauffage:maison`, en trois points texte JSON (réglables, sémantique `config`,
+gardés d'un démarrage à l'autre) :
+
+- **`modes`** : `[{"name": "Confort", "temp": 19}, …]` — 1 à 8 modes, des noms uniques (comptés
+  comme les programmes : minuscules, sans accents), des températures de 0 à 30 °C sur le
+  demi-degré. **0 °C est `off`** (voir plus bas).
+- **`day_types`** : `[{"name": "Travail", "slots": [{"time": "08:00", "mode": "Eco"}, …]}, …]` —
+  1 à 8 types, chacun de 1 à 6 créneaux (comme les semaines des pièces), le premier à 00:00, les
+  heures croissantes, chaque mode existant.
+- **`week`** : `{"monday": "Travail", …, "sunday": "Repos"}` — les sept jours, chacun vers un
+  type de journée, **retenu par son nom**.
+
+Les trois ensemble se lisent séparément : un écrit est **validé contre les deux autres**, donc
+renommer ou retirer un mode dont un créneau se sert est refusé (et dit), retirer ou renommer un
+type de journée que la semaine joue est **refusé** (la semaine nomme ses types : un remplacement
+par d'autres noms ne détourne pas des jours), et le mode actif dont le nom disparaît **finit**
+(dit au journal). Chaque pièce peut s'écrire seule (les modes d'abord), la semaine ne se
+complète qu'aux sept jours. Quand le trio est complet, il écrit les semaines du programme
+**« Calendrier »** (`weekly_schedule_calendrier_<jour>` de chaque pièce) : les créneaux dépliés,
+chaque température **bornée à la pièce** (min … max) — un mode à 0 °C y donne le minimum de la
+pièce, un mode à 30 °C son maximum. Ce programme est ajouté aux programmes de la maison s'il n'en
+porte déjà un dont la clé soit `calendrier` ; les semaines écrites à la main sur les programmes
+de la maison **ne sont jamais écrasées**. Le calendrier **compte dans la limite des programmes**
+(1 à 8) : une maison déjà pleine n'a pas de place pour lui — ses écritures sont refusées, en
+disant pourquoi. Pour jouer le calendrier, choisissons le programme « Calendrier » (ou un mode,
+ci-dessous).
+
+- **`mode`** (réglable) : `programme` (le calendrier joue) ou le nom d'un mode, appliqué
+  aussitôt à toute la maison. **`mode_minutes`** (réglable, 0 à 720) : la durée du mode, 0
+  jusqu'au début du lendemain heure de la maison (les changements d'heure compris) ;
+  **`mode_until`** (lecture) : sa fin en RFC 3339, vide sans mode ; **`mode_cut`** (lecture) :
+  les pièces qu'un mode à 0 °C a coupées. Un mode : chaque pièce en `auto` prend sa température
+  en consigne **maintenue** jusqu'à la fin (comme un boost écrit), les boosts en cours
+  finissent ; une pièce éteinte **à la main** (hors `mode_cut`) est laissée telle quelle — une
+  pièce coupée par la maison ou par un mode (`mode_cut`) remonte à la température du mode. Un
+  mode qui en remplace un autre **garde la liste** : ses pièces à elles restent à sa fin. Un
+  mode à
+  0 °C met en `off` les pièces allumées, leurs vannes à leur plus bas — pas un « 0 °C strict » :
+  le moteur n'écrit jamais sous le minimum d'une pièce — et retient **les pièces qu'il a
+  coupées seules** (`mode_cut`) : à la fin, seules elles reviennent en `auto` (au journal). La
+  garde hors-gel de la maison cède au mode. À la fin (durée écoulée, minuit, `programme`
+  redemandé, ou un choix de la maison écrit par-dessus — `programme`, `today_as`,
+  `system_mode`), le calendrier rejoue, les maintiens tombent. **L'ordre d'une personne sur
+  `mode` lève une absence en cours**, comme sur `programme` ; pendant une absence, **seul un
+  ordre d'une personne** applique un mode (un mode chaufferait une maison vide).
+- **Changer la température d'un mode en cours** le garde (nom et fin), et les pièces et les
+  semaines du programme « Calendrier » prennent la nouvelle.
+- **Au redémarrage**, chaque pièce se relit séparément : une pièce illisible est laissée telle
+  quelle (dit au journal), les autres tiennent. Un `mode_until` déjà passé fait tomber le mode
+  et le calendrier reprend — et les pièces que le mode avait coupées reviennent en `auto`, dès
+  le démarrage.
+
 ## `z2m` : Zigbee via Zigbee2MQTT (`crates/moli-z2m`)
 
 - **Couvre** : tous les appareils Zigbee que Zigbee2MQTT sait décrire (~4 000), sans code par marque.

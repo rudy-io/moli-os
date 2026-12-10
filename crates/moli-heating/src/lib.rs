@@ -83,6 +83,7 @@
 
 pub mod hand;
 pub mod house;
+pub mod modes;
 pub mod opening;
 pub mod regulation;
 pub mod schedule;
@@ -442,6 +443,13 @@ impl Heating {
     /// `zone`: the house's time zone (the schedule follows local time).
     #[must_use]
     pub fn new(hub: Hub, rooms: Vec<Room>, house: Option<House>, zone: jiff::tz::TimeZone) -> Self {
+        // The calendar writes a programme of its own, so the weeks set by
+        // hand on the house's are never overwritten; the house makes room
+        // for it, counting it in its limit.
+        let house = house.map(|mut house| {
+            house.room_for_the_calendar();
+            house
+        });
         Self {
             hub,
             rooms,
@@ -663,7 +671,7 @@ enum Overlay {
 }
 
 /// The local day (Monday 0) and minute of the day.
-fn local(zone: &jiff::tz::TimeZone) -> (usize, u16) {
+pub(crate) fn local(zone: &jiff::tz::TimeZone) -> (usize, u16) {
     let now = jiff::Timestamp::now().to_zoned(zone.clone());
     let day = usize::try_from(now.weekday().to_monday_zero_offset()).unwrap_or(0);
     let minute = u16::from(now.hour().unsigned_abs()) * 60 + u16::from(now.minute().unsigned_abs());
@@ -692,7 +700,7 @@ fn numeric(
 }
 
 /// A writable length in whole minutes (0 to [`MAX_MINUTES`]).
-fn minutes(key: &str, label: String) -> PointSpec {
+pub(crate) fn minutes(key: &str, label: String) -> PointSpec {
     PointSpec {
         key: key.into(),
         label: label.into(),
@@ -711,7 +719,7 @@ fn minutes(key: &str, label: String) -> PointSpec {
 }
 
 /// A read-only end (RFC 3339).
-fn until(key: &str, label: String) -> PointSpec {
+pub(crate) fn until(key: &str, label: String) -> PointSpec {
     PointSpec {
         key: key.into(),
         label: label.into(),
@@ -791,7 +799,7 @@ fn valve_devices(room: &Room) -> Vec<DeviceId> {
     devices
 }
 
-fn schedule_point(key: String, label: String) -> PointSpec {
+pub(crate) fn schedule_point(key: String, label: String) -> PointSpec {
     PointSpec {
         key: key.into(),
         label: label.into(),
@@ -1956,6 +1964,11 @@ impl Driver for Heating {
                 let mut run = restore(ctx, room, house, (play(&hrun).programme, left.as_deref()));
                 self.restore_heated(ctx, &mut run);
                 runs.push(run);
+            }
+            // A mode whose end came while Moli was down: the rooms it cut
+            // go back to `auto`, as its end would have done.
+            if let Some(h) = hrun.as_mut() {
+                self.finish_expired(ctx, h, &mut runs);
             }
             let mut sources: Vec<_> = self
                 .sources
