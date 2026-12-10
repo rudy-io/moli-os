@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DAYS, scheduleSpec, parseDay } from './schedule.js';
-import { warmth, bands, minuteAt, dragBoundary, dragSlot, insertSlot, now, copyWeek, MINUTES_IN_DAY } from './week.js';
+import { warmth, bands, minuteAt, dragBoundary, dragSlot, insertSlot, addSpot, now, copyWeek, MINUTES_IN_DAY } from './week.js';
 
 const point = (key, kind, write = true) => ({ key, kind, access: { read: true, write }, semantic: 'other' });
 const thermostat = ({ min = 5, max = 25, days = DAYS } = {}) => ({
@@ -86,6 +86,16 @@ test('a slot added mid-day lands in time\'s place and its boundary drags from th
   // without a readable time lands at midnight.
   assert.deepEqual(insertSlot([], { time: '06:00', mode: 'a' }).map((s) => s.time), ['06:00']);
   assert.equal(insertSlot(day, { time: 'bad', mode: 'b' })[0].time, '00:00');
+});
+
+test('the new-slot spot is the middle of the longest stretch, or nowhere', () => {
+  const day = [
+    { time: '00:00', mode: 'a' },
+    { time: '06:00', mode: 'b' },
+  ];
+  assert.equal(addSpot(day), 900, 'the middle of the long stretch, on the grid');
+  assert.equal(addSpot([{ time: '23:45', mode: 'a' }]), null, 'no stretch can take one');
+  assert.equal(addSpot([]), null, 'an empty day has nowhere');
 });
 
 test('today is said Monday first', () => {

@@ -10,7 +10,7 @@
   import { device, value, act, reachable, num } from '../lib/home.svelte.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
   import { DAYS, minutesOf, hhmm, programmeKey, GRID } from '../lib/schedule.js';
-  import { minuteAt, dragSlot, insertSlot, warmth } from '../lib/week.js';
+  import { minuteAt, dragSlot, insertSlot, addSpot, warmth } from '../lib/week.js';
 
   let { id } = $props();
 
@@ -60,6 +60,7 @@
         const mode = modes.find((m) => m.name === slot.mode);
         return {
           width: ((end - start) / MINUTES_IN_DAY) * 100,
+          at: start,
           mode: slot.mode,
           temp: mode ? deg(mode.temp) : '',
           color: fill(mode ? mode.temp : 0),
@@ -71,6 +72,16 @@
 
   /** A minute of the day as a share of the 24 h, for the editors. */
   const pct = (min) => `${(min / MINUTES_IN_DAY) * 100}%`;
+
+  /** What a day bar says to a screen reader: the day, then its slots — mode
+   *  and hour — so the bar is not just « programmer lundi ». */
+  const dayLabel = (row) =>
+    row.segments.length
+      ? t('maison.chauffage.maison.editer_jour_slots', {
+          day: dayName(row.day),
+          slots: row.segments.map((seg) => `${seg.mode} ${hhmm(seg.at)}`).join(', '),
+        })
+      : t('maison.chauffage.maison.editer_jour', { day: dayName(row.day) });
 
   // A boundary dragged in the day's timeline: the draft takes it as it moves,
   // and the day leaves by « Enregistrer », like every other edit here.
@@ -135,18 +146,22 @@
 
   /** A new slot lands in the middle of the day's longest stretch, on the
    *  grid — where the room's day editor puts one — and takes its place in
-   *  time, never after the last. */
+   *  time, never after the last. When no stretch can take one, nothing is
+   *  added: the button says so by staying down. */
   function addSlot() {
     if (!dayDraft || dayDraft.slots.length >= MAX_SLOTS) return;
-    const mins = dayDraft.slots.map((s) => minutesOf(s.time) ?? 0);
-    let best = { len: -1, at: 0 };
-    mins.forEach((m, i) => {
-      const end = mins[i + 1] ?? MINUTES_IN_DAY;
-      const mid = Math.round((m + end) / 2 / GRID) * GRID;
-      if (mid > m && mid < end && end - m > best.len) best = { len: end - m, at: mid };
-    });
-    dayDraft.slots = insertSlot(dayDraft.slots, { time: hhmm(best.at), mode: modes[0]?.name ?? '' });
+    const at = addSpot(dayDraft.slots);
+    if (at == null) return;
+    dayDraft.slots = insertSlot(dayDraft.slots, { time: hhmm(at), mode: modes[0]?.name ?? '' });
   }
+
+  /** The names this card generates for itself (« Jour 3 »): only those may
+   *  be taken over as free names — a day type someone wrote keeps its slots. */
+  const generatedName = (name) => {
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const [head, tail = ''] = t('maison.chauffage.maison.journee_auto').split('{n}');
+    return new RegExp(`^${esc(head)}\\d+${esc(tail)}$`).test(name);
+  };
 
   /** The day's save: its slots as its day type — its own name kept when no
    *  other day plays it (or when the shape fits), a held-elsewhere name or
@@ -167,7 +182,8 @@
       if (!known(slots[i].mode)) bad = true;
       const mine = minutesOf(slots[i].time);
       const before = i > 0 ? minutesOf(slots[i - 1].time) : -1;
-      if (mine == null || (i > 0 && mine <= before)) bad = true;
+      // On the quarter-hour grid, as the timeline's own steps: 07:07 is not.
+      if (mine == null || mine % GRID !== 0 || (i > 0 && mine <= before)) bad = true;
     }
     if (bad) {
       dayErr = t('maison.chauffage.maison.err_jour');
@@ -177,8 +193,10 @@
     const types = dayTypes.map((d) => ({ name: d.name, slots: d.slots.map((s) => ({ time: s.time, mode: s.mode })) }));
     const holds = (name) => types.find((d) => d.name === name);
     const same = (ty) => JSON.stringify(ty.slots) === JSON.stringify(slots);
-    // A name is free when no day's week plays it but the one being saved.
-    const played = (name, day) => DAYS.some((d) => d !== day && (week?.[d] ?? '') === name);
+    // A name is free when no day's week plays it but the one being saved —
+    // the days saved together take the new shape as one, so they hold no
+    // name against each other.
+    const played = (name, day) => DAYS.some((d) => d !== day && !targets.includes(d) && (week?.[d] ?? '') === name);
     const taken = new Set();
     const byShape = new Map();
     let fresh = 1;
@@ -190,9 +208,11 @@
         name = current;
       } else {
         name = byShape.get(JSON.stringify(slots)) ?? '';
+        // Only the names this card generates are free to take over: a day
+        // type written by hand or through the API keeps the slots it holds.
         const orphan = name
           ? undefined
-          : types.find((d) => !taken.has(d.name) && !DAYS.some((x) => (week?.[x] ?? '') === d.name));
+          : types.find((d) => !taken.has(d.name) && generatedName(d.name) && !DAYS.some((x) => (week?.[x] ?? '') === d.name));
         if (orphan) name = orphan.name;
         else if (!name && types.length >= 8) {
           dayErr = t('maison.chauffage.maison.err_types_plein');
@@ -257,11 +277,19 @@
       modesErr = t('maison.chauffage.maison.hors_ligne');
       return;
     }
-    const list = (modeDraft ?? []).map((m) => ({ name: String(m.name ?? '').trim(), temp: Number(m.temp) }));
+    // An emptied temperature is no temperature: it stays a refusal, never a
+    // silent 0 °C mode.
+    const list = (modeDraft ?? []).map((m) => ({
+      name: String(m.name ?? '').trim(),
+      temp: m.temp === '' || m.temp == null ? Number.NaN : Number(m.temp),
+    }));
     const bad = () => {
       modesErr = t('maison.chauffage.maison.err_modes');
     };
     if (!named(list)) return bad();
+    // « programme » is the house's own word for the calendar playing: the
+    // engine refuses it as a mode's name, the card says it first.
+    if (list.some((m) => m.name === 'programme')) return bad();
     if (list.some((m) => !Number.isFinite(m.temp) || m.temp < 0 || m.temp > 30 || (m.temp * 2) % 1 !== 0)) {
       return bad();
     }
@@ -374,7 +402,7 @@
           class="strip-row"
           class:open={openDay === row.day}
           aria-expanded={openDay === row.day}
-          aria-label={t('maison.chauffage.maison.editer_jour', { day: dayName(row.day) })}
+          aria-label={dayLabel(row)}
           onclick={() => toggleDay(row.day)}
         >
           <span class="strip-day">{dayName(row.day)}</span>
@@ -420,7 +448,7 @@
           </div>
           <button
             class="pill tl-add"
-            disabled={dayDraft.slots.length >= MAX_SLOTS}
+            disabled={dayDraft.slots.length >= MAX_SLOTS || addSpot(dayDraft.slots) == null}
             onclick={addSlot}
             title={t('maison.chauffage.maison.creneau_ajouter')}
             aria-label={t('maison.chauffage.maison.creneau_ajouter')}

@@ -512,8 +512,10 @@ session ; `chrome --screenshot` ne rend jamais la main à cause du flux SSE.
   calendrier des modes ne joue que si son programme — le `Calendrier` du moteur — est en jeu,
   sinon la carte le dit), « aujourd'hui comme », et **la semaine en sept barres** : chaque jour
   y est une barre de créneaux colorés par mode. Un clic sur un jour l'ouvre **heure par heure**
-  (des créneaux « heure + mode », le premier à 00:00, « + » au milieu du plus long, inséré à sa
-  place), et **« Appliquer à »** le reproduit sur les autres jours cochés. Les types de journées
+  (des créneaux « heure + mode » au pas de 15 min, le premier à 00:00, « + » au milieu du plus
+  long, inséré à sa place — gris quand plus aucune plage ne peut le recevoir ; chaque jour
+  s'annonce aux lecteurs d'écran avec ses créneaux), et **« Appliquer à »** le reproduit sur
+  les autres jours cochés. Les types de journées
   restent invisibles : chaque jour s'écrit comme son type de journée, en gardant son nom quand
   aucun autre jour ne le joue (ou quand la forme convient), sinon un nom libre ou neuf — le
   moteur refuse toujours l'écriture qui orphèlerait un type que la semaine joue, et la semaine

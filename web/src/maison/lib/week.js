@@ -37,6 +37,20 @@ export function dragBoundary(spec, steps, index, minute) {
   return moveStep(spec, steps, index, minute);
 }
 
+/** Where « + » puts a new slot: the middle of the day's longest stretch, on
+ *  the grid, strictly inside it — where the room's day editor puts one.
+ *  null when no stretch of the day can take one. */
+export function addSpot(slots) {
+  const mins = (Array.isArray(slots) ? slots : []).map((s) => minutesOf(s?.time) ?? 0);
+  let best = { len: -1, at: 0 };
+  mins.forEach((m, i) => {
+    const end = mins[i + 1] ?? MINUTES_IN_DAY;
+    const mid = Math.round((m + end) / 2 / GRID) * GRID;
+    if (mid > m && mid < end && end - m > best.len) best = { len: end - m, at: mid };
+  });
+  return best.len < 0 ? null : best.at;
+}
+
 /** A slot added to a day type, in time's place: the day stays sorted, so its
  *  bands and its boundaries read it in order however the slots were added. */
 export function insertSlot(slots, slot) {
