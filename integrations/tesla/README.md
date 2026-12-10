@@ -151,9 +151,15 @@ Les températures suivent les réglages de la voiture (les °F sont convertis en
   seule la sonde `/vehicles` (1 h) est interrogée. Pour une voiture, en
   périodes par défaut : ≈ 24 requêtes/jour endormie, ≈ 144 sondes + 48 lectures
   complètes/jour éveillée au repos, jusqu'à ≈ 576/jour en recharge continue.
-  Les périodes par défaut (5 min / 10 min / 1 h) sont dimensionnées pour rester
-  dans le crédit mensuel de 10 dollars de la Fleet API à usage personnel ; les
-  réduire rapproche les mises à jour mais augmente la consommation. Ces
+  Les périodes par défaut (5 min / 10 min / 1 h) tiennent dans le crédit mensuel
+  de 10 dollars de la Fleet API à usage personnel pour une voiture qui dort une
+  partie de la journée ; les réduire rapproche les mises à jour mais augmente la
+  consommation. **Une voiture qui ne dort jamais, en revanche** — le mode vigie
+  la garde éveillée en continu — ne connaît que l'état « éveillée au repos » :
+  ≈ 192 requêtes/jour (144 sondes + 48 lectures complètes), **ce qui dépasse le
+  crédit mensuel**. La vigie permanente épuisera donc le crédit : le pilote se
+  gare alors (`EXCEEDED_LIMIT`) et reprend seul au changement de cycle ; sinon,
+  allonger les périodes pour cet usage. Ces
   chiffres sont l'arithmétique des périodes par défaut : la consommation réelle
   (endormissement effectif, requêtes/jour mesurées) sera vérifiée à la reprise
   des tests en décembre 2026. Si une

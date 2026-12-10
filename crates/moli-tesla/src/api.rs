@@ -40,6 +40,41 @@ impl std::fmt::Display for RateLimited {
 
 impl std::error::Error for RateLimited {}
 
+/// A condition of a failed answer, recognised from the status and the body
+/// when the answer arrives — **before** any of Tesla's own text joins the
+/// message. The run loop classifies by type (`downcast_ref`), never by
+/// substring: a response body that happens to carry one of these phrases
+/// cannot mislead it.
+#[derive(Debug)]
+pub enum Condition {
+    /// The refresh token has died (or the code was already spent): sign in
+    /// again ([`REFRESH_INVALID`]).
+    RefreshInvalid,
+    /// An answer went out with an access token Tesla no longer accepts
+    /// ([`TOKEN_EXPIRED`]).
+    TokenExpired,
+    /// A vehicle-level endpoint timed out: that car is asleep or unreachable
+    /// ([`VEHICLE_AWAY`]) — a per-vehicle condition, not a session failure.
+    VehicleAway,
+    /// The account is disabled by Tesla's billing limit
+    /// ([`ACCOUNT_DISABLED`]); `detail` names the status and the clipped
+    /// body Tesla sent with it.
+    AccountDisabled { detail: String },
+}
+
+impl std::fmt::Display for Condition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RefreshInvalid => f.write_str(REFRESH_INVALID),
+            Self::TokenExpired => f.write_str(TOKEN_EXPIRED),
+            Self::VehicleAway => f.write_str(VEHICLE_AWAY),
+            Self::AccountDisabled { detail } => write!(f, "{ACCOUNT_DISABLED} ({detail})"),
+        }
+    }
+}
+
+impl std::error::Error for Condition {}
+
 /// The application's scopes: the set registered on developer.tesla.com,
 /// asked for at the sign-in page and on the partner token alike.
 pub const SCOPE: &str = "openid offline_access user_data vehicle_device_data vehicle_cmds";
@@ -154,7 +189,7 @@ async fn grant(host: &str, body: &str) -> anyhow::Result<Token> {
     if !status.is_success() {
         let kind = answer.get("error").and_then(Json::as_str).unwrap_or("");
         if kind == "invalid_grant" {
-            bail!("{REFRESH_INVALID}");
+            return Err(anyhow::Error::new(Condition::RefreshInvalid));
         }
         let why = answer
             .get("error_description")
@@ -312,7 +347,9 @@ pub async fn partner_register(
             .unwrap_or("");
         let raw: String = String::from_utf8_lossy(&bytes).chars().take(300).collect();
         if billing_limit(status, &bytes) {
-            bail!("{ACCOUNT_DISABLED} (HTTP {status}, raw={raw})");
+            return Err(anyhow::Error::new(Condition::AccountDisabled {
+                detail: format!("HTTP {status}, raw={raw}"),
+            }));
         }
         if status == StatusCode::FAILED_DEPENDENCY {
             bail!(
@@ -402,10 +439,10 @@ async fn get(
         }));
     }
     if status == StatusCode::UNAUTHORIZED {
-        bail!("{TOKEN_EXPIRED}");
+        return Err(anyhow::Error::new(Condition::TokenExpired));
     }
     if vehicle_away(status, vehicle_away_on_408) {
-        bail!("{VEHICLE_AWAY}");
+        return Err(anyhow::Error::new(Condition::VehicleAway));
     }
     let answer: Json = serde_json::from_slice(&bytes).map_err(|_| {
         anyhow::anyhow!(moli_i18n::tr!(
@@ -428,7 +465,9 @@ async fn get(
             .take(200)
             .collect::<String>();
         if billing_limit(status, &bytes) {
-            bail!("{ACCOUNT_DISABLED} (HTTP {status}, raw={raw})");
+            return Err(anyhow::Error::new(Condition::AccountDisabled {
+                detail: format!("HTTP {status}, raw={raw}"),
+            }));
         }
         bail!("{why} (HTTP {status}, raw={raw})");
     }
@@ -492,12 +531,14 @@ pub async fn command(
         }));
     }
     if status == StatusCode::UNAUTHORIZED {
-        bail!("{TOKEN_EXPIRED}");
+        return Err(anyhow::Error::new(Condition::TokenExpired));
     }
     let answer: Json = serde_json::from_slice(&bytes).unwrap_or_default();
     if !status.is_success() {
         if billing_limit(status, &bytes) {
-            bail!("{ACCOUNT_DISABLED} (HTTP {status})");
+            return Err(anyhow::Error::new(Condition::AccountDisabled {
+                detail: format!("HTTP {status}"),
+            }));
         }
         bail!("{}", refusal_reason(&answer, status));
     }

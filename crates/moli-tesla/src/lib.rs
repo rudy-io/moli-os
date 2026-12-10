@@ -48,6 +48,48 @@ const SIGNED_OUT: &str = "the Tesla account was signed out by the owner";
 /// status already says `token_not_kept`, so the run loop must not cover it
 /// with a plain `error` (and must erase the now-spent token in the vault).
 const TOKEN_NOT_KEPT: &str = "the rotated Tesla refresh token was not kept";
+/// The run loop's own signals, carried by type and never by text: a message
+/// with Tesla's body glued to it could carry any phrase, and the run loop's
+/// classification must not be fooled by it.
+#[derive(Debug)]
+enum Signal {
+    /// [`RENEW`]: the access token is about to end, renew the session.
+    Renew,
+    /// [`SIGNED_OUT`]: the owner signed out, a normal transition.
+    SignedOut,
+    /// [`TOKEN_NOT_KEPT`]: the rotated refresh token was lost.
+    TokenNotKept,
+}
+
+impl std::fmt::Display for Signal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Renew => f.write_str(RENEW),
+            Self::SignedOut => f.write_str(SIGNED_OUT),
+            Self::TokenNotKept => f.write_str(TOKEN_NOT_KEPT),
+        }
+    }
+}
+
+impl std::error::Error for Signal {}
+
+/// How a failed `connected` is treated by the run loop ([`fall_of`]).
+#[derive(Debug, PartialEq, Eq)]
+enum Fall {
+    /// The access token expired: renew, backing off a young session.
+    Renew,
+    /// The owner signed out: back to the waiting state, no backoff.
+    SignedOut,
+    /// The rotated refresh token was lost: the vault's token is spent and
+    /// the reason must stay visible.
+    TokenNotKept,
+    /// The refresh token died (or the code was spent): sign in again.
+    RefreshInvalid,
+    /// Tesla closed the account (billing limit): retry every 6 h.
+    BillingLimit,
+    /// Anything else: the session was not reached, back off.
+    Other,
+}
 /// A parked car (awake, already read, not charging) keeps its last readings
 /// this long: older than that, `vehicle_data` is pulled again so the values
 /// are not frozen for a whole session.
@@ -122,7 +164,8 @@ pub struct Config {
     /// region (defaults to the host of `redirect_uri`).
     #[serde(default)]
     pub partner_domain: String,
-    /// Every N seconds, while a car is charging or plugged in.
+    /// Every N seconds, while a car is drawing charge. A plugged-in car that
+    /// draws nothing is parked: it costs the cheap probe ([`poll_idle_s`]).
     #[serde(default = "default_poll_charging")]
     pub poll_charging_s: u64,
     /// Every N seconds, while a car is awake and idle.
@@ -442,7 +485,12 @@ async fn refresh_cars(
         }
         let answer = match api::vehicle_data(config.api_host.as_str(), token, &car.id).await {
             Ok(answer) => answer,
-            Err(e) if e.to_string().contains(api::VEHICLE_AWAY) => {
+            Err(e)
+                if matches!(
+                    e.downcast_ref::<api::Condition>(),
+                    Some(api::Condition::VehicleAway)
+                ) =>
+            {
                 // A 408 is a per-vehicle condition, not a session failure:
                 // mark just this car asleep and keep polling the others.
                 tracing::info!(
@@ -504,12 +552,26 @@ async fn poll_once(
 ) -> anyhow::Result<HashMap<DeviceId, Car>> {
     let mut cars = match discover(config, ctx, token, previous).await {
         Ok(cars) => cars,
-        Err(e) if e.to_string().contains(api::TOKEN_EXPIRED) => anyhow::bail!("{RENEW}"),
+        Err(e)
+            if matches!(
+                e.downcast_ref::<api::Condition>(),
+                Some(api::Condition::TokenExpired)
+            ) =>
+        {
+            return Err(anyhow::Error::new(Signal::Renew));
+        }
         Err(e) => return Err(e),
     };
     match refresh_cars(config, ctx, token, &mut cars).await {
         Ok(()) => Ok(cars),
-        Err(e) if e.to_string().contains(api::TOKEN_EXPIRED) => Err(anyhow::anyhow!("{RENEW}")),
+        Err(e)
+            if matches!(
+                e.downcast_ref::<api::Condition>(),
+                Some(api::Condition::TokenExpired)
+            ) =>
+        {
+            Err(anyhow::Error::new(Signal::Renew))
+        }
         Err(e) => Err(e),
     }
 }
@@ -519,6 +581,17 @@ fn rate_limited_secs(error: &anyhow::Error) -> Option<u64> {
     error.downcast_ref::<api::RateLimited>().map(|r| r.secs)
 }
 
+/// The cars go offline: the last word of a dead or refused session must not
+/// look live. The account itself stays online (it is the configuration
+/// surface).
+fn cars_offline(ctx: &mut DriverCtx, account: &DeviceId) {
+    for device in ctx.devices() {
+        if device != *account {
+            ctx.set_availability(&device, false);
+        }
+    }
+}
+
 /// What a sign-out does, wherever it comes from (live session or paused
 /// driver): erase the vault's tokens, take the cars offline (their last word
 /// must not look live) and put the account back to the waiting state.
@@ -526,11 +599,7 @@ async fn perform_sign_out(ctx: &mut DriverCtx, account: &DeviceId) -> std::io::R
     ctx.forget_secret(REFRESH).await?;
     let _ = ctx.forget_secret(VERIFIER).await;
     let _ = ctx.forget_secret(STATE).await;
-    for device in ctx.devices() {
-        if device != *account {
-            ctx.set_availability(&device, false);
-        }
-    }
+    cars_offline(ctx, account);
     set_text(ctx, account, "status", "sign_in");
     Ok(())
 }
@@ -609,7 +678,7 @@ async fn poll_with_patience(
                 match pause_listening(ctx, account, Duration::from_secs(secs)).await {
                     PauseEnd::Elapsed => {}
                     PauseEnd::Stopped => return Ok(()),
-                    PauseEnd::SignedOut => anyhow::bail!("{SIGNED_OUT}"),
+                    PauseEnd::SignedOut => return Err(anyhow::Error::new(Signal::SignedOut)),
                 }
             }
         }
@@ -656,6 +725,13 @@ async fn start_page(
     Ok(())
 }
 
+/// A fixed-length reason: Tesla's own text is unbounded, and what must reach
+/// the journal or the dashboard is a slice of it, never the whole answer.
+/// Cut on character boundaries (200 chars is plenty for a refusal reason).
+fn clipped(why: &str) -> String {
+    why.chars().take(200).collect()
+}
+
 /// `Some(key)`: the pasted text must not be exchanged for a token — an
 /// address (it carries a `code=` parameter) must carry the `state` this
 /// sign-in page was opened with, and a mismatch or a missing `state` on an
@@ -680,8 +756,16 @@ fn state_mismatch(pasted: &str, expected_state: Option<&str>) -> Option<&'static
 ///
 /// While the vault lacks the house's application credentials the account
 /// stays `app_required` and re-checks on every wake-up: `moli-os secrets set`
-/// makes the sign-in page appear without restarting Moli.
-async fn sign_in(config: &Config, ctx: &mut DriverCtx, account: &DeviceId) -> anyhow::Result<bool> {
+/// makes the sign-in page appear without restarting Moli. `kept`: a reason
+/// left by a failed session (a rotated token that could not be kept) — the
+/// waiting state shows it instead of the plain `sign_in`, so it is never
+/// erased silently.
+async fn sign_in(
+    config: &Config,
+    ctx: &mut DriverCtx,
+    account: &DeviceId,
+    kept: Option<&'static str>,
+) -> anyhow::Result<bool> {
     let mut app_creds: Option<Credentials> = None;
     loop {
         let creds = match app_creds.as_ref() {
@@ -689,7 +773,7 @@ async fn sign_in(config: &Config, ctx: &mut DriverCtx, account: &DeviceId) -> an
             None => match credentials(ctx) {
                 Ok(creds) => {
                     start_page(config, ctx, account, &creds).await?;
-                    set_text(ctx, account, "status", "sign_in");
+                    set_text(ctx, account, "status", kept.unwrap_or("sign_in"));
                     ctx.wait_for(moli_i18n::tr!("pilotes.tesla.a_connecter"));
                     app_creds = Some(creds.clone());
                     creds
@@ -700,10 +784,12 @@ async fn sign_in(config: &Config, ctx: &mut DriverCtx, account: &DeviceId) -> an
                     set_text(ctx, account, "status", "app_required");
                     set_text(ctx, account, "sign_in_url", "");
                     ctx.wait_for(why.to_string());
-                    // Poll until the credentials land (no restart needed).
-                    tokio::select! {
-                        () = tokio::time::sleep(RETRY_MIN) => {}
-                        () = ctx.cancelled() => return Ok(false),
+                    // Poll until the credentials land (no restart needed),
+                    // listening for the owner's orders the whole time — like
+                    // every other pause (`sign-out` is honoured in place).
+                    match pause_listening(ctx, account, RETRY_MIN).await {
+                        PauseEnd::Stopped => return Ok(false),
+                        PauseEnd::Elapsed | PauseEnd::SignedOut => {}
                     }
                     continue;
                 }
@@ -718,8 +804,14 @@ async fn sign_in(config: &Config, ctx: &mut DriverCtx, account: &DeviceId) -> an
             continue;
         }
         if &*command.key == "sign_out" {
-            // Sign-out while waiting: the pending page is dropped and a fresh
-            // one is shown (its `state` must match the next pasted address).
+            // Sign-out while waiting: the pending page is dropped, the cars
+            // go offline (after `token_not_kept` or a refused renewal they
+            // were still online with stale values), and a fresh page is
+            // shown for the next try — its `state` must match the next
+            // pasted address.
+            perform_sign_out(ctx, account)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
             start_page(config, ctx, account, &creds).await?;
             command.reply(Ok(()));
             continue;
@@ -771,16 +863,22 @@ async fn sign_in(config: &Config, ctx: &mut DriverCtx, account: &DeviceId) -> an
                 return Ok(true);
             }
             Err(e) => {
+                // A fixed-length reason: Tesla's own text (the response body)
+                // is unbounded, and the journal must never carry more of it.
+                // The pasted address does not travel with the error — only
+                // Tesla's answer does — and the clipping is the last line of
+                // defence on top of that.
+                let why = clipped(&format!("{e:#}"));
                 tracing::warn!(
                     instance = %ctx.instance(),
-                    error = %format!("{e:#}"),
+                    error = %why,
                     "tesla sign-in refused"
                 );
                 // A code serves once: a new page for the next try.
                 start_page(config, ctx, account, &creds).await?;
                 command.reply(Err(moli_i18n::tr!(
                     "pilotes.tesla.refuse",
-                    why = format!("{e:#}")
+                    why = why.as_str()
                 )));
             }
         }
@@ -814,7 +912,14 @@ async fn connected(
             // A billing-disabled account refuses even registration: bail
             // before burning the token exchange and the first poll against a
             // closed door (the flag stays unset: the retry registers first).
-            Err(e) if e.to_string().contains(api::ACCOUNT_DISABLED) => return Err(e),
+            Err(e)
+                if matches!(
+                    e.downcast_ref::<api::Condition>(),
+                    Some(api::Condition::AccountDisabled { .. })
+                ) =>
+            {
+                return Err(e);
+            }
             other => {
                 *registered = true;
                 if let Err(e) = other {
@@ -840,7 +945,7 @@ async fn connected(
             "tesla rotated refresh token not kept"
         );
         set_text(ctx, account, "status", "token_not_kept");
-        anyhow::bail!("{TOKEN_NOT_KEPT}");
+        return Err(anyhow::Error::new(Signal::TokenNotKept));
     }
     let mut cars: HashMap<DeviceId, Car> = HashMap::new();
     poll_with_patience(config, ctx, account, &token, &mut cars).await?;
@@ -872,7 +977,7 @@ async fn connected(
                     match perform_sign_out(ctx, account).await {
                         Ok(()) => {
                             command.reply(Ok(()));
-                            anyhow::bail!("{SIGNED_OUT}");
+                            return Err(anyhow::Error::new(Signal::SignedOut));
                         }
                         Err(e) => {
                             // The session is still valid; surface the failure
@@ -896,7 +1001,7 @@ async fn connected(
             }
             () = tokio::time::sleep_until(renew_at) => {
                 // A fresh token: `connected` starts again.
-                anyhow::bail!("{RENEW}");
+                return Err(anyhow::Error::new(Signal::Renew));
             }
         }
     }
@@ -930,7 +1035,12 @@ async fn order(
     let (cmd, body) = model::api_command(order);
     match api::command(config.api_host.as_str(), token, &car.id, cmd, body).await {
         Ok(result) => result,
-        Err(e) if e.to_string().contains(api::TOKEN_EXPIRED) => {
+        Err(e)
+            if matches!(
+                e.downcast_ref::<api::Condition>(),
+                Some(api::Condition::TokenExpired)
+            ) =>
+        {
             let fresh =
                 match api::refresh(config.auth_host.as_str(), credentials, &token.refresh).await {
                     Ok(fresh) => fresh,
@@ -968,6 +1078,46 @@ async fn order(
     }
 }
 
+/// What a failed `connected` means for the run loop: the signals and the
+/// conditions are recognised by type — the error's text may carry any body,
+/// and no phrase in it may steer the classification.
+fn fall_of(error: &anyhow::Error) -> Fall {
+    if let Some(signal) = error.downcast_ref::<Signal>() {
+        return match signal {
+            Signal::Renew => Fall::Renew,
+            Signal::SignedOut => Fall::SignedOut,
+            Signal::TokenNotKept => Fall::TokenNotKept,
+        };
+    }
+    match error.downcast_ref::<api::Condition>() {
+        Some(api::Condition::RefreshInvalid) => Fall::RefreshInvalid,
+        Some(api::Condition::AccountDisabled { .. }) => Fall::BillingLimit,
+        _ => Fall::Other,
+    }
+}
+
+/// Waits out a pause, listening for the owner's orders. `false`: Moli
+/// stopped; a sign-out during the pause is logged (the account is already
+/// back at the waiting state, [`perform_sign_out`] having taken the cars
+/// offline).
+async fn pause_or_stop(
+    ctx: &mut DriverCtx,
+    account: &DeviceId,
+    pause: Duration,
+) -> anyhow::Result<bool> {
+    match pause_listening(ctx, account, pause).await {
+        PauseEnd::Stopped => Ok(false),
+        PauseEnd::SignedOut => {
+            tracing::info!(
+                instance = %ctx.instance(),
+                "tesla signed out by the owner: back to sign-in"
+            );
+            Ok(true)
+        }
+        PauseEnd::Elapsed => Ok(true),
+    }
+}
+
 /// The life of the driver: sign in, then connect, until stopped.
 async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     let account = ctx.device_id("account");
@@ -977,9 +1127,13 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     // App activation is one-time per region: registered once per run, never
     // re-sent at every renewal.
     let mut registered = false;
+    // A reason left by a failed session (a rotated token that could not be
+    // kept): the waiting state shows it instead of the plain `sign_in`, so
+    // the owner can see why the account dropped.
+    let mut kept_status: Option<&'static str> = None;
     loop {
         let Some(refresh) = ctx.secret(REFRESH) else {
-            if !sign_in(config, ctx, &account).await? {
+            if !sign_in(config, ctx, &account, kept_status.take()).await? {
                 return Ok(());
             }
             continue;
@@ -988,100 +1142,93 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         let started = Instant::now();
         match connected(config, ctx, &account, refresh, &mut registered).await {
             Ok(()) => return Ok(()),
-            Err(e) if format!("{e:#}").contains(RENEW) => {
-                // A session that dies before RENEW_OK_MIN was refused right
-                // away: grow the backoff so a refused token cannot spin the
-                // (paid) refresh loop at network speed. A healthy session
-                // (at least RENEW_OK_MIN old) just resets the backoff — the
-                // renewal is then the normal token turnover.
-                tracing::info!(instance = %ctx.instance(), "tesla session renewed");
-                if started.elapsed() < RENEW_OK_MIN {
+            Err(e) => match fall_of(&e) {
+                Fall::Renew => {
+                    // A session that dies before RENEW_OK_MIN was refused right
+                    // away: grow the backoff so a refused token cannot spin the
+                    // (paid) refresh loop at network speed. A healthy session
+                    // (at least RENEW_OK_MIN old) just resets the backoff — the
+                    // renewal is then the normal token turnover.
+                    tracing::info!(instance = %ctx.instance(), "tesla session renewed");
+                    pause = if started.elapsed() < RENEW_OK_MIN {
+                        (pause * 2).min(RETRY_MAX)
+                    } else {
+                        RETRY_MIN
+                    };
+                    if !pause_or_stop(ctx, &account, pause).await? {
+                        return Ok(());
+                    }
+                }
+                Fall::SignedOut => {
+                    // A normal owner action, not a failure: back to the waiting
+                    // state for a fresh sign-in, no backoff.
+                    tracing::info!(
+                        instance = %ctx.instance(),
+                        "tesla signed out by the owner: back to sign-in"
+                    );
+                }
+                // The rotated refresh token could not be kept in the vault: the
+                // account status already says `token_not_kept`, so this arm must
+                // not cover it with a plain `error`, and the waiting state keeps
+                // showing the reason (`kept_status`). The refresh token left in
+                // the vault is spent (rotated by Tesla): erase it, take the cars
+                // offline and go back to the sign-in.
+                Fall::TokenNotKept => {
+                    tracing::warn!(
+                        instance = %ctx.instance(),
+                        "tesla rotated token not kept: the vault's refresh token is spent, sign in again"
+                    );
+                    ctx.forget_secret(REFRESH).await?;
+                    cars_offline(ctx, &account);
+                    kept_status = Some("token_not_kept");
+                }
+                // The refresh token died (or the code was spent): the session is
+                // gone, the cars keep no live word.
+                Fall::RefreshInvalid => {
+                    tracing::warn!(
+                        instance = %ctx.instance(),
+                        "tesla refresh token invalid: sign in again"
+                    );
+                    ctx.forget_secret(REFRESH).await?;
+                    cars_offline(ctx, &account);
+                }
+                // Billing limit exceeded: every call is refused (403) until the
+                // limit is raised or the billing cycle turns — retrying every
+                // 30 s would only burn calls against a closed door.
+                Fall::BillingLimit => {
+                    tracing::warn!(
+                        instance = %ctx.instance(),
+                        error = %format!("{e:#}"),
+                        "tesla account disabled by its billing limit: retrying every 6 h"
+                    );
+                    set_text(ctx, &account, "status", "billing_limit");
+                    // The session is closed by Tesla: the cars keep no live word
+                    // while the account waits for its next billing cycle.
+                    cars_offline(ctx, &account);
+                    pause = RETRY_MIN;
+                    if !pause_or_stop(ctx, &account, BILLING_RETRY).await? {
+                        return Ok(());
+                    }
+                }
+                Fall::Other => {
+                    tracing::warn!(
+                        instance = %ctx.instance(),
+                        error = %format!("{e:#}"),
+                        "tesla unreachable"
+                    );
+                    set_text(ctx, &account, "status", "error");
+                    // The session could not be reached: until it is, the cars'
+                    // last word is not live.
+                    cars_offline(ctx, &account);
+                    if started.elapsed() > RETRY_MAX {
+                        pause = RETRY_MIN;
+                    }
+                    if !pause_or_stop(ctx, &account, pause).await? {
+                        return Ok(());
+                    }
                     pause = (pause * 2).min(RETRY_MAX);
-                } else {
-                    pause = RETRY_MIN;
                 }
-                match pause_listening(ctx, &account, pause).await {
-                    PauseEnd::Stopped => return Ok(()),
-                    PauseEnd::SignedOut => {
-                        tracing::info!(
-                            instance = %ctx.instance(),
-                            "tesla signed out by the owner: back to sign-in"
-                        );
-                    }
-                    PauseEnd::Elapsed => {}
-                }
-            }
-            Err(e) if format!("{e:#}").contains(SIGNED_OUT) => {
-                // A normal owner action, not a failure: back to the waiting
-                // state for a fresh sign-in, no backoff.
-                tracing::info!(
-                    instance = %ctx.instance(),
-                    "tesla signed out by the owner: back to sign-in"
-                );
-            }
-            // The rotated refresh token could not be kept in the vault: the
-            // account status already says `token_not_kept`, so this arm must
-            // not cover it with a plain `error`. The refresh token left in
-            // the vault is spent (rotated by Tesla): erase it and go back to
-            // the sign-in.
-            Err(e) if format!("{e:#}").contains(TOKEN_NOT_KEPT) => {
-                tracing::warn!(
-                    instance = %ctx.instance(),
-                    "tesla rotated token not kept: the vault's refresh token is spent, sign in again"
-                );
-                ctx.forget_secret(REFRESH).await?;
-            }
-            Err(e) if format!("{e:#}").contains(api::REFRESH_INVALID) => {
-                tracing::warn!(
-                    instance = %ctx.instance(),
-                    "tesla refresh token invalid: sign in again"
-                );
-                ctx.forget_secret(REFRESH).await?;
-            }
-            // Billing limit exceeded: every call is refused (403) until the
-            // limit is raised or the billing cycle turns — retrying every
-            // 30 s would only burn calls against a closed door.
-            Err(e) if format!("{e:#}").contains(api::ACCOUNT_DISABLED) => {
-                tracing::warn!(
-                    instance = %ctx.instance(),
-                    error = %format!("{e:#}"),
-                    "tesla account disabled by its billing limit: retrying every 6 h"
-                );
-                set_text(ctx, &account, "status", "billing_limit");
-                pause = RETRY_MIN;
-                match pause_listening(ctx, &account, BILLING_RETRY).await {
-                    PauseEnd::Stopped => return Ok(()),
-                    PauseEnd::SignedOut => {
-                        tracing::info!(
-                            instance = %ctx.instance(),
-                            "tesla signed out by the owner: back to sign-in"
-                        );
-                    }
-                    PauseEnd::Elapsed => {}
-                }
-            }
-            Err(e) => {
-                tracing::warn!(
-                    instance = %ctx.instance(),
-                    error = %format!("{e:#}"),
-                    "tesla unreachable"
-                );
-                set_text(ctx, &account, "status", "error");
-                if started.elapsed() > RETRY_MAX {
-                    pause = RETRY_MIN;
-                }
-                match pause_listening(ctx, &account, pause).await {
-                    PauseEnd::Stopped => return Ok(()),
-                    PauseEnd::SignedOut => {
-                        tracing::info!(
-                            instance = %ctx.instance(),
-                            "tesla signed out by the owner: back to sign-in"
-                        );
-                    }
-                    PauseEnd::Elapsed => {}
-                }
-                pause = (pause * 2).min(RETRY_MAX);
-            }
+            },
         }
     }
 }
@@ -1287,6 +1434,71 @@ mod tests {
         assert!(
             err.to_string().contains("evil.example.com"),
             "unknown auth_host must be refused at load: {err}"
+        );
+    }
+
+    #[test]
+    fn a_body_carrying_a_classification_phrase_does_not_trigger_it() {
+        // The old substring checks matched any message carrying the phrase —
+        // including Tesla's own text glued to it. Classification goes by
+        // type now: a plain error with the same words is just an error.
+        let e = anyhow::anyhow!("refused (HTTP 400): {}", api::TOKEN_EXPIRED);
+        assert!(!matches!(
+            e.downcast_ref::<api::Condition>(),
+            Some(api::Condition::TokenExpired)
+        ));
+        // The typed condition matches, and still reads as its message.
+        let e = anyhow::Error::new(api::Condition::TokenExpired);
+        assert!(matches!(
+            e.downcast_ref::<api::Condition>(),
+            Some(api::Condition::TokenExpired)
+        ));
+        assert_eq!(e.to_string(), api::TOKEN_EXPIRED);
+    }
+
+    #[test]
+    fn the_refusal_reason_is_clipped_to_a_fixed_length() {
+        let long = "x".repeat(5000);
+        assert_eq!(clipped(&long).chars().count(), 200);
+        assert_eq!(clipped("courte"), "courte");
+        // A cut lands on character boundaries, not mid-character.
+        let accented = "é".repeat(1000);
+        assert!(clipped(&accented).chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn a_failed_session_is_classified_by_type_not_by_text() {
+        // The run's signals and the API's conditions are recognised by type.
+        assert_eq!(fall_of(&anyhow::Error::new(Signal::Renew)), Fall::Renew);
+        assert_eq!(
+            fall_of(&anyhow::Error::new(Signal::SignedOut)),
+            Fall::SignedOut
+        );
+        assert_eq!(
+            fall_of(&anyhow::Error::new(Signal::TokenNotKept)),
+            Fall::TokenNotKept
+        );
+        assert_eq!(
+            fall_of(&anyhow::Error::new(api::Condition::RefreshInvalid)),
+            Fall::RefreshInvalid
+        );
+        assert_eq!(
+            fall_of(&anyhow::Error::new(api::Condition::AccountDisabled {
+                detail: "HTTP 403".into()
+            })),
+            Fall::BillingLimit
+        );
+        // A plain error — even one whose TEXT quotes a signal or a condition —
+        // is just unreachable: the phrase in a body cannot steer the loop.
+        assert_eq!(fall_of(&anyhow::anyhow!("{RENEW}")), Fall::Other);
+        assert_eq!(
+            fall_of(&anyhow::anyhow!("body: {}", api::REFRESH_INVALID)),
+            Fall::Other
+        );
+        assert_eq!(
+            fall_of(&anyhow::anyhow!("anything")),
+            Fall::Other,
+            "an unrecognised failure backs off"
         );
     }
 }
