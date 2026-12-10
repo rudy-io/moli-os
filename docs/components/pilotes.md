@@ -586,8 +586,9 @@ pièce, un mode à 30 °C son maximum. Ce programme est ajouté aux programmes d
 porte déjà un dont la clé soit `calendrier` ; les semaines écrites à la main sur les programmes
 de la maison **ne sont jamais écrasées**. Le calendrier **compte dans la limite des programmes**
 (1 à 8) : une maison déjà pleine n'a pas de place pour lui — ses écritures sont refusées, en
-disant pourquoi. Pour jouer le calendrier, choisissons le programme « Calendrier » (ou un mode,
-ci-dessous).
+disant pourquoi. Une maison qui porte déjà un programme dont la clé est `calendrier` (même écrit
+autrement, « calendrier » en minuscules) l'a déjà donné au calendrier. Pour jouer le calendrier,
+choisissons le programme « Calendrier » (ou un mode, ci-dessous).
 
 - **`mode`** (réglable) : `programme` (le calendrier joue) ou le nom d'un mode, appliqué
   aussitôt à toute la maison. **`mode_minutes`** (réglable, 0 à 720) : la durée du mode, 0
@@ -596,7 +597,8 @@ ci-dessous).
   les pièces qu'un mode à 0 °C a coupées. Un mode : chaque pièce en `auto` prend sa température
   en consigne **maintenue** jusqu'à la fin (comme un boost écrit), les boosts en cours
   finissent ; une pièce éteinte **à la main** (hors `mode_cut`) est laissée telle quelle — une
-  pièce coupée par la maison ou par un mode (`mode_cut`) remonte à la température du mode. Un
+  pièce coupée par la maison ou par un mode (`mode_cut`) remonte à la température du mode, et une
+  pièce éteinte à la main **pendant** un mode sort de sa mémoire : sa fin ne la relève pas. Un
   mode qui en remplace un autre **garde la liste** : ses pièces à elles restent à sa fin. Un
   mode à
   0 °C met en `off` les pièces allumées, leurs vannes à leur plus bas — pas un « 0 °C strict » :

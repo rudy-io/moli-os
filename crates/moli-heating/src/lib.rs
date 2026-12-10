@@ -1719,6 +1719,7 @@ impl Heating {
         room: &Room,
         run: &mut RoomRun,
         play: Play,
+        hrun: Option<&mut HouseRun>,
         command: CommandRequest,
     ) {
         // Given up by the hub (told the caller it failed): not applied after all.
@@ -1738,6 +1739,15 @@ impl Heating {
         };
         let leaving = asks && by_person(command.origin) && run.away(play).is_some();
         let result = self.room_order(ctx, room, run, play, &command);
+        // A room cut by hand during a mode in force leaves the mode's
+        // memory: its end won't lift a room someone switched off by hand.
+        if result.is_ok()
+            && key == "system_mode"
+            && matches!(text(&command.value).and_then(Mode::parse), Some(Mode::Off))
+            && let Some(h) = hrun
+        {
+            Heating::forget_cut(ctx, h, room);
+        }
         if leaving && result.is_ok() {
             self.leave_absence(ctx, room, run, play, key);
         }
@@ -2004,7 +2014,11 @@ impl Driver for Heating {
                             continue;
                         };
                         let (room, run) = (&self.rooms[index], &mut runs[index]);
-                        self.command(ctx, room, run, play(&hrun), command);
+                        let playing = play(&hrun);
+                        match hrun.as_mut() {
+                            Some(h) => self.command(ctx, room, run, playing, Some(h), command),
+                            None => self.command(ctx, room, run, playing, None, command),
+                        }
                         self.look(ctx, room, run, (settled, play(&hrun))).await;
                         for (source, srun) in self.sources.iter().zip(&mut sources) {
                             self.drive(ctx, source, srun, &runs, settled).await;

@@ -1968,6 +1968,77 @@ async fn no_room_stays_cut_when_a_warm_mode_replaces_an_off_mode() {
 }
 
 #[tokio::test]
+async fn a_room_cut_by_hand_during_a_mode_stays_cut_at_its_end() {
+    let (hub, cancel) = house_with_calendar().await;
+    let room = |key: &str| format!("chauffage:parents/{key}");
+    // The house's switch cuts every room, kept for a warm mode's end…
+    order(&hub, "chauffage:maison/system_mode", Value::from("off"))
+        .await
+        .unwrap();
+    order(&hub, "chauffage:maison/mode", Value::from("Confort"))
+        .await
+        .unwrap();
+    until_text(&hub, "chauffage:maison/mode", "Confort").await;
+    until_text(&hub, &room("system_mode"), "auto").await;
+    // …the room switched off by hand leaves the mode's memory…
+    order_to(&hub, "system_mode", Value::from("off"))
+        .await
+        .unwrap();
+    until_text(&hub, &room("system_mode"), "off").await;
+    assert_eq!(
+        hub.state(&point("chauffage:maison/mode_cut"))
+            .map(|s| s.value),
+        Some(Value::from("[]"))
+    );
+    // …and the mode's end leaves it off, not lifted.
+    order(&hub, "chauffage:maison/mode", Value::from("programme"))
+        .await
+        .unwrap();
+    until_text(&hub, "chauffage:maison/mode", "programme").await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    until_text(&hub, &room("system_mode"), "off").await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_house_calling_it_calendrier_gives_the_calendar_its_place() {
+    let (hub, cancel) = stand_ins_running().await;
+    let house = r#"
+        [heating_house]
+        programmes = ["Normal", "calendrier"]
+    "#;
+    start(&hub, rooms(), Some(table(house)), |_| {}, &cancel);
+    until_text(&hub, "chauffage:maison/mode", "programme").await;
+    order(&hub, "chauffage:maison/modes", Value::from(MODES_JSON))
+        .await
+        .unwrap();
+    order(
+        &hub,
+        "chauffage:maison/day_types",
+        Value::from(DAY_TYPES_JSON),
+    )
+    .await
+    .unwrap();
+    let (today, _other) = days();
+    order(
+        &hub,
+        "chauffage:maison/week",
+        Value::from(week_json("Travail").as_str()),
+    )
+    .await
+    .unwrap();
+    // The calendar writes the house's « calendrier »: a programme's key
+    // is its weeks' identity, so it is the calendar's programme.
+    until_text(
+        &hub,
+        &format!("chauffage:parents/weekly_schedule_calendrier_{today}"),
+        "00:00/17 08:00/5 18:00/19",
+    )
+    .await;
+    cancel.cancel();
+}
+
+#[tokio::test]
 async fn an_off_mode_ended_while_moli_was_off_lifts_its_rooms() {
     let (hub, cancel) = stand_ins_running().await;
     let quick = |h: &mut Heating| h.minute = Duration::from_millis(100);
