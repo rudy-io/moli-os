@@ -12,7 +12,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.example.moli",
-      "buildNumber": "8",
+      "buildNumber": "9",
       "entitlements": {
         "com.apple.developer.networking.wifi-info": true
       },
