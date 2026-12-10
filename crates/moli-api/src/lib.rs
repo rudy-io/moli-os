@@ -39,6 +39,7 @@ pub mod airzone_setup;
 mod appli;
 mod bricks;
 pub mod device_setup;
+pub mod home_layout;
 mod matter_pairing;
 mod outside;
 mod phones;

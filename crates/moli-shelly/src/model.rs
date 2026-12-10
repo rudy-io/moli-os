@@ -11,6 +11,9 @@
 //!   temperature) and, on a Pro 3EM in three-phase mode, the meter;
 //! - `<mac>_switch_<n>`: an output (relay), with its measures when it has them;
 //! - `<mac>_em1_<n>` / `<mac>_pm1_<n>`: a single-phase meter channel.
+//!
+//! A sleeping Shelly (on battery: Flood Gen4…) is the box alone: its leak
+//! alarm (`flood:<id>`) and its battery (`devicepower:<id>`) are on it.
 
 use moli_core::{Access, Device, DeviceId, InstanceId, Kind, PointSpec, Semantic, Unit, Value};
 use serde_json::Value as Json;
@@ -33,6 +36,10 @@ pub enum Part {
     Pm1(u32),
     Input(u32),
     Temperature(u32),
+    /// A leak probe (`flood:<id>`, Flood Gen4).
+    Flood(u32),
+    /// The battery of a device that sleeps (`devicepower:<id>`).
+    DevicePower(u32),
 }
 
 /// One Shelly, as its first answers describe it.
@@ -127,6 +134,8 @@ impl Layout {
                 "pm1" => parts.push(Part::Pm1(id)),
                 "input" => parts.push(Part::Input(id)),
                 "temperature" => parts.push(Part::Temperature(id)),
+                "flood" => parts.push(Part::Flood(id)),
+                "devicepower" => parts.push(Part::DevicePower(id)),
                 _ => {}
             }
         }
@@ -149,6 +158,18 @@ impl Layout {
             switch_measures,
             names,
         })
+    }
+
+    /// From a full status alone, for a device that is never there to be
+    /// asked who it is (it sleeps): the MAC is `sys.mac`, else `mac` (the
+    /// sender's id); the name is the one Moli's configuration gives.
+    #[must_use]
+    pub fn from_status(status: &Json, mac: Option<&str>, name: Option<&str>) -> Option<Self> {
+        let mac = status["sys"]["mac"].as_str().or(mac)?;
+        let info = serde_json::json!({ "mac": mac, "name": name });
+        let empty = serde_json::json!({});
+        let status = if status.is_object() { status } else { &empty };
+        Self::read(&info, &Json::Null, status)
     }
 
     fn named(&self, component: &str) -> Option<&str> {
@@ -261,21 +282,55 @@ impl Layout {
                     )
                 }),
                 Part::Temperature(n) => main.push(spec(
-                    &if *n == 0 {
-                        "temperature".to_owned()
-                    } else {
-                        format!("temperature_{n}")
-                    },
+                    &numbered("temperature", *n),
                     "pilotes.shelly.temperature",
                     Some(Unit::Celsius),
                     Semantic::Temperature,
                 )),
+                Part::Flood(n) => main.push(leak(*n)),
+                Part::DevicePower(n) => main.extend(battery(*n)),
             }
         }
         let mut all = vec![device(self.main_native(), box_name, main)];
         all.extend(others);
         all
     }
+}
+
+/// `key` for the first component (`flood:0`), `key_<n>` for the others.
+fn numbered(key: &str, n: u32) -> String {
+    if n == 0 {
+        key.to_owned()
+    } else {
+        format!("{key}_{n}")
+    }
+}
+
+/// A leak probe's alarm (`flood:<n>`).
+fn leak(n: u32) -> PointSpec {
+    binary(
+        &numbered("water_leak", n),
+        "pilotes.shelly.fuite",
+        Semantic::WaterLeak,
+    )
+}
+
+/// The charge and voltage of a sleeping device's battery (`devicepower:<n>`).
+fn battery(n: u32) -> [PointSpec; 2] {
+    [
+        spec(
+            &numbered("battery", n),
+            "pilotes.shelly.batterie",
+            Some(Unit::Percent),
+            Semantic::Battery,
+        ),
+        spec(
+            &numbered("battery_voltage", n),
+            "pilotes.shelly.tension_pile",
+            Some(Unit::Volt),
+            Semantic::Voltage,
+        ),
+    ]
 }
 
 /// Power, voltage… of one output or channel; `phase` prefixes keys and labels
@@ -434,13 +489,23 @@ pub fn readings(layout: &Layout, status: &Json) -> Vec<(String, String, Value)> 
                 format!("input_{id}"),
                 part["state"].as_bool().map(Value::Bool),
             ),
-            "temperature" => {
-                let key = if id == 0 {
-                    "temperature".to_owned()
-                } else {
-                    format!("temperature_{id}")
-                };
-                out.put(&main, key, float(&part["tC"]));
+            "temperature" => out.put(&main, numbered("temperature", id), float(&part["tC"])),
+            "flood" => out.put(
+                &main,
+                numbered("water_leak", id),
+                part["alarm"].as_bool().map(Value::Bool),
+            ),
+            "devicepower" => {
+                out.put(
+                    &main,
+                    numbered("battery", id),
+                    float(&part["battery"]["percent"]),
+                );
+                out.put(
+                    &main,
+                    numbered("battery_voltage", id),
+                    float(&part["battery"]["V"]),
+                );
             }
             _ => {}
         }
@@ -696,6 +761,55 @@ mod tests {
             v[&("aabbccddee01_switch_1".into(), "power".into())],
             Value::Float(12.5)
         );
+    }
+
+    #[test]
+    fn a_flood_gen4_is_a_box_with_its_leak_and_battery() {
+        let full = fixture("floodg4-notify-full-status.json");
+        let l = Layout::from_status(&full["params"], None, Some("Pompe")).unwrap();
+        assert_eq!(l.mac, "aabbccddee03");
+        assert_eq!(l.parts, vec![Part::DevicePower(0), Part::Flood(0)]);
+        let devices = l.devices(&InstanceId::from("pompe"), |n| {
+            DeviceId::new(&InstanceId::from("pompe"), n)
+        });
+        assert_eq!(devices.len(), 1);
+        let main = &devices[0];
+        assert_eq!(&*main.native_name, "Pompe");
+        let leak = main.point("water_leak").unwrap();
+        assert_eq!(leak.semantic, Semantic::WaterLeak);
+        assert_eq!(leak.kind, Kind::Binary);
+        assert!(!leak.access.write);
+        assert_eq!(main.point("battery").unwrap().semantic, Semantic::Battery);
+        assert!(main.point("battery_voltage").is_some());
+        let v = values(&l, &full["params"]);
+        let mac = "aabbccddee03".to_owned();
+        assert_eq!(v[&(mac.clone(), "water_leak".into())], Value::Bool(false));
+        assert_eq!(v[&(mac.clone(), "battery".into())], Value::Float(91.0));
+        assert_eq!(
+            v[&(mac.clone(), "battery_voltage".into())],
+            Value::Float(5.82)
+        );
+        assert_eq!(v[&(mac.clone(), "rssi".into())], Value::Float(-62.0));
+    }
+
+    #[test]
+    fn a_leak_reads_from_a_change_without_the_full_status() {
+        // Moli restarted between two wakes: only the sender's MAC is known.
+        let l = Layout::from_status(&Json::Null, Some("aabbccddee03"), None).unwrap();
+        assert!(l.parts.is_empty());
+        let alarm = fixture("floodg4-notify-alarm.json");
+        let v = values(&l, &alarm[0]["params"]);
+        assert_eq!(v.len(), 1);
+        assert_eq!(
+            v[&("aabbccddee03".into(), "water_leak".into())],
+            Value::Bool(true)
+        );
+        let v = values(&l, &alarm[1]["params"]);
+        assert_eq!(
+            v[&("aabbccddee03".into(), "water_leak".into())],
+            Value::Bool(false)
+        );
+        assert!(Layout::from_status(&Json::Null, None, None).is_none());
     }
 
     #[test]

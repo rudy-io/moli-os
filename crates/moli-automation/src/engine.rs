@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use moli_core::{Event, Notice, PointId, Value};
+use moli_core::{Event, Notice, Origin, PointId, Value};
 use moli_i18n::tr;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -39,6 +39,7 @@ pub(crate) async fn run(autos: Automations) {
                     pulse,
                     ..
                 }) => on_state(&autos, &point, &value, pulse),
+                Ok(Event::Pulsed { point, origin, .. }) => on_pulsed(&autos, &point, origin),
                 Ok(_) => {}
                 Err(RecvError::Lagged(missed)) => {
                     tracing::warn!(missed, "automations lagged behind the hub: some changes were not seen");
@@ -187,6 +188,48 @@ fn on_state(autos: &Automations, point: &PointId, value: &Value, pulse: bool) {
                 _ => {}
             }
         }
+    }
+}
+
+/// An impulse that left (#430): `when_state` on the point, `to` empty or
+/// « cycle », fires, once per impulse. No `from` (an impulse has no state
+/// before it), no `for_s` (nothing lasts). Whoever gave the order shows in
+/// the « why »; the anti-loop guard counts these runs as any other.
+fn on_pulsed(autos: &Automations, point: &PointId, origin: Origin) {
+    let key = point.to_string();
+    let cycle = Value::from("cycle");
+    for a in live(autos).iter() {
+        for t in a.graph.triggers() {
+            if let Step::WhenState {
+                point: p,
+                to,
+                from: None,
+                for_s: 0,
+            } = &t.step
+                && *p == key
+                && to.as_ref().is_none_or(|to| same(&cycle, to))
+            {
+                let why = tr!(
+                    "moteur.pourquoi.impulsion",
+                    point = label(autos, &key),
+                    origine = origin_words(origin)
+                );
+                fire(autos, a, &t.id, why);
+            }
+        }
+    }
+}
+
+fn origin_words(origin: Origin) -> String {
+    match origin {
+        Origin::Ui => tr!("systeme.journal.origine.ui"),
+        Origin::Household => tr!("systeme.journal.origine.household"),
+        Origin::Api => tr!("systeme.journal.origine.api"),
+        Origin::Mcp => tr!("systeme.journal.origine.mcp"),
+        Origin::Cli => tr!("systeme.journal.origine.cli"),
+        Origin::System => tr!("systeme.journal.origine.system"),
+        Origin::Assistant => tr!("systeme.journal.origine.assistant"),
+        Origin::Automation => tr!("systeme.journal.origine.automation"),
     }
 }
 

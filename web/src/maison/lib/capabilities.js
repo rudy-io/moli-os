@@ -115,6 +115,11 @@ export function powerPoint(device, writable = true) {
   return point?.key ?? null;
 }
 
+/** The device's phase-1 voltage point, when it declares one (the Linky-TIC
+ *  driver's `voltage_1`, a teleinfo profile's `tension`). Reading the value
+ *  must go through the found key: profile point names differ per driver. */
+export const voltagePoint = (device) => device?.points?.find((point) => point.semantic === 'voltage') ?? null;
+
 /** A Zigbee thermostatic valve (SONOFF TRVZB, TRV-ZBT) states its setpoint the
  *  ZCL way, never as an air conditioner's `target_temperature`. Recognised by
  *  what it exposes, nothing is declared. Zigbee2MQTT thermostats only: a valve

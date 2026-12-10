@@ -64,7 +64,9 @@ Ne jamais ouvrir le port 8790 sur Internet. Les règles sont dans
   adresse sur le réseau de la maison. Mieux : déclarer le sous-réseau du VPN dans `[server.remote] vpn`
   ; ses appareils sont alors le foyer **venu de l'extérieur**, et ce qui reste à la maison (agents,
   machines, installation, clés, code) leur est refusé. Une adresse Tailscale directe (`100.x`) non
-  déclarée est traitée comme l'extérieur.
+  déclarée est traitée comme l'extérieur. **Le routeur de sous-réseau ne doit pas traduire les adresses**
+  (Tailscale : `--snat-subnet-routes=false` ; WireGuard : sans masquerade) : sinon Moli voit l'adresse
+  du routeur sur le réseau de la maison et la déclaration `vpn` n'a aucun effet.
 - **Cloudflare Tunnel + Access** : Moli vérifie lui-même l'identité signée par Access ; section
   `[server.access]` de `moli.toml` (`team`, `aud`, et `owners` pour les e-mails qui peuvent choisir le code
   sans connaître l'actuel). Voir [api.md](api.md).
