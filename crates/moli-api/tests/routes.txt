@@ -62,6 +62,9 @@ POST   /api/integrations/devices                                 humain non
 POST   /api/integrations/matter/pairings                         humain non   # the code a person typed, to the running driver in memory
 POST   /api/integrations/matter/pairings/{id}                    humain non   # one round of the Bluetooth link the screen relays
 DELETE /api/integrations/matter/pairings/{id}                    humain non
+GET    /api/integrations/tesla/{instance}                        humain non
+POST   /api/integrations/tesla/{instance}/sign-in                humain non
+POST   /api/integrations/tesla/{instance}/sign-out               humain non
 GET    /api/integrations/tuya-cloud        foyer   non
 PUT    /api/integrations/tuya-cloud        foyer   non
 GET    /api/integrations/overkiz-cloud     humain  non  # owner: independent cloud session status

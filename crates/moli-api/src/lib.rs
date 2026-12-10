@@ -51,6 +51,7 @@ mod session;
 pub mod settings;
 mod sse;
 mod system;
+mod tesla_setup;
 mod vehicles;
 mod visibility;
 mod weather;
@@ -461,6 +462,20 @@ fn integration_routes(humans: &Arc<session::Sessions>, options: &Options) -> Rou
                 64 * 1024,
                 humans,
             ),
+        )
+        .route(
+            "/api/integrations/tesla/{instance}",
+            get(tesla_setup::status),
+        )
+        .route(
+            "/api/integrations/tesla/{instance}/sign-in",
+            // The pasted callback address can be long (percent-encoded URL,
+            // capped at the point's 4000-char text limit).
+            upload(post(tesla_setup::sign_in), 4096, humans),
+        )
+        .route(
+            "/api/integrations/tesla/{instance}/sign-out",
+            upload(post(tesla_setup::sign_out), 1024, humans),
         )
         .merge(overkiz::routes())
         .layer(Extension(Arc::new(matter_pairing::Pairings::default())))

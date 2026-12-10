@@ -2391,6 +2391,7 @@ dependencies = [
  "moli-synology",
  "moli-tapo",
  "moli-telegram",
+ "moli-tesla",
  "moli-tuya",
  "moli-vehicles",
  "moli-vicare",
@@ -2780,6 +2781,24 @@ dependencies = [
  "moli-i18n",
  "moli-net",
  "moli-runtime",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "moli-tesla"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "http",
+ "http-body-util",
+ "moli-core",
+ "moli-i18n",
+ "moli-net",
+ "moli-runtime",
+ "ring",
  "serde",
  "serde_json",
  "tokio",
