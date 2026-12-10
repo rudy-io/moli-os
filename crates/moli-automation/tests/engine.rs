@@ -1722,6 +1722,7 @@ async fn an_automation_approved_before_the_rule_is_named_at_start() {
 #[derive(Debug)]
 struct CameraAndPhone {
     broken: bool,
+    room: &'static str,
 }
 
 #[derive(Debug)]
@@ -1756,7 +1757,7 @@ impl Driver for CameraAndPhone {
                 manufacturer: None,
                 model: None,
                 description: None,
-                native_room: Some("Chambre".into()),
+                native_room: Some(self.room.into()),
                 members: Vec::new(),
                 points: Vec::new(),
             });
@@ -1836,10 +1837,21 @@ async fn after_the_message(hub: &Hub, autos: &Automations, id: &str) -> moli_aut
 }
 
 async fn with_camera(broken: bool) -> (Hub, Automations, CancellationToken) {
+    camera_in("Chambre", broken, &["maison:porte"]).await
+}
+
+/// The door camera in `room` ("Chambre" is protected), the cameras a person
+/// listed in `[guard] notify_images`.
+async fn camera_in(
+    room: &'static str,
+    broken: bool,
+    listed: &[&str],
+) -> (Hub, Automations, CancellationToken) {
     let (hub, autos, cancel) = setup_with_options(HubOptions {
         guard: moli_runtime::guard::GuardPolicy {
             protected_rooms: vec!["Chambre".into()],
             protect_unassigned: false,
+            notify_images: listed.iter().map(|c| (*c).to_owned()).collect(),
             ..Default::default()
         },
         ..Default::default()
@@ -1848,7 +1860,7 @@ async fn with_camera(broken: bool) -> (Hub, Automations, CancellationToken) {
     spawn_driver(
         &hub,
         InstanceId::from("maison"),
-        Arc::new(CameraAndPhone { broken }),
+        Arc::new(CameraAndPhone { broken, room }),
         cancel.clone(),
     );
     for _ in 0..200 {
@@ -1916,6 +1928,76 @@ async fn a_camera_that_does_not_answer_never_keeps_the_text_from_leaving() {
             .as_deref()
             .unwrap()
             .contains("sans l'image de maison:porte"),
+        "{:?}",
+        step.detail
+    );
+}
+
+/// A protected room's camera that no person listed by hand: refused at the
+/// check, so nobody approves it, not even an admin key.
+#[tokio::test]
+async fn a_protected_camera_nobody_listed_never_goes_with_a_message() {
+    let (_hub, autos, _c) = camera_in("Chambre", false, &[]).await;
+    let a = autos
+        .save(automation(with_the_door("maison:porte")), HUMAN)
+        .await
+        .unwrap();
+    let check = autos.check(&a.graph);
+    assert!(!check.ok());
+    assert!(
+        check
+            .problems
+            .iter()
+            .any(|p| p.message.contains("notify_images") && p.message.contains("Chambre")),
+        "{:?}",
+        check.problems
+    );
+    let admin = Actor {
+        human: false,
+        admin: true,
+        author: Author::Agent,
+    };
+    assert!(autos.approve(&a.id, &a.fingerprint(), admin).await.is_err());
+    assert!(autos.approve(&a.id, &a.fingerprint(), HUMAN).await.is_err());
+}
+
+/// Approved while the camera was in an open room, then moved into a
+/// protected one: the room is read again as the message leaves, the text
+/// goes alone.
+#[tokio::test]
+async fn a_camera_moved_into_a_protected_room_gives_no_more_images() {
+    let (hub, autos, _c) = camera_in("Entrée", false, &[]).await;
+    let a = approved(&autos, with_the_door("maison:porte")).await;
+    hub.set_label(
+        &moli_core::DeviceId::from("maison:porte"),
+        moli_runtime::LabelPatch {
+            name: None,
+            room: Some("Chambre".into()),
+        },
+        Origin::Ui,
+        None,
+    )
+    .await
+    .unwrap();
+    // A person can no longer run it by hand (the check refuses it now); its
+    // trigger still fires.
+    assert!(
+        autos
+            .run_now(&a.id, false, Some(&a.fingerprint()), HUMAN)
+            .await
+            .is_err()
+    );
+    flip_switch(&hub, true).await;
+    let run = after_the_message(&hub, &autos, &a.id).await;
+    assert_eq!(
+        hub.state(&PointId::from("maison:mine/push"))
+            .map(|s| s.value),
+        Some(Value::Text("Porte\nOn sonne".into())),
+        "the text, without the image"
+    );
+    let step = run.steps.iter().find(|s| s.node == "n").unwrap();
+    assert!(
+        step.detail.as_deref().unwrap().contains("notify_images"),
         "{:?}",
         step.detail
     );

@@ -243,7 +243,20 @@ impl Ctx<'_> {
                     appareil = name(&view.device, &view.label)
                 ),
             ),
-            Some(_) => {
+            Some(view) => {
+                // A protected room's image never leaves without a person:
+                // only one listed by hand in `[guard] notify_images` does,
+                // and then an adult approves it knowingly (counted below).
+                if let Some(protection) = self.hub.notify_image_refused(&device) {
+                    self.push(
+                        Level::Error,
+                        tr!(
+                            "moteur.verif.image_protegee",
+                            camera = name(&view.device, &view.label),
+                            piece = protection
+                        ),
+                    );
+                }
                 if let Some(room) = self.hub.protected_room(&device) {
                     self.protected.push(room);
                 }

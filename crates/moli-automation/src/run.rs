@@ -891,6 +891,20 @@ const SNAPSHOT_WAIT: Duration = Duration::from_secs(5);
 /// step says so; the text leaves all the same).
 async fn snapshot(autos: &Automations, camera: &str) -> Result<Arc<Image>, String> {
     let device = DeviceId::from(camera);
+    // Read again as it leaves: a camera moved into a protected room since
+    // the approval (and not listed by hand) gives no image.
+    if let Some(protection) = autos.0.hub.notify_image_refused(&device) {
+        tracing::warn!(
+            camera,
+            protection,
+            "notify: protected camera, message sent without its image"
+        );
+        return Err(tr!(
+            "moteur.canal.sans_image",
+            camera = camera,
+            erreur = tr!("moteur.canal.image_protegee", piece = protection)
+        ));
+    }
     let why = match tokio::time::timeout(SNAPSHOT_WAIT, autos.0.hub.camera_image(&device)).await {
         Ok(Ok(image)) => return Ok(Arc::new(image)),
         Ok(Err(e)) => e.to_string(),

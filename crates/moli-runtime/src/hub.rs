@@ -1345,6 +1345,39 @@ impl Hub {
         None
     }
 
+    /// Why an automation may not attach this camera's image to a message:
+    /// the protected room (or device) it is in, unless a person listed it in
+    /// `[guard] notify_images`. Read again when the message leaves.
+    #[must_use]
+    pub fn notify_image_refused(&self, camera: &DeviceId) -> Option<String> {
+        let protection = self
+            .protected_room(camera)
+            .or_else(|| self.protected_device(camera))?;
+        let listed = self
+            .0
+            .opts
+            .guard
+            .notify_images
+            .iter()
+            .any(|c| c == camera.as_str());
+        (!listed).then_some(protection)
+    }
+
+    /// `[guard] notify_images` entries that are no camera the hub knows: a
+    /// typo, a device gone, or something that gives no image.
+    #[must_use]
+    pub fn notify_images_not_cameras(&self) -> Vec<String> {
+        let model = self.read();
+        self.0
+            .opts
+            .guard
+            .notify_images
+            .iter()
+            .filter(|c| !model.snapshots.contains_key(&DeviceId::from(c.as_str())))
+            .cloned()
+            .collect()
+    }
+
     /// Protected devices the hub does not know: a typo, or a device gone.
     /// Then protection silently stopped applying — say so.
     #[must_use]

@@ -1481,6 +1481,7 @@ fn housekeeping(hub: &Hub, cancel: &CancellationToken) -> tokio::task::JoinHandl
         let mut rounds = 0u32;
         let mut unmatched: Vec<String> = Vec::new();
         let mut unmatched_devices: Vec<String> = Vec::new();
+        let mut not_cameras: Vec<String> = Vec::new();
         loop {
             tokio::select! {
                 () = cancel.cancelled() => break,
@@ -1503,6 +1504,13 @@ fn housekeeping(hub: &Hub, cancel: &CancellationToken) -> tokio::task::JoinHandl
                     tracing::warn!(devices = ?lost, "protected devices unknown: protection not applying");
                 }
                 unmatched_devices = lost;
+            }
+            let lost = hub.notify_images_not_cameras();
+            if rounds > 1 && lost != not_cameras {
+                if !lost.is_empty() {
+                    tracing::warn!(cameras = ?lost, "[guard] notify_images: no camera by these ids, no image will leave");
+                }
+                not_cameras = lost;
             }
             if !rounds.is_multiple_of(STATE_FLUSH_ROUNDS) {
                 continue;

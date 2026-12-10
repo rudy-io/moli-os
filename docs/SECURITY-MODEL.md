@@ -191,6 +191,9 @@ Ce que le réglage ne change pas :
   d'un groupe compris) et **appareils sans pièce** (`protect_unassigned`) : l'ordre attend une
   personne, comme pour la famille au tableau de bord.
 - **`dashboard = "pin"`** : tout ordre attend le code, celui-ci aussi.
+- **Image jointe à un message** (`notify` + `image`) : une caméra d'une pièce ou d'un appareil
+  protégé est refusée à la vérification (même pour une clé d'administration) et retirée à
+  l'envoi, sauf si une personne l'a écrite dans `[guard] notify_images` (fichier seulement).
 - **`[[guard.code_each_time]]`** : un ordre qui veut le code à chaque fois le veut toujours.
 - **Ce qu'est une lumière** : un appareil qui sait faire un niveau, une couleur ou un blanc
   (`brightness`, `color`, `color_temp`), jamais d'après son nom ; seulement son point

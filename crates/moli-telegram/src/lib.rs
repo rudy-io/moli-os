@@ -157,6 +157,9 @@ async fn exchange(
     )))
 }
 
+/// Photos uploaded at the same time, at most (the others wait their turn).
+const PHOTOS_AT_ONCE: usize = 2;
+
 async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     let token = tokio::fs::read_to_string(&config.token_file)
         .await
@@ -206,6 +209,8 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     tracing::info!(instance = %ctx.instance(), bot, chats = config.chats.len(), "telegram ready");
 
     let publisher = ctx.media_publisher();
+    // A burst of alerts never starts more than a few uploads at once.
+    let uploads = std::sync::Arc::new(tokio::sync::Semaphore::new(PHOTOS_AT_ONCE));
     while let Some(command) = ctx.next_command().await {
         let result = match (&*command.key, &command.value) {
             ("notify", Value::Text(text)) => match message(text) {
@@ -215,9 +220,14 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                     // past their deadline. The order is answered as accepted;
                     // a failure is told to the house.
                     Some(photo) => {
-                        let (token, chats, publisher) =
-                            (token.clone(), config.chats.clone(), publisher.clone());
+                        let (token, chats, publisher, uploads) = (
+                            token.clone(),
+                            config.chats.clone(),
+                            publisher.clone(),
+                            uploads.clone(),
+                        );
                         tokio::spawn(async move {
+                            let _turn = uploads.acquire_owned().await;
                             if let Err(e) = send(&token, &chats, &text, Some(&photo)).await {
                                 tracing::warn!(error = %e, "telegram: message with a photo not sent");
                                 publisher.tell(
