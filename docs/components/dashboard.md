@@ -506,6 +506,20 @@ session ; `chrome --screenshot` ne rend jamais la main à cause du flux SSE.
   une autre pièce, aux bornes de celle-ci, jour après jour, et s'arrête au premier ordre retenu
   (pièce protégée : le code). L'onglet apparaît dès qu'un tel thermostat, une pompe à chaleur ou une
   source de chaleur existe.
+  Le calendrier de la maison (`ui/HouseCalendar.svelte`, dès que
+  `chauffage:maison` existe) vit **dans la carte de la première pièce du chauffage de Moli** —
+  une seule tuile, sans second calendrier dessous : le mode en cours en pastilles (« Au
+  calendrier » compris), sa durée et sa fin, **le programme en jeu** (le calendrier des modes
+  ne joue que si son programme — le `Calendrier` du moteur — est en jeu, sinon la tuile le
+  dit), « aujourd'hui comme », et **la semaine en sept barres** : chaque jour y est une barre
+  de créneaux colorés par mode. Un clic sur un jour l'ouvre **heure par heure** (des créneaux
+  « heure + mode », le premier à 00:00, « + » au milieu du plus long), et **« Appliquer à »**
+  le reproduit sur les autres jours cochés. Les types de journées restent invisibles : chaque
+  jour s'écrit comme son type de journée, en gardant son nom quand aucun autre jour ne le
+  joue (ou quand la forme convient), sinon un nom libre ou neuf — le moteur refuse toujours
+  l'écriture qui orphèlerait un type que la semaine joue. Les autres pièces gardent leur
+  semaine et leur éditeur.
+  Sans pièce du chauffage de Moli, la carte tient seule, en tête de la page.
   **La source de chaleur** (`[[heating_source]]`, `chauffage:<id>`) : reconnue à ses points
   (`demand`, `demanding`, `runtime_today`, `starts_today` : `isHeatSource` dans
   `lib/capabilities.js`, jamais à son modèle, qui est traduit), elle a son propre type (`source`)

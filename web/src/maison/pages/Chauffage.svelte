@@ -7,6 +7,7 @@
   import RadiatorTile from '../ui/RadiatorTile.svelte';
   import WeekSchedule from '../ui/WeekSchedule.svelte';
   import ScheduleEditor from '../ui/ScheduleEditor.svelte';
+  import HouseCalendar from '../ui/HouseCalendar.svelte';
   import { isValve } from '../lib/capabilities.js';
   import { DAYS, scheduleSpec, writeDays } from '../lib/schedule.js';
   import { copyWeek } from '../lib/week.js';
@@ -28,6 +29,9 @@
 
   // The day each room's editor shows, chosen in its week.
   let chosen = $state({});
+  // The house's calendar lives inside the first Moli heating room's card —
+  // one tile for the whole heating; alone when there is no room.
+  const moliRooms = $derived(rooms.filter((r) => r.id.startsWith('chauffage:')));
   // Copying a week to another room: where to, and what came of it.
   let copyTo = $state({});
   let copied = $state({});
@@ -93,6 +97,10 @@
     <p class="muted">{t('maison.chauffage.aucun')}</p>
   {/if}
 
+  {#if device('chauffage:maison') && !moliRooms.length}
+    <HouseCalendar id="chauffage:maison" />
+  {/if}
+
   {#if sources.length}
     <h2 class="section">{t('maison.chauffage.chaleur.titre')}</h2>
     <div class="grid">
@@ -127,32 +135,42 @@
         {@const name = nameOf(id)}
         {@const correction = value(id, 'valve_correction')}
         {@const others = rooms.filter((o) => o.id !== id)}
+        {@const house = device('chauffage:maison')}
+        {@const hosting = house && id === moliRooms[0]?.id}
+        <!-- Moli's own heating room IS the house: its card carries the
+        house's modes and week, written as the engine reads them — one
+        calendar, no second one below it. The other rooms keep their own
+        weeks and their editor. -->
         <section class="card room" class:unreachable={!reachable(id)}>
           <RadiatorTile {id} />
           <ValveCard {id} {name} schedule={false} bare />
           {#if typeof correction === 'number'}
             <p class="muted">{t('maison.chauffage.correction', { gap: `${correction > 0 ? '+' : ''}${num(correction, 1)}°` })}</p>
           {/if}
-          <h3>{t('maison.chauffage.semaine.titre')}</h3>
-          <WeekSchedule {id} {name} bind:day={chosen[id]} />
-          <h3>{t('maison.chauffage.semaine.detail')}</h3>
-          <ScheduleEditor {id} {name} bind:day={chosen[id]} />
-          {#if others.length}
-            <div class="copy">
-              <label>
-                <span>{t('maison.chauffage.copier')}</span>
-                <select bind:value={copyTo[id]}>
-                  <option value={undefined}>—</option>
-                  {#each others as o (o.id)}
-                    <option value={o.id}>{nameOf(o.id)}</option>
-                  {/each}
-                </select>
-              </label>
-              <button class="pill" disabled={!copyTo[id] || copied[id] === 'busy'} onclick={() => copy(id)}>{t('maison.chauffage.copier_action')}</button>
-              {#if copied[id] && copied[id] !== 'busy'}
-                <span class="muted">{t('maison.chauffage.copie_faite', { name: nameOf(copied[id]) })}</span>
-              {/if}
-            </div>
+          {#if hosting}
+            <HouseCalendar id="chauffage:maison" bare />
+          {:else}
+            <h3>{t('maison.chauffage.semaine.titre')}</h3>
+            <WeekSchedule {id} {name} bind:day={chosen[id]} />
+            <h3>{t('maison.chauffage.semaine.detail')}</h3>
+            <ScheduleEditor {id} {name} bind:day={chosen[id]} />
+            {#if others.length}
+              <div class="copy">
+                <label>
+                  <span>{t('maison.chauffage.copier')}</span>
+                  <select bind:value={copyTo[id]}>
+                    <option value={undefined}>—</option>
+                    {#each others as o (o.id)}
+                      <option value={o.id}>{nameOf(o.id)}</option>
+                    {/each}
+                  </select>
+                </label>
+                <button class="pill" disabled={!copyTo[id] || copied[id] === 'busy'} onclick={() => copy(id)}>{t('maison.chauffage.copier_action')}</button>
+                {#if copied[id] && copied[id] !== 'busy'}
+                  <span class="muted">{t('maison.chauffage.copie_faite', { name: nameOf(copied[id]) })}</span>
+                {/if}
+              </div>
+            {/if}
           {/if}
         </section>
       {/each}

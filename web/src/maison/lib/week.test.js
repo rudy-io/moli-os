@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DAYS, scheduleSpec, parseDay } from './schedule.js';
-import { warmth, bands, minuteAt, dragBoundary, now, copyWeek, MINUTES_IN_DAY } from './week.js';
+import { warmth, bands, minuteAt, dragBoundary, dragSlot, now, copyWeek, MINUTES_IN_DAY } from './week.js';
 
 const point = (key, kind, write = true) => ({ key, kind, access: { read: true, write }, semantic: 'other' });
 const thermostat = ({ min = 5, max = 25, days = DAYS } = {}) => ({
@@ -48,6 +48,26 @@ test('a boundary moves between its neighbours only', () => {
   assert.deepEqual(dragBoundary(spec, day, 1, 1400), day, 'past the next step');
   assert.deepEqual(dragBoundary(spec, day, 0, 60), day, 'midnight stays');
   assert.equal(dragBoundary(spec, day, 2, 1380)[2].min, 1380);
+});
+
+test('a day type boundary drags on the grid, a grid from its neighbours', () => {
+  const slots = [
+    { time: '00:00', mode: 'nuit' },
+    { time: '06:30', mode: 'jour' },
+    { time: '22:30', mode: 'soir' },
+  ];
+  assert.equal(dragSlot(slots, 1, 421)[1].time, '07:00', 'snapped to the grid');
+  assert.equal(dragSlot(slots, 1, 0)[1].time, '00:15', 'never onto midnight');
+  assert.equal(dragSlot(slots, 2, 1440)[2].time, '23:45', 'the last keeps a grid before midnight');
+  assert.equal(dragSlot(slots, 2, 30)[2].time, '06:45', 'never onto the previous slot');
+  assert.deepEqual(dragSlot(slots, 0, 600), slots, 'the 00:00 slot never moves');
+  assert.deepEqual(dragSlot(slots, 1, 390), slots, 'where it already is');
+  const tight = [
+    { time: '06:00', mode: 'a' },
+    { time: '06:15', mode: 'b' },
+    { time: '06:30', mode: 'c' },
+  ];
+  assert.deepEqual(dragSlot(tight, 1, 500), tight, 'neighbours too close to move');
 });
 
 test('today is said Monday first', () => {
