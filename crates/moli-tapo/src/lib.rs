@@ -1,5 +1,6 @@
 //! TP-Link Tapo bulbs and plugs, 100 % local, through the KLAP protocol
-//! (v2 handshake): power, brightness, colour temperature, colour.
+//! (v2 handshake): power, brightness, colour temperature, colour; and, for a
+//! plug with an energy meter, its power and its energy today and this month.
 //!
 //! The secret is the account's *auth hash* — `sha256(sha1(user) +
 //! sha1(password))` — never the password itself; it lives in the encrypted
@@ -24,6 +25,9 @@ use serde_json::{Value as Json, json};
 
 const AUTH_HASH: &str = "auth_hash";
 const POLL: Duration = Duration::from_secs(5);
+/// The SMART component a plug with an energy meter lists (python-kasa's
+/// `Energy` module is loaded on the same name).
+const METER_COMPONENT: &str = "energy_monitoring";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -301,7 +305,7 @@ fn range(min: f64, max: f64) -> Kind {
     }
 }
 
-fn device(ctx: &DriverCtx, id: &DeviceId, info: &Json) -> Device {
+fn device(ctx: &DriverCtx, id: &DeviceId, info: &Json, metered: bool) -> Device {
     let name = info["nickname"]
         .as_str()
         .and_then(base64_decode)
@@ -357,6 +361,9 @@ fn device(ctx: &DriverCtx, id: &DeviceId, info: &Json) -> Device {
             Semantic::Color,
         ));
     }
+    if metered {
+        points.extend(meter_points());
+    }
     Device {
         id: id.clone(),
         instance: ctx.instance().clone(),
@@ -368,6 +375,80 @@ fn device(ctx: &DriverCtx, id: &DeviceId, info: &Json) -> Device {
         members: Vec::new(),
         points,
     }
+}
+
+/// Whether the device has an energy meter: its `component_nego` answer lists
+/// `energy_monitoring`. Any other answer means none, and changes nothing.
+fn has_meter(components: &Json) -> bool {
+    components["component_list"].as_array().is_some_and(|list| {
+        list.iter()
+            .any(|c| c["id"].as_str() == Some(METER_COMPONENT))
+    })
+}
+
+/// The meter's points: power now, and the energy of today and of this month.
+/// The SMART protocol keeps no lifetime counter, so there is no `energy`
+/// (python-kasa's `consumption_total` is `None` for these plugs).
+fn meter_points() -> Vec<PointSpec> {
+    vec![
+        meter_point(
+            "power",
+            &moli_i18n::tr!("pilotes.tapo.puissance"),
+            Unit::Watt,
+            Semantic::Power,
+        ),
+        // Other, not Energy: a lifetime counter's semantic would read these
+        // daily and monthly totals, which reset, as one that only grows.
+        meter_point(
+            "energy_today",
+            &moli_i18n::tr!("pilotes.tapo.energie_jour"),
+            Unit::KiloWattHour,
+            Semantic::Other,
+        ),
+        meter_point(
+            "energy_month",
+            &moli_i18n::tr!("pilotes.tapo.energie_mois"),
+            Unit::KiloWattHour,
+            Semantic::Other,
+        ),
+    ]
+}
+
+fn meter_point(key: &str, label: &str, unit: Unit, semantic: Semantic) -> PointSpec {
+    PointSpec {
+        key: key.into(),
+        label: label.into(),
+        kind: Kind::Numeric {
+            min: None,
+            max: None,
+            step: None,
+        },
+        access: Access {
+            read: true,
+            write: false,
+        },
+        unit: Some(unit),
+        semantic,
+    }
+}
+
+/// The meter's readings from `get_energy_usage`: `current_power` in
+/// milliwatts, `today_energy` and `month_energy` in watt-hours (as python-kasa
+/// reads them). Rounded as the `kasa` driver publishes them: 0.1 W, 0.001 kWh.
+fn meter_values(usage: &Json) -> Vec<(&'static str, Value)> {
+    let mut out = Vec::new();
+    if let Some(milliwatts) = usage["current_power"].as_f64() {
+        out.push(("power", Value::Float((milliwatts / 100.0).round() / 10.0)));
+    }
+    for (key, field) in [
+        ("energy_today", "today_energy"),
+        ("energy_month", "month_energy"),
+    ] {
+        if let Some(watt_hours) = usage[field].as_f64() {
+            out.push((key, Value::Float(watt_hours.round() / 1_000.0)));
+        }
+    }
+    out
 }
 
 fn base64_decode(text: &str) -> Option<Vec<u8>> {
@@ -654,6 +735,37 @@ fn whereabouts(
     }
 }
 
+/// Whether the device has an energy meter, asked once at the start. A device
+/// that cannot say it has none: nothing else changes.
+async fn meter_announced(bulb: &mut Bulb, ctx: &DriverCtx) -> bool {
+    match bulb.call(&json!({ "method": "component_nego" })).await {
+        Ok(components) => has_meter(&components),
+        Err(e) => {
+            tracing::debug!(instance = %ctx.instance(), error = %format!("{e:#}"), "tapo components unread");
+            false
+        }
+    }
+}
+
+/// The meter's readings, published with the bulb's, when it has a meter. A
+/// meter that does not answer is said, not counted as the plug gone (as the
+/// `kasa` driver does).
+async fn read_meter(bulb: &mut Bulb, ctx: &DriverCtx, id: &DeviceId, metered: bool) {
+    if !metered {
+        return;
+    }
+    match bulb.call(&json!({ "method": "get_energy_usage" })).await {
+        Ok(usage) => {
+            for (key, value) in meter_values(&usage) {
+                ctx.set_state(id, key, value);
+            }
+        }
+        Err(e) => {
+            tracing::debug!(instance = %ctx.instance(), error = %format!("{e:#}"), "tapo meter unread");
+        }
+    }
+}
+
 async fn run(tapo: &Tapo, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     let config = &tapo.config;
     let Some(auth) = ctx
@@ -695,7 +807,8 @@ async fn run(tapo: &Tapo, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     };
     let native = device_id(&info).unwrap_or(&config.host).to_owned();
     let id = ctx.device_id(&native);
-    ctx.upsert_device(device(ctx, &id, &info));
+    let metered = meter_announced(&mut bulb, ctx).await;
+    ctx.upsert_device(device(ctx, &id, &info, metered));
     ctx.ready();
     if follow {
         mac = learn(ctx, &configured, &bulb, &info, mac).await;
@@ -735,6 +848,7 @@ async fn run(tapo: &Tapo, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                     for (key, value) in values(&info) {
                         ctx.set_state(&id, key, value);
                     }
+                    read_meter(&mut bulb, ctx, &id, metered).await;
                 }
                 Err(e) => {
                     failures += 1;
@@ -796,5 +910,47 @@ mod tests {
         assert!(!v.contains_key("color_temp"));
         assert_eq!(v["color"], Value::Text("#0000ff".into()));
         assert_eq!(base64_decode("VG9pbGV0dGVz").unwrap(), b"Toilettes");
+    }
+
+    #[test]
+    fn only_a_device_that_lists_a_meter_has_one() {
+        // Fictitious component lists: a bulb without a meter, a plug with one.
+        let bulb = json!({"component_list": [{"id": "device", "ver_code": 1}]});
+        let plug = json!({"component_list": [
+            {"id": "device", "ver_code": 1},
+            {"id": "energy_monitoring", "ver_code": 2}
+        ]});
+        assert!(!has_meter(&bulb));
+        assert!(has_meter(&plug));
+        assert!(!has_meter(&json!({})), "no list, no meter");
+    }
+
+    #[test]
+    fn meter_points_are_read_only_with_their_units() {
+        let points = meter_points();
+        assert_eq!(
+            points.iter().map(|p| &*p.key).collect::<Vec<_>>(),
+            ["power", "energy_today", "energy_month"]
+        );
+        assert!(points.iter().all(|p| p.access.read && !p.access.write));
+        assert_eq!(points[0].unit, Some(Unit::Watt));
+        assert_eq!(points[1].unit, Some(Unit::KiloWattHour));
+        assert_eq!(points[2].unit, Some(Unit::KiloWattHour));
+    }
+
+    #[test]
+    fn energy_usage_reads_as_points() {
+        // Fictitious answer: power in milliwatts, the energy of the day and of
+        // the month in watt-hours.
+        let usage = json!({"current_power": 20_400, "today_energy": 1_234,
+                           "month_energy": 56_789, "today_runtime": 12});
+        let v: std::collections::HashMap<_, _> = meter_values(&usage).into_iter().collect();
+        assert_eq!(v["power"], Value::Float(20.4));
+        assert_eq!(v["energy_today"], Value::Float(1.234));
+        assert_eq!(v["energy_month"], Value::Float(56.789));
+        assert!(
+            meter_values(&json!({"today_runtime": 12})).is_empty(),
+            "no reading: nothing published"
+        );
     }
 }

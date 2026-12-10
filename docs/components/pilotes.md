@@ -1638,15 +1638,16 @@ mqtt = { host = "192.168.1.x", topic_prefix = "shellyfloodg4-<mac>", username = 
 
 ## `tapo` : ampoules et prises TP-Link Tapo (`crates/moli-tapo`)
 
-- **Couvre** : marche/arrêt, luminosité, température de couleur, couleur.
+- **Couvre** : marche/arrêt, luminosité, température de couleur, couleur ; et, pour une prise avec mesure, la puissance et l'énergie du jour et du mois.
 - **Protocole** : 100 % local, HTTP (port 80) avec le chiffrement **KLAP v2** : `handshake1` / `handshake2`, cookie `TP_SESSIONID`, AES-128-CBC + signature SHA-256. Interrogation toutes les 5 s.
 - **Configuration** : `host`, `port` (80 par défaut), `mac` (facultative : pour retrouver l'ampoule si la box lui donne une autre adresse avant que Moli ait appris sa MAC).
 - **Secrets** : `auth_hash` = `sha256(sha1(utilisateur) + sha1(mot de passe))` en base64, comme HA le garde ; jamais le mot de passe. `moli-os secrets set <instance> auth_hash`.
 - **Points** (selon ce que l'appareil annonce), **tous écrivables** : `on`, `brightness` (1-100 %), `color_temp` (2500-6500 K), `hue` (0-360), `saturation` (%), et avec la teinte `color` (`#rrggbb`, la teinte et la saturation à pleine luminosité ; vide en blanc). Une température de 0 (la lampe affiche une couleur) n'est pas publiée : `color_temp` garde le dernier blanc.
+- **Mesure** (seulement si `component_nego` liste `energy_monitoring`, lu **une fois au démarrage**) : `power` (W, au 0,1 près), `energy_today` et `energy_month` (kWh, au 0,001 près), en lecture seule, relevés à chaque tour avec le reste : `get_energy_usage` donne `current_power` en mW, `today_energy` et `month_energy` en Wh (sources : python-kasa, `kasa/smart/modules/energy.py` et `kasa/smart/smartdevice.py`, `_initialize_modules`, révision `202b80e`). Pas de compteur à vie (`energy`) : le protocole SMART n'en donne pas (python-kasa renvoie `None`) ; les deux énergies sont en sémantique `other`, pour ne pas les lire comme un compteur qui ne fait que croître. Une ampoule ou une prise sans mesure : aucune requête de plus, aucun point de plus. Une mesure qui ne répond pas ne rend pas l'appareil indisponible. Un `component_nego` raté au démarrage laisse la prise sans mesure jusqu'au redémarrage.
 - **Identité** : `device_id` renvoyé par l'appareil (à défaut : l'adresse `host`). Nom = `nickname` décodé.
 - **Adresse qui change** : comme les profils (`profils.md`, « Une adresse qui change », même `moli_net::lan::relocate`, même `data/addresses.json`) : injoignable (3 relevés en marche, ou au démarrage), l'ampoule est cherchée par sa MAC (retenue, sinon celle de `mac`) ; une candidate n'est prise que si elle réussit la poignée de main KLAP avec la clé du compte (`handshake1` prouve que l'appareil la connaît avant que Moli envoie quoi que ce soit) **et** donne le même `device_id`. Journal « retrouvé à une nouvelle adresse ». Une autre ampoule à une adresse apprise n'est jamais prise ; à l'adresse de la config, jamais seule quand la MAC de la sienne est connue (coupée au mur des heures, c'est normal, et toutes les ampoules du compte réussissent la poignée de main) : pour remplacer une ampoule à la même adresse, donner sa MAC dans `mac`. Une adresse ou une MAC changée par une personne est obéie. Tant qu'elle est introuvable, chaque minute : l'adresse où elle a répondu la dernière fois, puis celle de la config. En marche, un autre `device_id` à l'adresse arrête le pilote (relancé, il cherche).
 - **Pièges** : ampoule coupée au mur : statut `waiting` et nouvel essai chaque minute. Session expirée : une nouvelle poignée de main, une fois. Un changement de teinte/saturation remet `color_temp` à 0 (et inversement côté appareil).
-- **Tests** : session KLAP identique **octet par octet** à python-kasa ; lecture de `get_device_info`.
+- **Tests** : session KLAP identique **octet par octet** à python-kasa ; lecture de `get_device_info` ; la mesure (liste de composants avec et sans `energy_monitoring`, relevé d'énergie, points en lecture seule) sur des réponses écrites dans le code.
 
 ## `lifx` : ampoules Wi-Fi LIFX (`crates/moli-lifx`)
 
@@ -2422,7 +2423,7 @@ ni pièce native). Il ne déplace jamais rien. Sans argument : plan à blanc ; `
 | `frigate` | `moli-frigate` | MQTT + HTTP interne 5000 | oui : détection, enregistrement, instantanés | Frigate |
 | `bambu` | `moli-bambu` | MQTT TLS 8883, épinglé | lumière, `control` (humain pour un agent) | pas encore (cible : Bambu Lab A1) |
 | `moonraker` | `moli-moonraker` | HTTP local 7125 | lumière, `control` (humain pour un agent) | Snapmaker U1, Creality K2 Combo |
-| `tapo` | `moli-tapo` | HTTP 80 + KLAP v2 | oui : tout | pas encore (cible : Tapo L530) |
+| `tapo` | `moli-tapo` | HTTP 80 + KLAP v2 | oui : tout | prise KP125M : lecture et relais vérifiés, mesure pas encore lue en vrai ; ampoule L530 : pas encore vue répondre |
 | `lifx` | `moli-lifx` | UDP 56700 (protocole LAN), diffusion | oui : marche, luminosité, température, couleur (selon le modèle) | LIFX White et Mini W (micrologiciel 3.90) : lecture et ordres ; couleur et température non testées |
 | `govee` | `moli-govee` | UDP 4001/4002/4003 (API locale Govee), multidiffusion | oui : marche, luminosité, couleur, température | pas encore (aucune lumière Govee disponible) |
 | `shelly` | `moli-shelly` | WebSocket local 80 (JSON-RPC Gen2), notifications poussées, digest SHA-256 | oui : sorties (`on`) | Pro 4PM, Pro 3EM (une phase câblée) : lecture identique à HA au Wh près ; ordre sur une sortie : pas encore |
