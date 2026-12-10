@@ -111,7 +111,7 @@
   const schedulesOf = (person) => (book?.schedules ?? []).filter((s) => s.person === person);
   // The grown-ups (who have an account) drive; a child is driven.
   const adults = $derived(household.list.map((p) => p.name));
-  const lower = (n) => String(n ?? '').trim().toLowerCase();
+  const lower = (n) => String(n ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
   const isChild = (name) => household.loaded && !adults.some((a) => lower(a) === lower(name));
   // When each one is on the road today: their departures.
   const ridesToday = $derived(piecesOf(schedulesOn(book, today, famille.holidays, closed), adults).filter((p) => p.kind === 'ride'));
