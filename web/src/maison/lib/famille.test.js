@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { weekday, choresOf, stepsOf, countdowns, asAgenda, ingredientsOf, momentOf, schedulesOn, holidayOn } from './famille.js';
+import { weekday, choresOf, stepsOf, countdowns, asAgenda, ingredientsOf, momentOf, schedulesOn, holidayOn, piecesOf, hourOf } from './famille.js';
 
 const book = {
   chores: [
@@ -78,4 +78,44 @@ test('a schedule: its weekdays, the first Wednesday of the month, never on holid
   assert.deepEqual(names('2026-12-21', new Set(['2026-12-21'])), []); // a public holiday
   assert.equal(holidayOn(holidays, '2027-01-03'), 'Vacances de Noël');
   assert.equal(holidayOn(holidays, '2027-01-04'), null);
+});
+
+test('the comings and goings of a day, the car shared', () => {
+  const week = [1, 2, 3, 4, 5];
+  const b = {
+    schedules: [
+      { id: 'e', name: 'École', person: 'Alex', start: '08:30', end: '17:00', days: week, travel: 10, rides: { 1: { drop: 'Kim', pick: 'Lou' } } },
+      { id: 'c', name: 'Crèche', person: 'Sam', start: '08:30', end: '17:00', days: week, travel: 10, rides: { 1: { drop: 'Kim', pick: 'Lou' } } },
+      { id: 't', name: 'Travail', person: 'Lou', start: '09:00', end: '17:00', days: week, travel: 15 },
+      { id: 'm', name: 'Bureau', person: 'Kim', start: '09:00', end: '17:00', days: week, travel: 0 },
+    ],
+  };
+  const show = (day) =>
+    piecesOf(schedulesOn(b, day), ['Kim', 'Lou']).map((p) => `${p.kind} ${hourOf(p.from)}-${hourOf(p.to)} ${[...p.people].sort().join('+')}`);
+  // Monday: Kim drives them there and comes back to work at home; Lou
+  // leaves work at 16:45 to fetch them, and all go home.
+  assert.deepEqual(show('2027-01-11'), [
+    'ride 08:20-08:30 Alex+Kim+Sam',
+    'place 08:30-17:00 Alex+Sam',
+    'ride 08:30-08:40 Kim',
+    'ride 08:45-09:00 Lou',
+    'place 09:00-17:00 Kim+Lou',
+    'ride 16:45-17:00 Lou',
+    'ride 17:00-17:10 Alex+Lou+Sam',
+  ]);
+  // Tuesday: nobody chosen to drive; Lou's own trips.
+  assert.deepEqual(show('2027-01-12'), [
+    'ride 08:20-08:30 Alex+Sam',
+    'place 08:30-17:00 Alex+Sam',
+    'ride 08:45-09:00 Lou',
+    'place 09:00-17:00 Kim+Lou',
+    'ride 17:00-17:15 Lou',
+    'ride 17:00-17:10 Alex+Sam',
+  ]);
+  // Side by side, never on top of each other.
+  const pieces = piecesOf(schedulesOn(b, '2027-01-11'), ['Kim', 'Lou']);
+  for (const a of pieces) for (const c of pieces) if (a !== c && a.lane === c.lane) assert.ok(a.to <= c.from || c.to <= a.from);
+  // A day's other driver.
+  b.schedules[0].changed = { '2027-01-11': { start: '08:30', end: '17:00', drop: 'Lou' } };
+  assert.equal(schedulesOn(b, '2027-01-11')[0].drop, 'Lou');
 });

@@ -92,8 +92,22 @@ pub(crate) struct Schedule {
     pub until: Option<String>,
     /// Days it does not happen (an outing, an illness).
     pub off: Vec<String>,
-    /// Days it happens at other hours.
+    /// Days it happens at other hours, or with someone else driving.
     pub changed: BTreeMap<String, Hours>,
+    /// Minutes on the road from home (0: it is at home).
+    pub travel: u16,
+    /// Who brings a child there and who fetches them, by day of the week
+    /// (1 to 7).
+    pub rides: BTreeMap<u8, Ride>,
+}
+
+/// The grown-ups who drive a child: there, and back (a name; empty: nobody
+/// chosen).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Ride {
+    pub drop: String,
+    pub pick: String,
 }
 
 /// « The `nth` `weekday` of the month »: `nth` 1 to 4, or -1 for the last.
@@ -109,6 +123,11 @@ pub(crate) struct Monthly {
 pub(crate) struct Hours {
     pub start: String,
     pub end: String,
+    /// That day's drivers, when not the usual ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drop: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pick: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -537,9 +556,33 @@ fn clean_schedule(s: Schedule) -> Result<Schedule, Refused> {
         .map(|(d, h)| {
             let start = hour(Some(&h.start))?.ok_or_else(|| invalid("serveur.famille.heure"))?;
             let end = hour(Some(&h.end))?.ok_or_else(|| invalid("serveur.famille.heure"))?;
-            Ok((day(&d)?, Hours { start, end }))
+            let who = |w: Option<String>| w.map(|w| short(&w));
+            Ok((
+                day(&d)?,
+                Hours {
+                    start,
+                    end,
+                    drop: who(h.drop),
+                    pick: who(h.pick),
+                },
+            ))
         })
         .collect::<Result<_, Refused>>()?;
+    let rides = s
+        .rides
+        .into_iter()
+        .filter(|(d, _)| (1..=7).contains(d))
+        .map(|(d, r)| {
+            (
+                d,
+                Ride {
+                    drop: short(&r.drop),
+                    pick: short(&r.pick),
+                },
+            )
+        })
+        .filter(|(_, r)| !r.drop.is_empty() || !r.pick.is_empty())
+        .collect();
     let bound = |d: Option<String>| {
         d.filter(|d| !d.trim().is_empty())
             .map(|d| day(&d))
@@ -559,6 +602,8 @@ fn clean_schedule(s: Schedule) -> Result<Schedule, Refused> {
         until: bound(s.until)?,
         off,
         changed,
+        travel: s.travel.min(180),
+        rides,
     })
 }
 
@@ -1236,6 +1281,18 @@ mod tests {
                 Monthly { weekday: 3, nth: 7 },
             ],
             off: vec!["2027-01-08".into()],
+            travel: 900,
+            rides: BTreeMap::from([
+                (
+                    1,
+                    Ride {
+                        drop: " Alex ".into(),
+                        pick: String::new(),
+                    },
+                ),
+                (9, Ride::default()),
+                (2, Ride::default()),
+            ]),
             ..Schedule::default()
         })
         .ok()
@@ -1243,6 +1300,17 @@ mod tests {
         assert_eq!(s.start, "08:30");
         assert_eq!(s.days, vec![1, 5]);
         assert_eq!(s.monthly, vec![Monthly { weekday: 3, nth: 1 }]);
+        assert_eq!(s.travel, 180);
+        assert_eq!(
+            s.rides,
+            BTreeMap::from([(
+                1,
+                Ride {
+                    drop: "Alex".into(),
+                    pick: String::new()
+                }
+            )])
+        );
         assert!(!s.id.is_empty());
         assert!(
             clean_schedule(Schedule {

@@ -109,5 +109,13 @@
   "famille.jours_sans": "Days off",
   "famille.pas_ce_jour": "Not that day",
   "famille.retablir": "Restore",
-  "famille.heures_ce_jour": "These hours that day"
+  "famille.trajet": "Travel",
+  "famille.minutes": "{n} min",
+  "famille.a_la_maison": "At home",
+  "famille.moins_5": "5 minutes less",
+  "famille.plus_5": "5 minutes more",
+  "famille.emmene": "Takes",
+  "famille.recupere": "Picks up",
+  "famille.personne": "nobody",
+  "famille.changer_ce_jour": "Change that day"
 }

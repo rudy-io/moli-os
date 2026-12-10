@@ -118,10 +118,101 @@ export function schedulesOn(book, day, holidays, closed) {
     if (s.school && holidayOn(holidays, day)) continue;
     if (!ruleHolds(s, day)) continue;
     const h = s.changed?.[day];
-    out.push({ ...s, day, start: h?.start ?? s.start, end: h?.end ?? s.end, moved: !!h });
+    const usual = s.rides?.[weekday(day)] ?? {};
+    out.push({ ...s, day, start: h?.start ?? s.start, end: h?.end ?? s.end, moved: !!h, drop: h?.drop ?? usual.drop ?? '', pick: h?.pick ?? usual.pick ?? '' });
   }
   return out.sort((a, b) => a.person.localeCompare(b.person) || a.start.localeCompare(b.start));
 }
 
 /** Minutes since midnight of `HH:MM`. */
 export const minutesOf = (hour) => Number(hour.slice(0, 2)) * 60 + Number(hour.slice(3, 5));
+
+/** `HH:MM` of minutes since midnight. */
+export const hourOf = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+const same = (a, b) => String(a ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase() === String(b ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+/** A grown-up's day on the road: from home to each place in turn (straight
+ *  from one to the next when there is no time to go home between), then
+ *  home. From one place to another takes the longer of their two trips. */
+function roadOf(stops) {
+  const rides = [];
+  let here = null; // the place being left; null: home
+  const home = () => {
+    if (here) rides.push({ from: here.leave, to: here.leave + here.travel, s: here.s });
+    here = null;
+  };
+  for (const stop of [...stops].sort((a, b) => a.at - b.at || a.leave - b.leave)) {
+    if (!stop.travel) {
+      home();
+      continue;
+    }
+    // The same place, or two children fetched at the same time: one stop.
+    if (here && (here.s.id === stop.s.id || (stop.at === here.at && stop.at === stop.leave))) {
+      here = { ...here, leave: Math.max(here.leave, stop.leave), travel: Math.max(here.travel, stop.travel) };
+      continue;
+    }
+    if (here && stop.at - here.leave >= here.travel + stop.travel + 30) home();
+    const t = here ? Math.max(here.travel, stop.travel) : stop.travel;
+    rides.push({ from: stop.at - t, to: stop.at, s: stop.s });
+    here = stop;
+  }
+  home();
+  return rides;
+}
+
+/** A day's comings and goings, from its schedules (`schedulesOn`): where
+ *  each one is (`place`) and on the road (`ride`), with the travel times
+ *  and who drives the children (`adults`: the names of those who can).
+ *  What happens at the same hours is one piece, its people together: the
+ *  children and the parent in the same car are one ride. Each piece has a
+ *  lane, so that pieces of the same time sit side by side. */
+export function piecesOf(schedules, adults = []) {
+  const adult = (name) => adults.some((a) => same(a, name));
+  const raw = [];
+  const stops = new Map();
+  const stop = (name, at, leave, travel, s) => {
+    const key = adults.find((a) => same(a, name)) ?? name;
+    if (!stops.has(key)) stops.set(key, []);
+    stops.get(key).push({ at, leave, travel, s });
+  };
+  for (const s of schedules) {
+    const from = minutesOf(s.start);
+    const to = minutesOf(s.end);
+    const travel = s.travel ?? 0;
+    raw.push({ kind: 'place', person: s.person, from, to, s });
+    if (adult(s.person)) {
+      stop(s.person, from, to, travel, s);
+      continue;
+    }
+    if (!travel) continue;
+    raw.push({ kind: 'ride', person: s.person, from: from - travel, to: from, s });
+    raw.push({ kind: 'ride', person: s.person, from: to, to: to + travel, s });
+    if (s.drop) stop(s.drop, from, from, travel, s);
+    if (s.pick) stop(s.pick, to, to, travel, s);
+  }
+  for (const [person, list] of stops) for (const r of roadOf(list)) raw.push({ kind: 'ride', person, ...r });
+  const merged = new Map();
+  for (const r of raw) {
+    const key = `${r.kind}:${r.from}:${r.to}`;
+    const piece = merged.get(key) ?? { key, kind: r.kind, from: r.from, to: r.to, people: [], schedules: [] };
+    if (!piece.people.some((p) => same(p, r.person))) piece.people.push(r.person);
+    if (!piece.schedules.includes(r.s)) piece.schedules.push(r.s);
+    merged.set(key, piece);
+  }
+  return laned([...merged.values()]);
+}
+
+/** Pieces given lanes: those of the same time side by side. */
+export function laned(list) {
+  const pieces = list.map((p) => ({ ...p })).sort((a, b) => a.from - b.from || b.to - a.to);
+  const ends = [];
+  for (const p of pieces) {
+    let lane = ends.findIndex((end) => end <= p.from);
+    if (lane === -1) lane = ends.push(0) - 1;
+    ends[lane] = p.to;
+    p.lane = lane;
+  }
+  for (const p of pieces) p.lanes = ends.length;
+  return pieces;
+}

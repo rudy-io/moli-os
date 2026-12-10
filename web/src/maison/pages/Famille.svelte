@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { t } from '../../lib/i18n.svelte.js';
   import { dayOf, addDays, monday, dateOf, legend, people as personsOf } from '../lib/agenda.js';
-  import { choresOf, stepsOf, countdowns, momentOf, ingredientsOf, EMOJIS, schedulesOn, holidayOn } from '../lib/famille.js';
+  import { choresOf, stepsOf, countdowns, momentOf, ingredientsOf, EMOJIS, schedulesOn, holidayOn, piecesOf, hourOf } from '../lib/famille.js';
   import { famille, loadFamille, loadHolidays, saveZone, saveList, tickChore, tickStep, takeReward, saveMeal, addToShopping } from '../lib/famille.svelte.js';
   import { people as household, loadPeople, photoByName, hasPhoto, setPhotoByName, removePhotoByName } from '../lib/people.svelte.js';
   import Icon from '../ui/Icon.svelte';
@@ -109,6 +109,22 @@
 
   // ---- Schedules ----
   const schedulesOf = (person) => (book?.schedules ?? []).filter((s) => s.person === person);
+  // The grown-ups (who have an account) drive; a child is driven.
+  const adults = $derived(household.list.map((p) => p.name));
+  const lower = (n) => String(n ?? '').trim().toLowerCase();
+  const isChild = (name) => household.loaded && !adults.some((a) => lower(a) === lower(name));
+  // When each one is on the road today: their departures.
+  const ridesToday = $derived(piecesOf(schedulesOn(book, today, famille.holidays, closed), adults).filter((p) => p.kind === 'ride'));
+  const ridesOf = (name) => ridesToday.filter((r) => r.people.some((n) => lower(n) === lower(name)));
+  // The days a schedule happens, for who drives on each.
+  const rideDays = (s) => [...new Set([...(s.days ?? []), ...(s.monthly ?? []).map((m) => m.weekday)])].sort();
+  function cycleRide(s, n, leg) {
+    const order = ['', ...adults];
+    const now = s.rides?.[n]?.[leg] ?? '';
+    const next = order[(order.findIndex((a) => lower(a) === lower(now)) + 1) % order.length];
+    update('horaires', s.id, { rides: { ...(s.rides ?? {}), [n]: { drop: '', pick: '', ...(s.rides?.[n] ?? {}), [leg]: next } } });
+  }
+  const setTravel = (s, d) => update('horaires', s.id, { travel: Math.min(120, Math.max(0, (s.travel ?? 0) + d)) });
   const NTH = [1, 2, 3, 4, -1];
   const weekdayName = (n) => dateOf(addDays('2026-11-30', n - 1)).toLocaleDateString(undefined, { weekday: 'long' });
   function toggleWeekday(s, n) {
@@ -212,6 +228,9 @@
             {#each awayToday(p.name) as s (s.id)}
               <p class="awayline">{s.icon} {s.name} <span class="num">{s.start} – {s.end}</span></p>
             {/each}
+            {#if ridesOf(p.name).length}
+              <p class="awayline road">🚗 <span class="num">{ridesOf(p.name).map((r) => `${hourOf(r.from)}–${hourOf(r.to)}`).join(' · ')}</span></p>
+            {/if}
           {/if}
 
           {#if routine && !editing}
@@ -408,6 +427,29 @@
                 <input type="time" value={s.end} onchange={(e) => e.currentTarget.value && update('horaires', s.id, { end: e.currentTarget.value })} aria-label={t('famille.fin')} />
               </div>
               <div class="crow small">
+                <span class="tiny">🚗 {t('famille.trajet')}</span>
+                <span class="stepper">
+                  <button onclick={() => setTravel(s, -5)} disabled={!s.travel} aria-label={t('famille.moins_5')}>−</button>
+                  <span class="num">{s.travel ? t('famille.minutes', { n: s.travel }) : t('famille.a_la_maison')}</span>
+                  <button onclick={() => setTravel(s, 5)} aria-label={t('famille.plus_5')}>+</button>
+                </span>
+              </div>
+              {#if s.travel && isChild(p.name) && adults.length}
+                {#each [['emmene', 'drop'], ['recupere', 'pick']] as [label, leg] (leg)}
+                  <div class="crow small">
+                    <span class="tiny">{t(`famille.${label}`)}</span>
+                    <span class="days rides">
+                      {#each rideDays(s) as n (n)}
+                        {@const who = s.rides?.[n]?.[leg] ?? ''}
+                        <button class:on={!!who} style:--c={colorOf(who)} onclick={() => cycleRide(s, n, leg)} aria-label={`${t(`famille.jour.${n}`)} · ${who || t('famille.personne')}`}>
+                          {#if who}<span class="mini">{#if photo(who)}<img src={photo(who)} alt="" />{:else}{initial(who)}{/if}</span>{:else}{WEEK[n - 1]}{/if}
+                        </button>
+                      {/each}
+                    </span>
+                  </div>
+                {/each}
+              {/if}
+              <div class="crow small">
                 <span class="tiny">{t('famille.chaque_semaine')}</span>
                 <span class="days">
                   {#each WEEK as d, i (i)}
@@ -588,6 +630,55 @@
     background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 16%, transparent) 0 8px, color-mix(in srgb, var(--c) 7%, transparent) 8px 16px);
     font-size: 18px;
     font-weight: 600;
+  }
+
+  .awayline.road {
+    background: color-mix(in srgb, var(--c) 10%, transparent);
+  }
+
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .stepper button {
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .stepper button:disabled {
+    opacity: 0.35;
+  }
+
+  .rides button.on {
+    padding: 0;
+    background: var(--c);
+  }
+
+  .mini {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    overflow: hidden;
+    color: #fff;
+    font-weight: 750;
+  }
+
+  .mini img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
 
   .zone {

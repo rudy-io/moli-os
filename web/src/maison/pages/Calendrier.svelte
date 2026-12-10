@@ -9,7 +9,7 @@
   import Icon from '../ui/Icon.svelte';
   import { people as household, loadPeople, photoByName } from '../lib/people.svelte.js';
   import { famille, loadFamille, loadHolidays, saveList } from '../lib/famille.svelte.js';
-  import { asAgenda, countdowns, schedulesOn, holidayOn, minutesOf } from '../lib/famille.js';
+  import { asAgenda, countdowns, schedulesOn, holidayOn, piecesOf, laned, hourOf } from '../lib/famille.js';
   import EventEditor from '../ui/EventEditor.svelte';
 
   /** « Calendrier »: the family's days, read from across the room (the
@@ -69,18 +69,38 @@
   // a school's, never in the school holidays.
   const plainName = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
   const colorOfPerson = (name) => persons.find((p) => plainName(p.name) === plainName(name))?.color ?? 'var(--ink-3)';
-  const awayOn = (day) =>
-    schedulesOn(famille.book, day, famille.holidays, holidays).map((s) => ({ ...s, key: `${s.id}:${day}`, from: minutesOf(s.start), to: minutesOf(s.end), color: colorOfPerson(s.person) }));
+  const awayOn = (day) => schedulesOn(famille.book, day, famille.holidays, holidays).map((s) => ({ ...s, key: `${s.id}:${day}`, color: colorOfPerson(s.person) }));
+  // Those who drive the children: the grown-ups, who have an account.
+  const adults = $derived(household.list.map((p) => p.name));
+  // A day's comings and goings, in a thin rail along the column: where each
+  // one is, lightly, and on the road, stronger; the same hours together.
+  const piecesOn = (day) => piecesOf(awayOn(day), adults).map((p) => ({ ...p, colors: p.people.map(colorOfPerson) }));
+  const pieceTitle = (p) =>
+    `${hourOf(p.from)}–${hourOf(p.to)} · ${p.kind === 'ride' ? `🚗 ${p.people.join(', ')}` : p.schedules.map((s) => `${s.icon} ${s.person} · ${s.name}`).join(', ')}`;
+  // A piece opened: its schedule, or the choice of one when it has several.
+  let choosing = $state(null);
+  function openPiece(p) {
+    if (p.schedules.length === 1) openAway(p.schedules[0]);
+    else choosing = p;
+  }
   const schoolOff = (day) => holidayOn(famille.holidays, day);
   // A schedule's day, opened: changed for that day only.
   let away = $state(null);
   let awayStart = $state('');
   let awayEnd = $state('');
+  let awayDrop = $state('');
+  let awayPick = $state('');
   function openAway(s) {
-    away = s;
+    choosing = null;
+    away = { ...s, color: colorOfPerson(s.person) };
     awayStart = s.start;
     awayEnd = s.end;
+    awayDrop = s.drop ?? '';
+    awayPick = s.pick ?? '';
   }
+  // A child going somewhere by car: who brings them and who fetches them.
+  const driven = (s) => s && (s.travel ?? 0) > 0 && !adults.some((a) => plainName(a) === plainName(s.person));
+  const awayChanged = $derived(!!away && (awayStart !== away.start || awayEnd !== away.end || awayDrop !== (away.drop ?? '') || awayPick !== (away.pick ?? '')));
   async function changeAway(f) {
     const list = (famille.book?.schedules ?? []).map((x) => (x.id === away.id ? f(structuredClone($state.snapshot(x))) : x));
     try {
@@ -91,7 +111,8 @@
     }
   }
   const awayOff = () => changeAway((x) => ({ ...x, off: [...(x.off ?? []), away.day] }));
-  const awayHours = () => changeAway((x) => ({ ...x, changed: { ...(x.changed ?? {}), [away.day]: { start: awayStart, end: awayEnd } } }));
+  const awayHours = () =>
+    changeAway((x) => ({ ...x, changed: { ...(x.changed ?? {}), [away.day]: { start: awayStart, end: awayEnd, ...(driven(away) ? { drop: awayDrop, pick: awayPick } : {}) } } }));
   const awayBack = () =>
     changeAway((x) => {
       const changed = { ...(x.changed ?? {}) };
@@ -250,7 +271,7 @@
     if (view === 'semaine') {
       return shownDays.map((day) => {
         const list = perDay.get(day) ?? [];
-        return { key: day, day, today: day === today, past: day < today, band: band(list), events: placed(list), away: awayOn(day) };
+        return { key: day, day, today: day === today, past: day < today, band: band(list), events: placed(list), pieces: piecesOn(day) };
       });
     }
     if (view !== 'jour') return [];
@@ -260,16 +281,17 @@
       .map((p) => {
         // A shared event shows in each of its people's columns.
         const own = list.filter((e) => e.calendars.some((k) => p.keys.includes(k)));
-        const mine = awayOn(anchor).filter((s) => plainName(s.person) === plainName(p.name));
-        return { ...p, today: anchor === today, past: anchor < today, band: band(own), events: placed(own), away: mine };
+        const mine = laned(piecesOn(anchor).filter((x) => x.people.some((n) => plainName(n) === plainName(p.name))));
+        return { ...p, today: anchor === today, past: anchor < today, band: band(own), events: placed(own), pieces: mine };
       })
-      .filter((c) => c.band.length || c.events.length || c.away.length);
+      .filter((c) => c.band.length || c.events.length || c.pieces.length);
   });
   // Overlapping events step to the right and partly cover each other
   // (the later one on top), wider than an equal share: a name stays
   // readable even when four things happen at once.
   const widthOf = (e) => (e.lanes === 1 ? 1 : Math.min(1.7 / e.lanes, 1 - e.lane / e.lanes));
-  const range = $derived(hoursShown(columns.flatMap((c) => [...c.events, ...c.away])));
+  const range = $derived(hoursShown(columns.flatMap((c) => [...c.events, ...c.pieces])));
+  const RAIL = { semaine: 22, jour: 34 };
   const banded = $derived(columns.some((c) => c.band.length));
   const nowShown = $derived(columns.some((c) => c.today) && nowMinutes >= range.first && nowMinutes <= range.last);
   const at = (m) => `${((m - range.first) / (range.last - range.first)) * 100}%`;
@@ -390,26 +412,24 @@
             {/each}
             <div class="lanes">
               {#each columns as c (c.key)}
-                <div class="col" class:past={view === 'semaine' && c.past} class:today={c.today}>
+                <div class="col" class:past={view === 'semaine' && c.past} class:today={c.today} style:--rail={`${c.pieces.length ? RAIL[view] : 0}px`}>
                   {#if c.today && nowShown}
                     <div class="nowshade" style:height={at(nowMinutes)}></div>
                   {/if}
-                  {#each c.away as s, i (s.key)}
+                  {#each c.pieces as p (p.key)}
                     <button
-                      class="away"
-                      class:moved={s.moved}
-                      style:--c={s.color}
-                      style:top={at(s.from)}
-                      style:height={`calc(${at(s.to)} - ${at(s.from)})`}
-                      style:left={`${(i / c.away.length) * 100}%`}
-                      style:width={`${100 / c.away.length}%`}
-                      onclick={() => openAway(s)}
-                      title={`${s.person} · ${s.name} ${s.start}–${s.end}`}
+                      class="piece {p.kind}"
+                      class:moved={p.schedules.some((x) => x.moved)}
+                      style:top={at(p.from)}
+                      style:height={`calc(${at(p.to)} - ${at(p.from)})`}
+                      style:left={`calc(var(--rail) * ${p.lane / p.lanes} + 2px)`}
+                      style:width={`calc(var(--rail) / ${p.lanes} - 2px)`}
+                      style:background={stripes(p.colors, p.kind === 'ride' ? 78 : 30)}
+                      onclick={() => openPiece(p)}
+                      title={pieceTitle(p)}
+                      aria-label={pieceTitle(p)}
                     >
-                      <span class="awaytag">
-                        <span class="who tiny" aria-hidden="true">{#if photo(s.person)}<img src={photo(s.person)} alt="" />{:else}{initial(s.person)}{/if}</span>
-                        {#if view === 'jour' || c.away.length === 1}<span class="awayname">{s.icon} {s.name}</span>{:else}<span aria-hidden="true">{s.icon}</span>{/if}
-                      </span>
+                      {#if view === 'jour' && p.kind === 'place'}<span class="picon" aria-hidden="true">{p.schedules[0].icon}</span>{/if}
                     </button>
                   {/each}
                   {#each c.events as e (e.key)}
@@ -424,8 +444,8 @@
                       style:--n-people={e.people.length}
                       style:top={at(e.from)}
                       style:height={`calc(${at(e.to)} - ${at(e.from)} - 3px)`}
-                      style:left={`calc(${(e.lane / e.lanes) * 100}% + 3px)`}
-                      style:width={`calc(${widthOf(e) * 100}% - 6px)`}
+                      style:left={`calc(var(--rail) + (100% - var(--rail)) * ${e.lane / e.lanes} + 3px)`}
+                      style:width={`calc((100% - var(--rail)) * ${widthOf(e)} - 6px)`}
                       onclick={() => (open = e)}
                     >
                       <span class="name">{e.name}</span>
@@ -504,12 +524,41 @@
       <span>–</span>
       <input type="time" bind:value={awayEnd} aria-label={t('famille.fin')} />
     </p>
+    {#if driven(away)}
+      {#each [['emmene', awayDrop, (v) => (awayDrop = v)], ['recupere', awayPick, (v) => (awayPick = v)]] as [label, chosen, choose] (label)}
+        <div class="drivers">
+          <span>🚗 {t(`famille.${label}`)}</span>
+          {#each adults as a (a)}
+            <button class="driver" class:on={plainName(chosen) === plainName(a)} aria-pressed={plainName(chosen) === plainName(a)} style:--c={colorOfPerson(a)} onclick={() => choose(plainName(chosen) === plainName(a) ? '' : a)}>
+              <span class="who tiny" aria-hidden="true">{#if photo(a)}<img src={photo(a)} alt="" />{:else}{initial(a)}{/if}</span>{a}
+            </button>
+          {/each}
+        </div>
+      {/each}
+    {/if}
     <div class="sheetactions">
       {#if away.moved}<button class="close" onclick={awayBack}>{t('famille.retablir')}</button>{/if}
-      {#if awayStart !== away.start || awayEnd !== away.end}<button class="close strong" onclick={awayHours}>{t('famille.heures_ce_jour')}</button>{/if}
+      {#if awayChanged}<button class="close strong" onclick={awayHours}>{t('famille.changer_ce_jour')}</button>{/if}
       <button class="close" onclick={awayOff}>{t('famille.pas_ce_jour')}</button>
       <button class="close" onclick={() => (away = null)}>{t('calendrier.fermer')}</button>
     </div>
+  </div>
+{/if}
+
+{#if choosing}
+  <button class="scrim" aria-label={t('calendrier.fermer')} onclick={() => (choosing = null)}></button>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="cal-choose">
+    <h2 id="cal-choose">{hourOf(choosing.from)} – {hourOf(choosing.to)}{#if choosing.kind === 'ride'} · 🚗{/if}</h2>
+    <div class="chooselist">
+      {#each choosing.schedules as x (x.id)}
+        <button class="chooserow" style:--c={colorOfPerson(x.person)} onclick={() => openAway(x)}>
+          <span class="who tiny" aria-hidden="true">{#if photo(x.person)}<img src={photo(x.person)} alt="" />{:else}{initial(x.person)}{/if}</span>
+          <span>{x.icon} {x.person} · {x.name}</span>
+          <span class="num">{x.start} – {x.end}</span>
+        </button>
+      {/each}
+    </div>
+    <div class="sheetactions"><button class="close" onclick={() => (choosing = null)}>{t('calendrier.fermer')}</button></div>
   </div>
 {/if}
 
@@ -959,51 +1008,86 @@
     max-width: 100%;
   }
 
-  /* Where a child is (nursery, school): behind the events, hatched in
-     their colour, so an event of that time still reads over it. */
-  .away {
+  /* Where each one is (nursery, school, work) and on the road: a thin rail
+     along the column, behind nothing; the events take the rest. */
+  .piece {
     position: absolute;
     z-index: 0;
     display: flex;
-    flex-direction: column;
-    justify-content: flex-start;
+    justify-content: center;
     padding: 0;
     border: 0;
-    border-radius: 8px;
-    background:
-      repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 9%, transparent) 0 6px, transparent 6px 14px);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, transparent);
+    border-radius: 999px;
     color: var(--ink-2);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .piece.ride {
+    border-radius: 3px;
+    min-height: 4px;
+  }
+
+  .piece.moved {
+    box-shadow: 0 0 0 2px var(--ink-3);
+  }
+
+  .picon {
+    padding-top: 6px;
+    font-size: 16px;
+    line-height: 1;
+  }
+
+  .drivers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 12px;
+    font-weight: 600;
+  }
+
+  .driver {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px 4px 4px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .driver.on {
+    background: color-mix(in srgb, var(--c) 35%, var(--surface));
+    box-shadow: inset 0 0 0 2px var(--c);
+  }
+
+  .chooselist {
+    display: grid;
+    gap: 6px;
+    margin: 8px 0 12px;
+  }
+
+  .chooserow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--c) 14%, var(--surface));
+    color: var(--ink);
     font: inherit;
     text-align: left;
     cursor: pointer;
   }
 
-  .away.moved {
-    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--c) 70%, transparent);
-  }
-
-  .awaytag {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 6px;
-    font-size: 14px;
-    font-weight: 600;
-    min-width: 0;
-  }
-
-  .awaytag .who.tiny {
-    flex: none;
-    width: 22px;
-    height: 22px;
-    font-size: 12px;
-  }
-
-  .awayname {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .chooserow .num {
+    margin-left: auto;
+    color: var(--ink-2);
   }
 
   .ev.slot {

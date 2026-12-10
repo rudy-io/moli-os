@@ -109,5 +109,13 @@
   "famille.jours_sans": "Jours sans",
   "famille.pas_ce_jour": "Pas ce jour-là",
   "famille.retablir": "Rétablir",
-  "famille.heures_ce_jour": "Ces heures ce jour-là"
+  "famille.trajet": "Trajet",
+  "famille.minutes": "{n} min",
+  "famille.a_la_maison": "À la maison",
+  "famille.moins_5": "5 minutes de moins",
+  "famille.plus_5": "5 minutes de plus",
+  "famille.emmene": "Emmène",
+  "famille.recupere": "Récupère",
+  "famille.personne": "personne",
+  "famille.changer_ce_jour": "Changer ce jour-là"
 }
