@@ -57,6 +57,7 @@
   "personnes.carte_page.sous_titre": "Où est chacun, d'après son téléphone, et les zones que les automatismes peuvent utiliser.",
   "personnes.carte_page.qui": "Qui est où",
   "personnes.carte_page.depuis": "depuis {heure}",
+  "personnes.carte_page.position_du": "position de {heure}",
   "personnes.carte_page.zones": "Zones",
   "personnes.carte_page.aucune_zone": "Aucune zone : la maison apparaît dès qu'un téléphone l'a apprise.",
   "personnes.carte_page.ajouter": "Ajouter une zone",

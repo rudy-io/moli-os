@@ -16,6 +16,20 @@
   let recordingUntil = $state(null);
   let playing = $state(null);
   let player = null;
+  // The recap goes out on Telegram: no Telegram, no button to try it.
+  let telegram = $state(false);
+  // Recording is for a satellite's microphone: offered once a satellite spoke
+  // (or while a recording runs), not in a house without one.
+  const satellite = $derived(!!recordingUntil || !!all?.some((e) => e.surface === 'satellite'));
+
+  async function abilities() {
+    try {
+      const res = await fetch('/api/automations');
+      if (res.ok) telegram = (await res.json()).abilities?.telegram === true;
+    } catch {
+      /* no button */
+    }
+  }
 
   async function load() {
     try {
@@ -31,6 +45,7 @@
   }
   onMount(() => {
     load();
+    abilities();
     return () => player?.pause();
   });
 
@@ -75,7 +90,7 @@
     load();
   }
 
-  const turns = $derived((all ?? []).filter((e) => e.kind !== 'silence' && e.kind !== 'door'));
+  const turns = $derived((all ?? []).filter((e) => e.kind !== 'silence' && e.kind !== 'door' && e.kind !== 'receipt'));
   const silences = $derived((all ?? []).filter((e) => e.kind === 'silence').length);
   const orders = $derived(turns.reduce((n, e) => n + (e.orders?.length ?? 0), 0));
   const searches = $derived(turns.filter((e) => e.tools?.includes('web_search')).length);
@@ -175,12 +190,14 @@
       {/if}
     {/if}
 
-    <div class="row foot">
-      <button class="btn" disabled={sending} onclick={sendRecap}>{t('moli.echanges.recap')}</button>
-      {#if sent}<small class="muted">{sent}</small>{/if}
-    </div>
+    {#if telegram}
+      <div class="row foot">
+        <button class="btn" disabled={sending} onclick={sendRecap}>{t('moli.echanges.recap')}</button>
+        {#if sent}<small class="muted">{sent}</small>{/if}
+      </div>
+    {/if}
 
-    <div class="row foot">
+    {#if satellite}<div class="row foot">
       {#if recordingUntil}
         <span class="muted">{t('moli.echanges.enregistre_jusqu', { date: new Date(recordingUntil).toLocaleDateString(i18n.language, { weekday: 'long', day: 'numeric', month: 'long' }) })}</span>
         <button class="btn" onclick={() => record(0)}>{t('moli.echanges.arreter')}</button>
@@ -188,7 +205,7 @@
         <button class="btn" onclick={() => record(7)}>{t('moli.echanges.enregistrer')}</button>
         <small class="muted">{t('moli.echanges.enregistrer_aide')}</small>
       {/if}
-    </div>
+    </div>{/if}
     <small class="muted">{t('moli.echanges.estimation')}</small>
   </section>
 {/if}

@@ -56,6 +56,17 @@ impl Driver for FakeMeter {
                         Some(Unit::WattHour),
                     ),
                     spec("ptec", Kind::Text, None),
+                    // A plug's power, and whether its second thing works.
+                    spec(
+                        "w",
+                        Kind::Numeric {
+                            min: None,
+                            max: None,
+                            step: None,
+                        },
+                        Some(Unit::Watt),
+                    ),
+                    spec("busy", Kind::Binary, None),
                 ],
             });
             ctx.ready();
@@ -358,7 +369,7 @@ async fn offline_cached_power_is_not_integrated_when_recording_starts() {
     f.driver
         .update(CachedUpdate::Sample("w", Value::Float(0.0)))
         .await;
-    assert_eq!(today_kwh(&energy).await.0, 0.0);
+    assert!((today_kwh(&energy).await.0 - 0.0).abs() < 1e-9);
     f.driver
         .update(CachedUpdate::Sample("w", Value::Float(3600.0)))
         .await;
@@ -392,9 +403,8 @@ async fn offline_cached_counter_is_not_replayed_when_the_first_tariff_arrives() 
     f.driver
         .update(CachedUpdate::Sample("e", Value::Float(1100.0)))
         .await;
-    assert_eq!(
-        today_kwh(&energy).await.0,
-        0.0,
+    assert!(
+        (today_kwh(&energy).await.0 - 0.0).abs() < 1e-9,
         "the first fresh counter is the reference"
     );
     f.driver
@@ -461,4 +471,65 @@ async fn offline_cached_light_cannot_restart_an_estimate_without_a_fresh_sample(
     assert!((energy.summary().await.unwrap().meters[0].power_w.unwrap() - 7.3).abs() < 1e-9);
     cancel.cancel();
     task.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_shared_plug_gives_the_printer_what_goes_above_before() {
+    let dir = std::env::temp_dir().join(format!("moli-energy-share-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    let drivers = CancellationToken::new();
+    spawn_driver(
+        &hub,
+        InstanceId::from("fake"),
+        Arc::new(FakeMeter),
+        drivers.clone(),
+    );
+    while hub.stats().drivers_running == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let config: Config = toml::from_str(
+        r#"
+        [[meter]]
+        id = "pc"
+        name = "Ordinateur"
+        point = "fake:m/w"
+        role = "appliance"
+        integrate = true
+        [[meter]]
+        id = "printer"
+        name = "Imprimante"
+        point = "fake:m/w"
+        role = "appliance"
+        integrate = true
+        share = { of = "pc", while = "fake:m/busy" }
+        "#,
+    )
+    .unwrap();
+    let cancel = CancellationToken::new();
+    let (energy, _task) =
+        Energy::start(&hub, &dir.join("energy.db"), config, cancel.clone()).unwrap();
+    let live = |s: &moli_energy::Summary, id: &str| {
+        let m = s.meters.iter().find(|m| m.id == id).unwrap();
+        assert!(
+            m.power.is_none(),
+            "the plug's point is not this meter's power"
+        );
+        m.power_w.unwrap_or(0.0)
+    };
+    set(&hub, "w", Value::Float(200.0)).await;
+    set(&hub, "w", Value::Float(210.0)).await;
+    let s = energy.summary().await.unwrap();
+    assert_eq!((live(&s, "pc"), live(&s, "printer")), (210.0, 0.0));
+    set(&hub, "busy", Value::Bool(true)).await;
+    set(&hub, "w", Value::Float(350.0)).await;
+    let s = energy.summary().await.unwrap();
+    assert_eq!((live(&s, "pc"), live(&s, "printer")), (205.0, 145.0));
+    set(&hub, "busy", Value::Bool(false)).await;
+    set(&hub, "w", Value::Float(300.0)).await;
+    let s = energy.summary().await.unwrap();
+    assert_eq!((live(&s, "pc"), live(&s, "printer")), (300.0, 0.0));
+    cancel.cancel();
+    drivers.cancel();
+    let _ = std::fs::remove_dir_all(dir);
 }

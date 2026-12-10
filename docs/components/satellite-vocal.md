@@ -283,6 +283,19 @@ la phrase). L'appareil affiche qu'il répond, attend que l'enceinte ait fini (so
 joue un dixième de seconde de silence et se remet à écouter : il n'entend jamais la réponse. Si l'enceinte
 est en silence (`quiet`), refuse, ou ne commence pas dans les 5 s, l'appareil dit la réponse lui-même.
 
+**Les mots d'attente** : quand la réponse demande d'aller chercher quelque chose (le web, la météo,
+l'historique, la consommation…), l'enceinte dit quelques mots pendant ce temps, propres à ce qui est fait
+(« Je cherche sur internet. », « Je regarde la météo. », « Je regarde. » par défaut), une fois par tour. La
+réponse suit dans la file de l'enceinte. Sans `speaker`, l'appareil les dit lui-même sur son lecteur
+(`media_player`), en annonce, si la réponse n'est pas prête deux secondes après la transcription ; l'attente
+est bornée et la réponse finale passe toujours en premier (détail : [satellite-attente.md](satellite-attente.md)).
+Ils ne sont pas dits tant qu'un écran joue (`quiet_during_tv`), et ils n'entrent pas dans la conversation. Les
+listes sont dans `locales/*/assistant.json` (`assistant.voice.wait.*`).
+
+**Une question au web** : sa réponse est demandée courte et faite pour l'oreille, puis dite telle quelle,
+sans repasser par le modèle de conversation (une à deux secondes de moins). Au-delà de 300 caractères, le
+modèle la résume comme avant.
+
 **La clé chiffrée** vit dans le coffre, jamais dans `moli.toml` :
 
 ```sh
@@ -292,7 +305,56 @@ read -rs V; printf %s "$V" | moli-os secrets set salon api_key; unset V
 La valeur est celle de `api: encryption: key:` du firmware (base64). Le pilote la convertit en
 clé Noise (`noise::psk_from_base64`).
 
+**Les lumières la nuit** : pendant les heures calmes (`[guard] quiet_hours`), un ordre du satellite
+attend qu'une personne le valide, comme tout ordre d'agent. Pour qu'il allume ou éteigne les
+lumières sans cela, l'écrire dans `moli.toml` (coupé par défaut) :
+
+```toml
+[guard]
+voice_lights = true
+```
+
+Seul le marche/arrêt d'une vraie lumière en profite ; pièces et appareils protégés, mode `pin` et
+code à chaque fois gardent leur garde ([SECURITY-MODEL.md](../SECURITY-MODEL.md)). Un ordre réussi
+reçoit une confirmation courte (« Voilà. »), sans second appel au modèle ; un refus ou un échec
+continue d'être expliqué.
+
 ## Ce que le satellite publie dans Moli
+
+### Animation vocale des écrans
+
+Le bus/SSE diffuse aussi `voice_visual`, un événement éphémère réservé au foyer :
+`device`, `clip`, `phase` (`audio`, `playing`, `stopped`), `ts` en millisecondes,
+`offset_ms`, `step_ms: 40`, `levels` (0 à 255) et `complete`. Le `clip` aléatoire
+est distinct de l'identifiant média : il ne permet de télécharger aucun son.
+Ni texte, ni URL, ni échantillon audio ne sont inclus. Aucun historique ni snapshot
+ne conserve ces événements ; les invités ne les reçoivent pas, même si l'appareil
+fait partie des pièces qui leur sont visibles.
+
+`audio` décrit l'énergie RMS du PCM **de sortie**, après amplification de la voix
+cloud, par fenêtres de 40 ms. Les paquets contiennent au plus 25 niveaux et la
+trace s'arrête à 60 secondes ; un fragment PCM ou un demi-échantillon à cheval
+sur deux morceaux ne décale pas la trace. La fin `complete` termine les données,
+pas la lecture. Aucun abonné ne peut ralentir le flux sonore.
+
+L'état `speaking` reste celui de la **préparation** et n'anime pas la bouche.
+`playing` vient d'une transition fraîche du lecteur ESPHome vers `PLAYING` ou
+`ANNOUNCING`. Ce signal est celui du pipeline du firmware, pas une position
+mesurée au convertisseur audio : le tampon matériel peut décaler le son réel.
+Si le lecteur était déjà actif et ne fournit aucune nouvelle transition, l'écran
+conserve une bouche fermée. `VoiceAssistantAnnounceFinished`, arrêt du lecteur,
+nouvelle demande, fin de conversation ou déconnexion ferme la trace. Un morceau
+arrivant après l'arrêt ne peut pas la relancer. La précision acoustique doit être
+mesurée sur chaque modèle ; elle n'est pas garantie à la milliseconde près.
+
+Les annonces Sonos utilisent le PCM16 mono du WAV Piper. Le départ et la fin
+proviennent de `ACTIVE` puis `DONE`, `DISMISSED`, `INTERRUPTED` ou `ERROR`, filtrés
+sur **l'identifiant exact du clip chargé**. Un clip d'une autre application ne
+déclenche rien. Sans identifiant ou état de lecture exploitable, l'écran n'invente
+aucune parole. Le suivi de lecture est borné à 65 secondes.
+
+Référence du protocole : [audioClipStatus Sonos](https://docs.sonos.com/reference/audioclipstatus)
+et [états audioClip](https://docs.sonos.com/reference/audioclip-parameters).
 
 | Point | Écriture | Valeurs |
 |---|---|---|
@@ -441,7 +503,7 @@ Vérification, côté appareil : le journal ESPHome doit **cesser** d'afficher
 | `GET /api/devices` | un appareil `salon:<mac>`, en ligne, avec les cinq points |
 | Dire le mot de réveil | `state` passe à `listening`, puis `thinking`, puis `speaking` |
 | Écrire sur `say` | l'appareil dit la phrase en annonce ; `state` suit la conversation, pas cette commande |
-| Journal de Moli | `esphome device connected`, puis `satellite listened` avec les niveaux, puis `satellite turn` avec les durées |
+| Journal de Moli | `esphome device connected`, puis `satellite listened` avec les niveaux, puis `assistant turn` avec `timeline` (chaque appel du modèle et chaque outil, en millisecondes) et `satellite turn` avec les durées |
 
 ## Ce que Moli ne fait pas (encore)
 

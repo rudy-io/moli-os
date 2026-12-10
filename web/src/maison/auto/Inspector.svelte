@@ -63,7 +63,7 @@
               <option value="ne">{t('automatismes.inspecteur.nest_pas')}</option>
             </select>
           {/if}
-          <Fields kind="value" point={r.point} value={r.value} onchange={(v) => change({ value: v })} />
+          <Fields kind="value" readable point={r.point} value={r.value} onchange={(v) => change({ value: v })} />
         </div>
       {/if}
     {:else if r.kind === 'time'}
@@ -169,7 +169,7 @@
       <PointPicker point={node.point} mode="write" onpick={(p) => set({ point: p, value: defaultValue(p) })} />
       {#if node.point}
         <span class="lbl">{t('automatismes.inspecteur.mettre_sur')}</span>
-        <Fields kind="value" point={node.point} value={node.value} onchange={(v) => set({ value: v })} />
+        <Fields kind="value" readable point={node.point} value={node.value} onchange={(v) => set({ value: v })} />
       {/if}
     {:else if node.type === 'toggle'}
       <span class="lbl">{t('automatismes.inspecteur.quel_appareil')}</span>
@@ -195,6 +195,13 @@
             }}>{t('automatismes.inspecteur.canal.' + c)}</button>
         {/each}
       </div>
+      {#if (node.channels ?? []).includes('telephone')}
+        <label class="check">
+          <input type="checkbox" checked={!!node.open_app} onchange={(e) => set({ open_app: e.currentTarget.checked })} />
+          {t('automatismes.inspecteur.ouvrir_appli')}
+        </label>
+        {#if node.open_app}<p class="hint">{t('automatismes.inspecteur.aide_ouvrir_appli')}</p>{/if}
+      {/if}
       <span class="lbl">{t('automatismes.inspecteur.titre')} <small>{t('automatismes.inspecteur.facultatif')}</small></span>
       <input value={node.title ?? ''} onchange={(e) => set({ title: e.currentTarget.value || null })} />
       <span class="lbl">{t('automatismes.inspecteur.message')}</span>
@@ -250,12 +257,12 @@
     color: #e9a23b;
   }
   .logic .tile {
-    background: color-mix(in srgb, #4b74f2 14%, var(--surface));
-    color: #4b74f2;
+    background: color-mix(in srgb, var(--cool) 14%, var(--surface));
+    color: var(--cool);
   }
   .action .tile {
-    background: color-mix(in srgb, #2c9a88 14%, var(--surface));
-    color: #2c9a88;
+    background: color-mix(in srgb, var(--good) 14%, var(--surface));
+    color: var(--good);
   }
   .notify .tile {
     background: color-mix(in srgb, #b05fd8 14%, var(--surface));
@@ -379,6 +386,19 @@
 
   .link.danger {
     color: var(--alert);
+  }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+  }
+
+  .check input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--warm);
   }
 
   .hint {

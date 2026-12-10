@@ -7,7 +7,11 @@ use std::sync::Arc;
 
 use moli_core::{DeviceId, Origin, PointId, Value};
 use moli_history::History;
+use moli_pantry::{
+    AgentReceipt, BasketStatus, Deviation, Offer, Pantry, PantryError, Product, Purchase, Reading,
+};
 use moli_runtime::{CommandError, DeviceView, Hub, LabelPatch};
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Extensions};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -18,14 +22,84 @@ use serde_json::{Value as Json, json};
 
 use crate::caller::Caller;
 
+/// The tools that change something; the others only read.
+const WRITES: [&str; 13] = [
+    "send_command",
+    "set_label",
+    "save_automation_draft",
+    "approve_automation",
+    "decide_request",
+    "pantry_add_item",
+    "pantry_remove_item",
+    "pantry_save_product",
+    "pantry_record_prices",
+    "pantry_propose_basket",
+    "pantry_choose_option",
+    "pantry_set_basket_status",
+    "pantry_record_purchases",
+];
+
+/// The pantry's tools (« Le Cellier »): absent from a house without
+/// `[pantry]`.
+const PANTRY: [&str; 10] = [
+    "pantry_overview",
+    "pantry_add_item",
+    "pantry_remove_item",
+    "pantry_save_product",
+    "pantry_record_prices",
+    "pantry_propose_basket",
+    "pantry_choose_option",
+    "pantry_set_basket_status",
+    "pantry_purchases",
+    "pantry_record_purchases",
+];
+
+/// Which MCP route: every tool, or the reads only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    Full,
+    ReadOnly,
+}
+
+/// Every tool's name, for checking `[mcp] disabled_tools` at startup: a
+/// misspelt name would switch nothing off.
+#[must_use]
+pub fn tool_names() -> Vec<String> {
+    MoliMcp::tool_router()
+        .list_all()
+        .into_iter()
+        .map(|t| t.name.into_owned())
+        .collect()
+}
+
 pub(crate) fn service(
-    hub: Hub,
-    history: Option<History>,
-    bench: Option<std::path::PathBuf>,
-    energy: Option<moli_energy::Energy>,
-    automations: Option<moli_automation::Automations>,
-    demo: bool,
+    hub: &Hub,
+    options: &crate::Options,
+    route: Route,
 ) -> StreamableHttpService<MoliMcp, LocalSessionManager> {
+    // Switched off = hidden from tools/list and refused by tools/call.
+    let mut tools = MoliMcp::tool_router();
+    for name in &options.mcp_disabled_tools {
+        tools.disable_route(name.clone());
+    }
+    if route == Route::ReadOnly {
+        for name in WRITES {
+            tools.disable_route(name);
+        }
+    }
+    if options.pantry.is_none() {
+        for name in PANTRY {
+            tools.disable_route(name);
+        }
+    }
+    let hub = hub.clone();
+    let history = options.history.clone();
+    let bench = options.bench_path.clone();
+    let energy = options.energy.clone();
+    let automations = options.automations.clone();
+    let pantry = options.pantry.clone();
+    let demo = options.demo;
+    let admin_openings = options.mcp_admin_openings;
     // Host validation is done once, for every surface, by `guard`.
     let config = StreamableHttpServerConfig::default()
         .disable_allowed_hosts()
@@ -39,7 +113,10 @@ pub(crate) fn service(
                 bench: bench.clone(),
                 energy: energy.clone(),
                 automations: automations.clone(),
+                pantry: pantry.clone(),
                 demo,
+                admin_openings,
+                tools: tools.clone(),
             })
         },
         Arc::new(LocalSessionManager::default()),
@@ -54,15 +131,53 @@ pub(crate) struct MoliMcp {
     bench: Option<std::path::PathBuf>,
     energy: Option<moli_energy::Energy>,
     automations: Option<moli_automation::Automations>,
+    pantry: Option<moli_pantry::Pantry>,
     /// A demo house: what would stay for the next visitors (names, drafts)
     /// is not for anyone to write.
     demo: bool,
+    /// `[mcp.admin] openings`: an admin key may approve opening a lock, a
+    /// garage door or a gate.
+    admin_openings: bool,
+    /// The tools this route offers (some switched off, see `service`).
+    tools: ToolRouter<MoliMcp>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct AutomationIdArgs {
     /// Automation id (from list_automations).
     id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ApproveArgs {
+    /// Automation id (from list_automations or save_automation_draft).
+    id: String,
+    /// The version you checked and approve: `fingerprint` from
+    /// get_automation or save_automation_draft. Required.
+    fingerprint: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct DecideArgs {
+    /// The held request's id (`request` in send_command's answer).
+    id: u64,
+    /// True: the order runs now. False: it is dropped.
+    approve: bool,
+}
+
+/// Without an admin key: what to do instead.
+const NEEDS_ADMIN: &str = "Refused: this needs a person in the Moli OS dashboard, or an admin key (Authorization: Bearer <key> on /mcp, created with `moli-os admin-key new <name>` on the machine).";
+
+/// The caller `identify` established for this HTTP request.
+fn caller_of(request: &Extensions) -> Option<&Caller> {
+    request
+        .get::<axum::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<Caller>())
+}
+
+/// The admin key's name, when the request carries one (never on a demo).
+fn admin_of(request: &Extensions) -> Option<String> {
+    caller_of(request).and_then(|c| c.admin_agent.clone())
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -78,7 +193,10 @@ struct DraftArgs {
     /// (point, value), toggle (point), wait (seconds), wait_for (rule,
     /// timeout_s → ports ok/timeout), notify (title, message, channels
     /// maison|telegram), write (prompt). Edges: {from, port (out by default),
-    /// to}.
+    /// to}. A `value` (set, state rule) may be read from another point when
+    /// the step runs instead of a constant: {"from": "<device>/<key>", "add":
+    /// -0.5} (add optional, numbers only), e.g. a household setting such as a
+    /// target temperature, tuned without editing the automation.
     #[schemars(with = "serde_json::Value")]
     automation: Json,
 }
@@ -166,9 +284,175 @@ struct JournalArgs {
     limit: Option<usize>,
 }
 
+/// Who acts, for every tool that writes in the pantry.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+struct Who {
+    /// Who is acting (your agent name). Recorded with what you write.
+    #[serde(default)]
+    actor: Option<String>,
+    /// The household member you act for (a first name), if there is one.
+    #[serde(default)]
+    on_behalf_of: Option<String>,
+}
+
+impl Who {
+    /// `"{actor} (de la part de {on_behalf_of})"`, or the actor alone.
+    fn name(&self) -> String {
+        let actor = self
+            .actor
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .unwrap_or("agent");
+        match self.on_behalf_of.as_deref().map(str::trim) {
+            Some(person) if !person.is_empty() => format!("{actor} (de la part de {person})"),
+            _ => actor.to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AddItemArgs {
+    /// The need, in the household's words (e.g. "couches taille 4").
+    text: String,
+    /// Product id (from pantry_overview) when the need is a known product.
+    #[serde(default)]
+    product: Option<String>,
+    /// Quantity (default 1). Asking again for an open need adds to it.
+    #[serde(default)]
+    qty: Option<f64>,
+    #[serde(flatten)]
+    who: Who,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RemoveItemArgs {
+    /// Item id (from pantry_overview).
+    id: i64,
+    #[serde(flatten)]
+    who: Who,
+}
+
+/// A product as one chain sells it. Always saved as `pending`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct OfferArg {
+    /// Chain id, one of the house's chains (`pantry_overview`).
+    provider: String,
+    /// The chain's own reference for the product.
+    reference: String,
+    /// The label on the chain's page.
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    ean: Option<String>,
+    /// Quantity in the pack, to compare unit prices.
+    #[serde(default)]
+    unit_qty: Option<f64>,
+    #[serde(default)]
+    unit: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SaveProductArgs {
+    product: Product,
+    /// The chains' sheets for this product (you cannot confirm them).
+    #[serde(default)]
+    offers: Vec<OfferArg>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ReadingArg {
+    /// Offer (sheet) id, from pantry_overview or pantry_save_product.
+    offer: i64,
+    /// The store set for the chain (see `providers` in pantry_overview): read
+    /// the price in that store, not in another.
+    store: String,
+    /// Price in cents.
+    price_cents: i64,
+    /// Unit price (per kg, per litre, per piece...) in cents.
+    #[serde(default)]
+    unit_price_cents: Option<i64>,
+    /// Promotion label, when the price is a special offer.
+    #[serde(default)]
+    promo: Option<String>,
+    /// False when the store has no stock: the product has no price there.
+    available: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RecordPricesArgs {
+    readings: Vec<ReadingArg>,
+    #[serde(flatten)]
+    who: Who,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ProposeArgs {
+    /// Ways the basket departs from the list as written (promo pack,
+    /// substitute...). The household accepts or refuses each one.
+    #[serde(default)]
+    deviations: Vec<Deviation>,
+    #[serde(flatten)]
+    who: Who,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ChooseArgs {
+    /// Basket id.
+    basket: i64,
+    /// Key of the option: a store id, or `split`.
+    option: String,
+    /// Indexes of the accepted deviations (default none).
+    #[serde(default)]
+    accepted: Vec<usize>,
+    #[serde(flatten)]
+    who: Who,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct BasketStatusArgs {
+    /// Basket id.
+    basket: i64,
+    /// `filled` (the carts are filled), `ordered` (the human ordered) or
+    /// `dropped`.
+    status: String,
+    #[serde(flatten)]
+    who: Who,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct PurchasesArgs {
+    /// The basket they belong to (required to confirm).
+    #[serde(default)]
+    basket: Option<i64>,
+    lines: Vec<Purchase>,
+    /// False (default): record the lines. True: at the pick-up, replace the
+    /// basket's drive lines (provisional or confirmed) by these corrected ones.
+    #[serde(default)]
+    confirm: bool,
+    /// A till receipt you read yourself: it is recorded as validated (no
+    /// photo) and the lines are attached to it. The lines must then be
+    /// source `ticket`. Not with `confirm`.
+    #[serde(default)]
+    receipt: Option<AgentReceipt>,
+    #[serde(flatten)]
+    who: Who,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct PeriodArgs {
+    /// Start of the period, in ms (default: 30 days ago).
+    #[serde(default)]
+    from: Option<u64>,
+    /// End of the period, in ms (default: now + 1 day).
+    #[serde(default)]
+    to: Option<u64>,
+}
+
 #[tool_router]
 impl MoliMcp {
     #[tool(
+        annotations(read_only_hint = true),
         description = "Health of the system: uptime, memory, devices, points and driver statuses."
     )]
     async fn system_status(&self) -> Result<CallToolResult, McpError> {
@@ -191,6 +475,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "List devices with their label, room, availability and every point's current value, unit and writability."
     )]
     async fn list_devices(
@@ -227,6 +512,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "Full detail of one device: its points with kind, allowed values or range, unit, access, and current value."
     )]
     async fn get_device(
@@ -240,6 +526,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "A fresh image from a camera (devices listed with `camera: true`). Cameras in protected rooms are refused: only a human in the dashboard may look into those rooms."
     )]
     async fn camera_snapshot(
@@ -267,6 +554,11 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
         description = "Write a value to a writable point. The order is validated against the point's spec, sent to the device and journaled. The device confirms by reporting its new state."
     )]
     async fn send_command(
@@ -278,10 +570,7 @@ impl MoliMcp {
         let value = Value::from_json(&args.value);
         // Who asks, as `identify` established it for this HTTP request (not
         // the `actor` the agent declares): a held order is theirs.
-        let asker = request
-            .get::<axum::http::request::Parts>()
-            .and_then(|parts| parts.extensions.get::<Caller>())
-            .map(Caller::asker);
+        let asker = caller_of(&request).map(Caller::asker);
         if asker.is_none() {
             // `identify` runs before `/mcp`: never seen unless a change of
             // route or of rmcp drops it. The held order would then be counted
@@ -309,6 +598,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Set the human name and/or room of a device. Labels never change identities."
     )]
     async fn set_label(
@@ -334,6 +624,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "Recent writes (commands and label changes): who, through which surface, what, and the outcome."
     )]
     async fn get_journal(
@@ -344,6 +635,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "History of one point: number of changes, min/max/average, first and last values, and a compact series (≤ 60 points) over the last N hours."
     )]
     async fn history(
@@ -362,6 +654,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "Electricity consumption and cost. Without arguments: live power, today, yesterday, this month (with projection) and last month, in kWh and money, per meter (Linky tariffs, circuits) and what no circuit explains. With `step` (hour/day/month): a series of kWh and cost per meter. Days and months are local time."
     )]
     async fn energy(
@@ -399,6 +692,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "Automations of the house (graphs of triggers, conditions, actions): id, name, what it does in French, whether it is live (switched on AND approved by a person)."
     )]
     async fn list_automations(&self) -> Result<CallToolResult, McpError> {
@@ -424,6 +718,7 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
         description = "One automation: its graph, the checker's problems, protected rooms it reaches, and its last runs (step by step)."
     )]
     async fn get_automation(
@@ -435,6 +730,7 @@ impl MoliMcp {
         };
         match autos.get(&args.id) {
             Some(a) => ok(&json!({
+                "fingerprint": a.fingerprint(),
                 "automation": a,
                 "check": autos.check(&a.graph),
                 "runs": autos.runs(Some(&a.id), 5),
@@ -444,11 +740,13 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
         description = "Save an automation as a DRAFT. Nothing runs until a person approves it in the Moli OS dashboard (any change you make to an approved one needs their approval again). Returns the checker's verdict and the French summary: fix the errors it lists."
     )]
     async fn save_automation_draft(
         &self,
         Parameters(args): Parameters<DraftArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         if self.demo {
             return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
@@ -468,12 +766,20 @@ impl MoliMcp {
         };
         let by = moli_automation::Actor {
             human: false,
+            admin: false,
             author: moli_automation::Author::Agent,
+        };
+        // Saving never approves, an admin's draft neither: it says how.
+        let status = if admin_of(&request).is_some() {
+            "draft: you hold an admin key, call approve_automation to switch it on (or a person approves it in the dashboard)"
+        } else {
+            "draft: a person must approve it in the dashboard"
         };
         match autos.save(a, by).await {
             Ok(saved) => ok(&json!({
                 "id": saved.id,
-                "status": "draft: a person must approve it in the dashboard",
+                "fingerprint": saved.fingerprint(),
+                "status": status,
                 "check": autos.check(&saved.graph),
             })),
             Err(e) => Ok(fail(&e.to_string())),
@@ -481,6 +787,125 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = true),
+        description = "Approve an automation and switch it on (admin key only: `Authorization: Bearer <key>`; without one a person approves it in the dashboard). Give the `fingerprint` of the version you checked (get_automation or save_automation_draft): another version in between is refused. Refused when one of its orders wants the house's code each time (disarming the alarm), or goes to a lock, a garage door or a gate (unless the house set `[mcp.admin] openings = true`): a person approves those. The house is told, and the journal names you."
+    )]
+    async fn approve_automation(
+        &self,
+        Parameters(args): Parameters<ApproveArgs>,
+        request: Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        if self.demo {
+            return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
+        }
+        let Some(admin) = admin_of(&request) else {
+            return Ok(fail(NEEDS_ADMIN));
+        };
+        let Some(autos) = &self.automations else {
+            return Ok(fail("automations are not running"));
+        };
+        let fingerprint = args.fingerprint;
+        match autos
+            .approve_as_admin(&args.id, &fingerprint, &admin, self.admin_openings)
+            .await
+        {
+            Ok(a) => ok(&json!({
+                "ok": true,
+                "id": a.id,
+                "fingerprint": fingerprint,
+                "live": a.is_live(),
+            })),
+            Err(moli_automation::AutomationError::OpeningNeedsPerson) => Ok(fail(
+                "Refused: one of its orders goes to a lock, a garage door or a gate; a person approves it in the dashboard (or the house sets [mcp.admin] openings = true).",
+            )),
+            Err(moli_automation::AutomationError::CodeNeeded) => Ok(fail(
+                "Refused: one of its orders wants the house's code each time; an admin key never typed it. A person approves it in the dashboard, with the code.",
+            )),
+            Err(e) => Ok(fail(&e.to_string())),
+        }
+    }
+
+    #[tool(
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
+        description = "Approve (the order runs now) or deny an order the guard held for a human (`request` in send_command's answer, or the dashboard's cards). Admin key only (`Authorization: Bearer <key>`). An order that wants the house's code each time, or that opens a lock, a garage door or a gate (unless the house set `[mcp.admin] openings = true`), stays a person's to approve; denying is always allowed. The house is told, and the journal names you."
+    )]
+    async fn decide_request(
+        &self,
+        Parameters(args): Parameters<DecideArgs>,
+        request: Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        let Some(admin) = admin_of(&request) else {
+            return Ok(fail(NEEDS_ADMIN));
+        };
+        let held = self.hub.approvals().into_iter().find(|r| r.id == args.id);
+        let who = moli_i18n::tr!("moteur.qui.admin_nomme", nom = admin);
+        match self
+            .hub
+            .resolve_approval_as_admin(args.id, args.approve, who.clone(), self.admin_openings)
+            .await
+        {
+            Ok(()) => {
+                if let Some(held) = held {
+                    let title = if args.approve {
+                        moli_i18n::tr!(
+                            "serveur.admin.demande_acceptee_titre",
+                            id = held.id,
+                            qui = who
+                        )
+                    } else {
+                        moli_i18n::tr!(
+                            "serveur.admin.demande_refusee_titre",
+                            id = held.id,
+                            qui = who
+                        )
+                    };
+                    self.hub.notice(moli_core::Notice {
+                        to: None,
+                        title: Some(title),
+                        message: moli_i18n::tr!(
+                            "serveur.admin.demande",
+                            point = held.device_name,
+                            valeur = held.value.to_json()
+                        ),
+                        from: Some(who),
+                        ts: moli_core::now_ms(),
+                    });
+                }
+                ok(&json!({ "ok": true, "request": args.id, "approved": args.approve }))
+            }
+            Err(moli_runtime::ApprovalError::CodeNeeded) => Ok(fail(
+                "Refused: this order wants the house's code each time; an admin key never typed it. A person approves it in the dashboard, with the code.",
+            )),
+            Err(moli_runtime::ApprovalError::OpeningNeedsPerson) => Ok(fail(
+                "Refused: this order opens a lock, a garage door or a gate; a person approves it in the dashboard (or the house sets [mcp.admin] openings = true). You may deny it.",
+            )),
+            Err(e @ moli_runtime::ApprovalError::Command(_)) => {
+                // Approved, and the order failed: a person should know.
+                if let Some(held) = held {
+                    self.hub.notice(moli_core::Notice {
+                        to: None,
+                        title: Some(moli_i18n::tr!(
+                            "serveur.admin.demande_echec_titre",
+                            id = held.id,
+                            qui = who
+                        )),
+                        message: e.to_string(),
+                        from: Some(who),
+                        ts: moli_core::now_ms(),
+                    });
+                }
+                Ok(fail(&e.to_string()))
+            }
+            Err(e) => Ok(fail(&e.to_string())),
+        }
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
         description = "Dry run of an automation: conditions are read for real, nothing acts, nothing waits. Shows the path it would take, step by step."
     )]
     async fn test_automation(
@@ -492,6 +917,7 @@ impl MoliMcp {
         };
         let by = moli_automation::Actor {
             human: false,
+            admin: false,
             author: moli_automation::Author::Agent,
         };
         match autos.run_now(&args.id, true, None, by).await {
@@ -501,7 +927,8 @@ impl MoliMcp {
     }
 
     #[tool(
-        description = "Run ONE read-only SQL query (SQLite) over the recorded history. View: history(point, ts ms, kind b/i/f/t/z, num, txt). Writes, ATTACH and PRAGMA are refused; 2 s and 200 rows max. Use it for questions the other tools cannot answer (counts, durations, comparisons)."
+        annotations(read_only_hint = true),
+        description = "Run ONE read-only SQL query (SQLite) over the recorded history. Views: history(point, ts ms, kind b/i/f/t/z, num, txt), every change of the last weeks; hourly(point, hour ms, avg, min, max), hourly statistics kept for ever for a few points (the outside temperature). Writes, ATTACH and PRAGMA are refused; 2 s and 200 rows max. Use it for questions the other tools cannot answer (counts, durations, comparisons)."
     )]
     async fn history_sql(
         &self,
@@ -514,6 +941,291 @@ impl MoliMcp {
             Ok(result) => ok(&serde_json::to_value(result).unwrap_or_default()),
             Err(e) => Ok(fail(&e.to_string())),
         }
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "The whole Cellier (household pantry) at once: the open shopping list, the products, every chain's sheets (with their status, pending or confirmed), each chain with its settings (enabled, the store set for it, minimum order, fee), the split threshold and the open basket with its options."
+    )]
+    async fn pantry_overview(&self) -> Result<CallToolResult, McpError> {
+        let pantry = match self.pantry(false) {
+            Ok(p) => p,
+            Err(refused) => return Ok(refused),
+        };
+        reply(pantry.overview(moli_core::now_ms()).await)
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Add a need to the household shopping list. Asking again for a need that is already open raises its quantity instead of adding a second line."
+    )]
+    async fn pantry_add_item(
+        &self,
+        Parameters(args): Parameters<AddItemArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let pantry = match self.pantry(true) {
+            Ok(p) => p,
+            Err(refused) => return Ok(refused),
+        };
+        reply(
+            pantry
+                .add_item(
+                    &args.text,
+                    args.product.as_deref(),
+                    args.qty.unwrap_or(1.0),
+                    &args.who.name(),
+                    CHANNEL,
+                )
+                .await,
+        )
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = true),
+        description = "Remove a line from the open shopping list."
+    )]
+    async fn pantry_remove_item(
+        &self,
+        Parameters(args): Parameters<RemoveItemArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let pantry = match self.pantry(true) {
+            Ok(p) => p,
+            Err(refused) => return Ok(refused),
+        };
+        reply(
+            pantry
+                .remove_item(args.id, &args.who.name())
+                .await
+                .map(|()| json!({ "ok": true, "id": args.id })),
+        )
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Create or change a product and, with it, the sheets (one per chain: reference, label, pack size) where it is sold. A sheet you create stays `pending` until a human confirms it in the dashboard: you can never confirm one, and re-saving a confirmed sheet with a different label, EAN, pack size or unit sends it back to `pending` (the same data keeps its status). No author is recorded, so there is no `actor`. Returns the product's sheets with their ids."
+    )]
+    async fn pantry_save_product(
+        &self,
+        Parameters(args): Parameters<SaveProductArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let pantry = match self.pantry(true) {
+            Ok(p) => p,
+            Err(refused) => return Ok(refused),
+        };
+        let id = args.product.id.clone();
+        let saved = async {
+            pantry.save_product(&args.product).await?;
+            for offer in args.offers {
+                pantry
+                    .save_offer(&Offer {
+                        product: id.clone(),
+                        provider: offer.provider,
+                        reference: offer.reference,
+                        label: offer.label,
+                        ean: offer.ean,
+                        unit_qty: offer.unit_qty,
+                        unit: offer.unit,
+                        ..Offer::default()
+                    })
+                    .await?;
+            }
+            pantry.offers(Some(&id)).await
+        }
+        .await;
+        reply(saved.map(|offers| json!({ "ok": true, "product": id, "offers": offers })))
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Record prices read on the chains' sites, one reading per sheet and store (read_at is now). Read each price in the store set for the chain (see `providers` in pantry_overview), never in another store. Set `available` to false when the store has no stock. A reading older than 12 hours no longer counts for a basket, so read right before pantry_propose_basket."
+    )]
+    async fn pantry_record_prices(
+        &self,
+        Parameters(args): Parameters<RecordPricesArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let pantry = match self.pantry(true) {
+            Ok(p) => p,
+            Err(refused) => return Ok(refused),
+        };
+        if args.readings.is_empty() {
+            return ok(&json!({ "ok": true, "recorded": 0 }));
+        }
+        let (read_at, read_by) = (moli_core::now_ms(), args.who.name());
+        let readings: Vec<Reading> = args
+            .readings
+            .into_iter()
+            .map(|r| Reading {
+                offer: r.offer,
+                store: r.store,
+                price_cents: r.price_cents,
+                unit_price_cents: r.unit_price_cents,
+                promo: r.promo,
+                available: r.available,
+                read_at,
+                read_by: read_by.clone(),
+            })
+            .collect();
+        let count = readings.len();
+        reply(
+            pantry
+                .record_readings(&readings)
+                .await
+                .map(|()| json!({ "ok": true, "recorded": count })),
+        )
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Compare the open shopping list across the enabled drives and propose a basket: one option per store and a split one, with totals and the recommended one (`options.recommended`). Only prices read less than 12 hours ago count; a product without a fresh price is listed apart (`nowhere`). Nothing is bought: the household chooses, and a basket is never paid by an agent."
+    )]
+    async fn pantry_propose_basket(
+        &self,
+        Parameters(args): Parameters<ProposeArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let pantry = match self.pantry(true) {
+            Ok(p) => p,
+            Err(refused) => return Ok(refused),
+        };
+        reply(
+            pantry
+                .propose(&args.who.name(), args.deviations, moli_core::now_ms())
+                .await,
+        )
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Choose an option of a proposed basket (a store id, or `split`), with the indexes of the accepted deviations. It confirms the sheets that option relies on, so only call it once the household has told you which option it wants."
+    )]
+    async fn pantry_choose_option(
+        &self,
+        Parameters(args): Parameters<ChooseArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let pantry = match self.pantry(true) {
+            Ok(p) => p,
+            Err(refused) => return Ok(refused),
+        };
+        reply(
+            pantry
+                .choose(args.basket, &args.option, &args.accepted, &args.who.name())
+                .await,
+        )
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Move a chosen basket on: `filled` once the drive carts are filled, `ordered` once the human has ordered, `dropped` to give up. An agent stops at the filled carts: a basket is never paid by an agent, the human pays."
+    )]
+    async fn pantry_set_basket_status(
+        &self,
+        Parameters(args): Parameters<BasketStatusArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let pantry = match self.pantry(true) {
+            Ok(p) => p,
+            Err(refused) => return Ok(refused),
+        };
+        let status = match args.status.as_str() {
+            "filled" => BasketStatus::Filled,
+            "ordered" => BasketStatus::Ordered,
+            "dropped" => BasketStatus::Dropped,
+            other => {
+                return Ok(fail(&format!(
+                    "status {other:?}: use filled, ordered or dropped"
+                )));
+            }
+        };
+        reply(
+            pantry
+                .set_status(args.basket, status, &args.who.name())
+                .await,
+        )
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "What was bought over a period (`from`/`to` in ms, default the last 30 days), oldest first, as `{purchases, receipts}`: the receipts the purchases come from and the drafts still waiting for a human to check them. Amounts are in cents; `line_cents` is what a line really cost, discount deducted."
+    )]
+    async fn pantry_purchases(
+        &self,
+        Parameters(args): Parameters<PeriodArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let pantry = match self.pantry(false) {
+            Ok(p) => p,
+            Err(refused) => return Ok(refused),
+        };
+        let now = moli_core::now_ms();
+        let to = args
+            .to
+            .unwrap_or_else(|| now.saturating_add(crate::pantry::DAY_MS));
+        let from = args
+            .from
+            .unwrap_or_else(|| now.saturating_sub(30 * crate::pantry::DAY_MS));
+        reply(crate::pantry::purchases_with_receipts(pantry, from, to).await)
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Record what was bought, from an order confirmation (source `drive`, status `provisional`) or a receipt (source `ticket`, status `confirmed`). Amounts are in cents: `price_cents` is the unit price and `line_cents` what the line really cost, discount deducted (default `qty` x price - `discount_cents`). With `confirm: true` (and the `basket`), at the pick-up, the basket's drive lines (provisional, or already confirmed) are replaced by `lines`, the corrected ones, always kept as source `drive` and status `confirmed` whatever they say: sending the same confirmation twice records it once. With `receipt` ({provider, store, at, total_cents}), a till receipt you read yourself: it is recorded as a validated receipt and the `lines` (all source `ticket`) are attached to it; never send photos to Moli, you read them yourself; a receipt with the same chain, minute and total as a recorded one is refused (so a retry is not counted twice). You record what a human paid; a basket is never paid by an agent. `actor` and `on_behalf_of` are kept on a receipt only."
+    )]
+    async fn pantry_record_purchases(
+        &self,
+        Parameters(args): Parameters<PurchasesArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let pantry = match self.pantry(true) {
+            Ok(p) => p,
+            Err(refused) => return Ok(refused),
+        };
+        let count = args.lines.len();
+        if args.confirm {
+            if args.receipt.is_some() {
+                return Ok(fail("receipt cannot be used with confirm"));
+            }
+            let Some(basket) = args.basket else {
+                return Ok(fail("basket is required to confirm purchases"));
+            };
+            let lines: Vec<Purchase> = args.lines.into_iter().map(unattached).collect();
+            return reply(
+                pantry
+                    .confirm_purchases(basket, &lines)
+                    .await
+                    .map(|()| json!({ "ok": true, "confirmed": count })),
+            );
+        }
+        let lines: Vec<Purchase> = args
+            .lines
+            .into_iter()
+            .map(|l| Purchase {
+                basket: l.basket.or(args.basket),
+                ..l
+            })
+            .collect();
+        if let Some(header) = args.receipt {
+            return reply(
+                pantry
+                    .record_receipt(&header, &lines, &args.who.name())
+                    .await
+                    .map(|r| json!({ "ok": true, "recorded": count, "receipt": r.id })),
+            );
+        }
+        // Only a receipt recorded here holds lines: a line cannot attach
+        // itself to an existing one.
+        let lines: Vec<Purchase> = lines.into_iter().map(unattached).collect();
+        reply(
+            pantry
+                .record_purchases(&lines)
+                .await
+                .map(|()| json!({ "ok": true, "recorded": count })),
+        )
+    }
+}
+
+/// A line as an agent may record it outside a receipt: no row id, no
+/// receipt.
+fn unattached(line: Purchase) -> Purchase {
+    Purchase {
+        id: None,
+        receipt: None,
+        ..line
     }
 }
 
@@ -565,8 +1277,9 @@ fn summarize(series: &moli_history::Series) -> Json {
 }
 
 // Macro arguments must be literals; the version comes from this crate.
-#[allow(unknown_lints, clippy::unused_async_trait_impl)]
+#[allow(unknown_lints, clippy::unused_async_trait_impl)] // generated by the macro
 #[tool_handler(
+    router = self.tools,
     name = "moli-os",
     instructions = "Moli OS controls a real home. Point ids look like `<device_id>/<key>`. Call list_devices first; only points marked writable accept send_command. Every write is journaled with your actor name. Prefer harmless points when testing and restore the previous value."
 )]
@@ -609,6 +1322,30 @@ fn compact(view: &DeviceView) -> Json {
         "online": view.online,
         "points": points,
     })
+}
+
+/// Everything done through MCP comes from an agent.
+const CHANNEL: &str = "agent";
+
+impl MoliMcp {
+    /// The pantry, or the reason an agent cannot use it: a demo house keeps
+    /// what would stay for the next visitors, and the brick may be off.
+    fn pantry(&self, write: bool) -> Result<&Pantry, CallToolResult> {
+        if write && self.demo {
+            return Err(fail(&moli_i18n::tr!("serveur.demo.reserve")));
+        }
+        self.pantry
+            .as_ref()
+            .ok_or_else(|| fail("Le Cellier n'est pas activé sur cette instance"))
+    }
+}
+
+/// A pantry result as a tool answer: the JSON, or the store's own words.
+fn reply<T: serde::Serialize>(result: Result<T, PantryError>) -> Result<CallToolResult, McpError> {
+    match result {
+        Ok(value) => ok(&serde_json::to_value(value).unwrap_or_default()),
+        Err(e) => Ok(fail(&e.to_string())),
+    }
 }
 
 #[allow(clippy::unnecessary_wraps)]

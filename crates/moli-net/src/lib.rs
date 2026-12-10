@@ -5,6 +5,7 @@
 //! time (trust on first use) and enforced afterwards: another machine
 //! answering on that address is refused.
 
+pub mod cast;
 pub mod lan;
 mod legacy;
 pub mod proto;
@@ -108,6 +109,40 @@ fn fingerprint(cert: &CertificateDer<'_>) -> String {
             let _ = write!(hex, "{b:02x}");
             hex
         })
+}
+
+/// A certificate's SHA-256 fingerprint, as [`PinnedTls`] pins it.
+#[must_use]
+pub fn certificate_fingerprint(cert: &[u8]) -> String {
+    fingerprint(&CertificateDer::from(cert))
+}
+
+/// A certificate's validity as written in it: not before, not after.
+#[must_use]
+pub fn certificate_validity(cert: &[u8]) -> Option<(String, String)> {
+    legacy::validity(cert)
+}
+
+/// Checks that `signature` (RSA PKCS#1, SHA-256) over `message` was made
+/// by the key of `cert`, and that `cert` is the one pinned (`pin`): a Cast
+/// device's identity, which signs its TLS certificate of the moment.
+///
+/// # Errors
+/// Another certificate, no RSA key in it, or a signature that does not hold.
+pub fn verify_cast_signature(
+    cert: &[u8],
+    pin: &str,
+    message: &[u8],
+    signature: &[u8],
+) -> anyhow::Result<()> {
+    if fingerprint(&CertificateDer::from(cert)) != normalize(pin) {
+        anyhow::bail!("Cast device identity does not match the pinned fingerprint");
+    }
+    let key = legacy::rsa_key(cert)
+        .ok_or_else(|| anyhow::anyhow!("Cast device certificate has no RSA key"))?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PKCS1_2048_8192_SHA256, key)
+        .verify(message, signature)
+        .map_err(|_| anyhow::anyhow!("invalid Cast device signature"))
 }
 
 impl ServerCertVerifier for Pin {
@@ -322,8 +357,13 @@ impl PinnedTls {
 pub struct PinnedHttps {
     host: String,
     port: u16,
+    /// The name the certificate must bear: `host`, unless the appliance is
+    /// reached at a local address under a certificate for a public name
+    /// (`with_roots`).
+    name: String,
     tls: TlsConnector,
-    pinned: PinnedTls,
+    /// The pin (trust on first use); `None` with an authority of its own.
+    pinned: Option<PinnedTls>,
     conn: tokio::sync::Mutex<Option<SendRequest<Full<Bytes>>>>,
     /// Long requests (camera images) keep their own connection between
     /// calls: a new TLS handshake for every image was most of their cost.
@@ -347,8 +387,41 @@ impl PinnedHttps {
         Ok(Self {
             host: host.to_owned(),
             port,
+            name: host.to_owned(),
             tls: TlsConnector::from(Arc::clone(&pinned.config)),
-            pinned,
+            pinned: Some(pinned),
+            conn: tokio::sync::Mutex::new(None),
+            slow: tokio::sync::Mutex::new(None),
+        })
+    }
+
+    /// An appliance whose certificate its maker signs with an authority of
+    /// its own (`roots_pem`, published by the maker): checked in full (chain,
+    /// dates, `name`), nothing pinned, so a certificate renewed every few
+    /// months is taken as it comes. Reached at `host`, while the certificate
+    /// bears `name` (a Freebox answers on its local address under its public
+    /// domain).
+    pub fn with_roots(host: &str, port: u16, name: &str, roots_pem: &str) -> anyhow::Result<Self> {
+        use rustls::pki_types::pem::PemObject as _;
+        let mut roots = rustls::RootCertStore::empty();
+        for cert in CertificateDer::pem_slice_iter(roots_pem.as_bytes()) {
+            roots.add(cert.context("authority certificate (PEM)")?)?;
+        }
+        if roots.is_empty() {
+            bail!("no authority certificate in the PEM");
+        }
+        ServerName::try_from(name.to_owned()).context("certificate name")?;
+        let config =
+            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+        Ok(Self {
+            host: host.to_owned(),
+            port,
+            name: name.to_owned(),
+            tls: TlsConnector::from(Arc::new(config)),
+            pinned: None,
             conn: tokio::sync::Mutex::new(None),
             slow: tokio::sync::Mutex::new(None),
         })
@@ -361,12 +434,12 @@ impl PinnedHttps {
 
     /// Fingerprint of the certificate presented during the last handshake.
     pub fn seen_fingerprint(&self) -> Option<String> {
-        self.pinned.seen_fingerprint()
+        self.pinned.as_ref().and_then(PinnedTls::seen_fingerprint)
     }
 
     /// Fingerprint enforced: the one given, or the first one seen.
     pub fn pinned_fingerprint(&self) -> Option<String> {
-        self.pinned.pinned_fingerprint()
+        self.pinned.as_ref().and_then(PinnedTls::pinned_fingerprint)
     }
 
     /// A request builder with the `host` header set.
@@ -398,7 +471,7 @@ impl PinnedHttps {
                 .with_time(Duration::from_secs(60))
                 .with_interval(Duration::from_secs(15)),
         )?;
-        let name = ServerName::try_from(self.host.clone()).context("host name")?;
+        let name = ServerName::try_from(self.name.clone()).context("host name")?;
         let tls = tokio::time::timeout(TIMEOUT, self.tls.connect(name, tcp))
             .await
             .context("tls handshake timeout")?
@@ -560,6 +633,39 @@ impl PinnedHttps {
         Ok(())
     }
 
+    /// One request on a connection of its own, the whole answer: status,
+    /// headers (a session cookie) and body (at most [`MAX_BODY`]).
+    pub async fn exchange_full(
+        &self,
+        request: Request<Full<Bytes>>,
+        wait: Duration,
+    ) -> anyhow::Result<(StatusCode, http::HeaderMap, Bytes)> {
+        let mut sender = self.connect().await?;
+        let response = tokio::time::timeout(wait, sender.send_request(request))
+            .await
+            .with_context(|| format!("{} did not answer in time", self.host))??;
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = tokio::time::timeout(wait, read_body(response.into_body(), MAX_BODY))
+            .await
+            .with_context(|| format!("{} did not answer in time", self.host))??;
+        Ok((status, headers, body))
+    }
+
+    /// A long answer (a video) on a connection of its own, whatever its
+    /// status: its head within `wait`, its body streamed as it comes.
+    pub async fn stream_response(
+        &self,
+        request: Request<Full<Bytes>>,
+        wait: Duration,
+    ) -> anyhow::Result<http::Response<Incoming>> {
+        let mut sender = self.connect().await?;
+        tokio::time::timeout(wait, sender.send_request(request))
+            .await
+            .with_context(|| format!("{} did not answer in time", self.host))?
+            .map_err(Into::into)
+    }
+
     /// A long-lived response (event stream) on a dedicated connection. Its
     /// length has no end by design: the caller bounds what it buffers.
     pub async fn stream(&self, request: Request<Full<Bytes>>) -> anyhow::Result<Incoming> {
@@ -630,6 +736,28 @@ pub async fn plain_with_headers(
     port: u16,
     request: Request<Full<Bytes>>,
 ) -> anyhow::Result<(StatusCode, http::HeaderMap, Bytes)> {
+    plain_waiting(host, port, request, TIMEOUT).await
+}
+
+/// One plain-HTTP request that may take longer than [`TIMEOUT`] to answer
+/// (a WebRTC peer gathering its addresses before it answers an offer).
+pub async fn plain_within(
+    host: &str,
+    port: u16,
+    request: Request<Full<Bytes>>,
+    wait: Duration,
+) -> anyhow::Result<(StatusCode, Bytes)> {
+    plain_waiting(host, port, request, wait)
+        .await
+        .map(|(status, _, body)| (status, body))
+}
+
+async fn plain_waiting(
+    host: &str,
+    port: u16,
+    request: Request<Full<Bytes>>,
+    wait: Duration,
+) -> anyhow::Result<(StatusCode, http::HeaderMap, Bytes)> {
     let exchange = async {
         let tcp = TcpStream::connect((host, port))
             .await
@@ -650,7 +778,31 @@ pub async fn plain_with_headers(
         let body = read_body(response.into_body(), MAX_BODY).await?;
         anyhow::Ok((status, headers, body))
     };
-    tokio::time::timeout(TIMEOUT, exchange)
+    tokio::time::timeout(wait, exchange)
+        .await
+        .with_context(|| format!("{host} did not answer in time"))?
+}
+
+/// A long plain-HTTP answer (a video) from a LAN service, on its own
+/// connection, whatever its status: its head within `wait`, its body
+/// streamed as it comes.
+pub async fn plain_stream(
+    host: &str,
+    port: u16,
+    request: Request<Full<Bytes>>,
+    wait: Duration,
+) -> anyhow::Result<http::Response<Incoming>> {
+    let exchange = async {
+        let tcp = TcpStream::connect((host, port))
+            .await
+            .with_context(|| format!("cannot reach {host}:{port}"))?;
+        let (mut sender, connection) = http1::handshake(TokioIo::new(tcp)).await?;
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        anyhow::Ok(sender.send_request(request).await?)
+    };
+    tokio::time::timeout(wait, exchange)
         .await
         .with_context(|| format!("{host} did not answer in time"))?
 }
@@ -834,6 +986,38 @@ impl WebUrl {
 mod pin_tests {
     use super::*;
 
+    fn hex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// From supermomo31's Cast work (#129): one identity, two signatures
+    /// over two TLS certificates in turn.
+    #[test]
+    fn a_cast_identity_signs_each_tls_certificate_but_no_replay_nor_stranger() {
+        let cert = hex(
+            "308202e8308201d0a0030201020214499e23948a2a70f7e2dc330c87cd82946bb4bd66300d06092a864886f70d01010b050030143112301006035504030c09636173742d74657374301e170d3236313130333230313730355a170d3236313130343230313730355a30143112301006035504030c09636173742d7465737430820122300d06092a864886f70d01010105000382010f003082010a0282010100985fd9c83a2feafc952f86d588266fe4f6f09735dd62205824b79da91c2cd5478c53927b0ec1ac818bf02d0ea6798e9c88b8412ea78779ff314c98e5ab226b51cdb0ac7a00626bb99cb04f3eeab5a5a053b396f06eb8c99a107f9c7a2ff790415842798c6d7a1a889a227d18824c36ec0f56b3c72ee73358fd9835afe83845ae07fe58fc9c785abfd5d9c58f079fea4526059c27d7818961767067d7b144c372a588dd6d16f718b69c0d898238a437952f9fba95a52dbe8e1b0160068ad1e304a00811f032d03930a4a28e81c43637ea213744630b494ebff508bc27f1bc33dbc1c37c9386bd979c0b793ed016fe19bcdf18d6911db5c3f36931d796fa79a4290203010001a3323030301d0603551d0e0416041418ac473870e4e21f36f03081c2d3eedfbb0efd78300f0603551d130101ff040530030101ff300d06092a864886f70d01010b050003820101005ac744724ed068091fe2025485abf42cd43a595185852423db0e9e497cac4b398194dc49389c203622130d0b41e5a4cfaab8856b5c7928439c42ac16522f7a970082574b96769def6a1f76a9e29975d895bdafcb9f689c2ac754356b4d288fb71d7436e25532673a101bca8758d918e07a7f1474410f9ce4b3dc29db8ade02e2eaffa53c16010e76f238e615e372f3e4e1845c919ceb238fdfbd6a7e8ccf4a337df6e088587733671b4f1b3c2da2ebc277216672d64ea61e65b43a9e92fb9640255d2bb0a40c9c35d0ed29b8c42887f000feb2dab2f50fac58a20f7a9174f6e90632d13c38faeb1c736171f2bd228ce4d564a722ecee1af062a5de080db7a391",
+        );
+        let before = hex(
+            "71e52e8a32857f9ba9f5bbbfe376780296d847116f05d6b70d7a623270f6f853646f73ca7ddd84a21853776d79e74b1e1ffc7218bb5ab5ed377bfbc48197b85cbf1ce97d676eebe8ea7690f76a44b0fb659fdfbc5600921b847406037ff8aa8ad13f9d3ebf2f85ed42bd811af543d26699b4e4fe189d6bde108d852d8140193801bea7114884f97bef91b6e1c1c81aca247d1686b339a6f3afa6b1234950e127e21cc25ff3520c13dc260e886905ba76e7256362f6f6e60a54d2ad75ca40b8c748d6d454db93e2d27a5f166dcf77c26bb9d261a8772618120dcb0ba78ff987237686f670465d82d44d99f545c8802f2fc1ac1ca5dca443e7d299a24d505916b6",
+        );
+        let after = hex(
+            "439d3f6c6e84d0756a48865a0ed0ecf789cad26f74a7437ea00f8928403469638b810c3e4ed002cd779583aba7ce12dddea3147198ed595ed737dbd922af2ef72b685e8bd8d9136ae0067b393db9dcc5fdf6dc4ffd722bd4dc464af22c4e7d56cab526119d2bba6161f0b80b310490d0570501c7d84959f26ced3fc1dfbc26c801f58126b85281273227ee4a412437ff556d6aa183ec9078a490b5556c7a87b0922e512658f0d4db82c3c74c6083fae7deefcb58b9f39d70cbb5b833a7bfe56d193b787d722c5262ec01293019536cbc294d86da2b2f79f795018ad8d72418403a3c9508196205cde07e3bc6efb7a724786dece5a46f763d6c214ff61098f3f9",
+        );
+        let pin = certificate_fingerprint(&cert);
+        assert!(verify_cast_signature(&cert, &pin, b"nonce:tls-before", &before).is_ok());
+        assert!(verify_cast_signature(&cert, &pin, b"nonce:tls-after", &after).is_ok());
+        assert!(verify_cast_signature(&cert, &pin, b"nonce:tls-after", &before).is_err());
+        assert!(verify_cast_signature(&cert, &pin, b"another-nonce:tls-after", &after).is_err());
+        assert!(verify_cast_signature(&cert, &"0".repeat(64), b"nonce:tls-after", &after).is_err());
+        assert_eq!(
+            certificate_validity(&cert),
+            Some(("261103201705Z".into(), "261104201705Z".into()))
+        );
+    }
+
     /// The verifier only hashes the certificate's bytes: any bytes will do.
     fn verify(tls: &PinnedTls, cert: Vec<u8>) -> Result<ServerCertVerified, rustls::Error> {
         tls.pin.verify_server_cert(
@@ -986,7 +1170,9 @@ mod dispatch_tests {
             443,
             true,
             request(),
-            Duration::from_secs(2),
+            // Longer than a failed lookup: musl waits out its 5 s resolver
+            // timeout even when the server refuses at once.
+            Duration::from_secs(30),
             1024,
         )
         .await
@@ -1023,5 +1209,76 @@ mod dispatch_tests {
             assert!(!error.is::<RequestNotDispatched>());
             server.abort();
         }
+    }
+
+    /// A certificate signed by the maker's own authority: taken with that
+    /// authority and the name it bears (reached at another address), refused
+    /// with another name or another authority. Nothing is pinned.
+    #[tokio::test]
+    async fn an_authority_of_its_own_checks_the_chain_and_the_name() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let authority = |name: &str| {
+            let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            params
+                .distinguished_name
+                .push(rcgen::DnType::CommonName, name);
+            params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+            rcgen::CertifiedIssuer::self_signed(params, rcgen::KeyPair::generate().unwrap())
+                .unwrap()
+        };
+        let maker = authority("Maker Root CA");
+        let stranger = authority("Another Root CA");
+        let box_key = rcgen::KeyPair::generate().unwrap();
+        let leaf = rcgen::CertificateParams::new(vec!["box.example".to_owned()])
+            .unwrap()
+            .signed_by(&box_key, &maker)
+            .unwrap();
+        let server = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(box_key.serialize_der()).into(),
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+            while let Ok((socket, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(mut stream) = acceptor.accept(socket).await else {
+                        return;
+                    };
+                    let mut buf = vec![0; 4096];
+                    let _ = stream.read(&mut buf).await;
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+                        .await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        let get = |https: &PinnedHttps| empty(https.request(http::Method::GET, "/")).unwrap();
+
+        let good = PinnedHttps::with_roots("127.0.0.1", port, "box.example", &maker.pem()).unwrap();
+        let (status, body) = good.send(get(&good)).await.unwrap();
+        assert_eq!((status.as_u16(), &body[..]), (200, &b"ok"[..]));
+        assert_eq!(good.seen_fingerprint(), None, "nothing pinned");
+
+        let name =
+            PinnedHttps::with_roots("127.0.0.1", port, "other.example", &maker.pem()).unwrap();
+        assert!(name.send(get(&name)).await.is_err(), "another name");
+        let stranger =
+            PinnedHttps::with_roots("127.0.0.1", port, "box.example", &stranger.pem()).unwrap();
+        assert!(
+            stranger.send(get(&stranger)).await.is_err(),
+            "another authority"
+        );
+        assert!(PinnedHttps::with_roots("127.0.0.1", port, "box.example", "").is_err());
     }
 }

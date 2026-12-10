@@ -10,7 +10,9 @@ use moli_runtime::Hub;
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use crate::model::{Channel, DayNight, Graph, Node, Op, Rule, Step, SunEvent, minutes_of};
+use crate::model::{
+    Channel, DayNight, FromPoint, Graph, Node, Op, Rule, Step, SunEvent, minutes_of,
+};
 use crate::{decimal, fold, join_last};
 
 pub const MAX_NODES: usize = 60;
@@ -223,12 +225,93 @@ impl Ctx<'_> {
         Some(spec)
     }
 
+    /// A value read from another point (`{"from": …}`): that point exists and
+    /// holds what `kind` takes (a number when `add` is there). Written into
+    /// `into`, it must not let whoever writes the source choose what a guard
+    /// keeps for people (see [`Checker::guarded`]). Whether `value` is such a
+    /// reference.
+    fn source(&mut self, value: &Json, kind: Option<&Kind>, into: Option<&str>) -> bool {
+        if FromPoint::malformed(value) {
+            self.push(Level::Error, tr!("moteur.verif.source_illisible"));
+            return true;
+        }
+        let Some(from) = FromPoint::of(value) else {
+            return false;
+        };
+        if let Some(spec) = self.need(from.point, false) {
+            let number = matches!(spec.kind, Kind::Numeric { .. });
+            if (from.add.is_some() || matches!(kind, Some(Kind::Numeric { .. }))) && !number {
+                self.push(
+                    Level::Error,
+                    tr!("moteur.verif.source_pas_nombre", nom = spec.label),
+                );
+            } else if let Some(kind) = kind
+                && !fits(kind, &spec.kind)
+            {
+                self.push(
+                    Level::Error,
+                    tr!("moteur.verif.source_incompatible", nom = spec.label),
+                );
+            }
+        }
+        if let Some(into) = into {
+            self.guarded(into, from.point);
+        }
+        true
+    }
+
+    /// An approved automation acts past the guard: a value it reads elsewhere
+    /// would let whoever writes that point (an agent, a person without the
+    /// code) choose it. So never into what opens (a lock, a gate) or stops a
+    /// machine, and into a protected room only from a point as protected.
+    fn guarded(&mut self, into: &str, source: &str) {
+        let pid = PointId::from(into);
+        let Some((device, key)) = pid.split() else {
+            return;
+        };
+        let Some((found, label)) = self.hub.describe(&device) else {
+            return;
+        };
+        let names: Vec<&str> = std::iter::once(&*found.native_name)
+            .chain(label.name.as_deref())
+            .collect();
+        let control = found
+            .points
+            .iter()
+            .any(|p| *p.key == *key && p.semantic == moli_core::Semantic::Control);
+        // Nor into a point the house wants its code for each time (disarming
+        // the alarm): whoever writes the source would choose to disarm.
+        let code = self.hub.wants_code(&pid, None);
+        if control
+            || code
+            || moli_runtime::opener(&names, &found.points) != moli_runtime::Opener::None
+        {
+            self.push(Level::Error, tr!("moteur.verif.source_garde"));
+            return;
+        }
+        if let Some(room) = self.hub.protected_room(&device) {
+            let shielded = PointId::from(source)
+                .split()
+                .is_some_and(|(d, _)| self.hub.protected_room(&d).is_some());
+            if !shielded {
+                self.push(
+                    Level::Error,
+                    tr!("moteur.verif.source_protegee", piece = room),
+                );
+            }
+        }
+    }
+
     fn rule(&mut self, rule: &Rule) {
         match rule {
             Rule::State { point, op, value } => {
-                if let Some(spec) = self.need(point, false)
-                    && matches!(op, Op::Gt | Op::Ge | Op::Lt | Op::Le)
-                    && (!matches!(spec.kind, Kind::Numeric { .. }) || value.as_f64().is_none())
+                let ordered = matches!(op, Op::Gt | Op::Ge | Op::Lt | Op::Le);
+                let spec = self.need(point, false);
+                let reference = self.source(value, spec.as_ref().map(|s| &s.kind), None);
+                if let Some(spec) = spec
+                    && ordered
+                    && (!matches!(spec.kind, Kind::Numeric { .. })
+                        || (!reference && value.as_f64().is_none()))
                 {
                     self.push(Level::Error, tr!("moteur.verif.comparaison_nombres"));
                 }
@@ -280,8 +363,30 @@ fn check_node(
         protected,
     };
     match &node.step {
-        Step::WhenState { point, .. } => {
-            c.need(point, false);
+        Step::WhenState {
+            point,
+            to,
+            from,
+            for_s,
+        } => {
+            // A press is an occurrence (#211): « for 5 min » would fire 5 min
+            // after the last one, never while someone holds the button.
+            let spec = c.need(point, false);
+            if let Some(spec) = &spec
+                && is_press(Some(spec))
+                && *for_s > 0
+            {
+                c.push(Level::Warning, tr!("moteur.verif.appui_duree"));
+            }
+            // An impulse (#430) has no state: no « before », nothing lasts,
+            // only « cycle » is ever seen. Otherwise it never fires.
+            if spec.as_ref().is_some_and(PointSpec::is_impulse)
+                && (from.is_some()
+                    || *for_s > 0
+                    || to.as_ref().is_some_and(|to| to.as_str() != Some("cycle")))
+            {
+                c.push(Level::Warning, tr!("moteur.verif.impulsion"));
+            }
         }
         Step::WhenThreshold {
             point,
@@ -345,7 +450,10 @@ fn check_node(
             }
         }
         Step::Set { point, value } => {
-            if let Some(spec) = c.need(point, true)
+            let spec = c.need(point, true);
+            // A value read from another point is validated when it runs.
+            if !c.source(value, spec.as_ref().map(|s| &s.kind), Some(point))
+                && let Some(spec) = spec
                 && let Err(e) = moli_core::validate(&spec.kind, &Value::from_json(value))
             {
                 c.push(
@@ -376,10 +484,16 @@ fn check_node(
             }
         }
         Step::Notify {
-            message, channels, ..
+            message,
+            channels,
+            open_app,
+            ..
         } => {
             if message.trim().is_empty() {
                 c.push(Level::Error, tr!("moteur.verif.message_vide"));
+            }
+            if *open_app && !channels.contains(&Channel::Telephone) {
+                c.push(Level::Warning, tr!("moteur.verif.ouvrir_sans_telephone"));
             }
             if channels.is_empty() {
                 c.push(Level::Error, tr!("moteur.verif.canal_manquant"));
@@ -485,10 +599,18 @@ fn said(hub: &Hub, point: &str) -> Said {
         };
     };
     match hub.describe(&DeviceId::from(device.as_str())) {
-        Some((found, label)) => Said {
-            device: name(&found, &label),
-            spec: found.points.iter().find(|p| *p.key == *key).cloned(),
-        },
+        Some((found, label)) => {
+            let spec = found.points.iter().find(|p| *p.key == *key).cloned();
+            let mut device = name(&found, &label);
+            // A remote with several buttons: which one (« Variateur · Bouton 2 »).
+            let presses = found.points.iter().filter(|p| is_press(Some(p))).count();
+            if let Some(press) = spec.as_ref().filter(|s| is_press(Some(s)))
+                && presses > 1
+            {
+                device = format!("{device} · {}", press.label);
+            }
+            Said { device, spec }
+        }
         None => Said {
             device: device.to_string(),
             spec: None,
@@ -499,6 +621,38 @@ fn said(hub: &Hub, point: &str) -> Said {
 /// A plant sensor's thirst (`dry` on a Tuya soil sensor): no leak, no alarm.
 fn is_soil_dry(spec: Option<&PointSpec>) -> bool {
     spec.is_some_and(|s| s.semantic == moli_core::Semantic::SoilDry)
+}
+
+/// Whether what a point of kind `source` holds can go where `target` is expected
+/// (words fit words, whatever their list: the value is checked when it runs).
+fn fits(target: &Kind, source: &Kind) -> bool {
+    let words = |k: &Kind| matches!(k, Kind::Enum { .. } | Kind::Text);
+    std::mem::discriminant(target) == std::mem::discriminant(source)
+        || (words(target) && words(source))
+}
+
+/// A button's press (#211): an occurrence, never a state.
+fn is_press(spec: Option<&PointSpec>) -> bool {
+    spec.is_some_and(|s| s.semantic == moli_core::Semantic::Press && !s.access.write)
+}
+
+/// A press in the dashboard's words (« simple », « double », « maintenu »):
+/// each gesture named by the event that ends it (a Hue hold ends on
+/// `long_release`); any other value, as the brand gives it.
+fn press_word(value: &str) -> Option<String> {
+    let key = match value {
+        "single" | "click" | "short_release" => "commun.appui.simple",
+        "double" | "double_click" | "double_short_release" => "commun.appui.double",
+        "triple" => "commun.appui.triple",
+        "hold" | "long" | "press" | "long_press" | "repeat" | "long_release" => {
+            "commun.appui.maintenu"
+        }
+        // The start of a Hue press: no gesture yet.
+        "initial_press" => return None,
+        "release" => "commun.appui.relache",
+        other => return Some(other.to_owned()),
+    };
+    Some(tr!(key))
 }
 
 fn is_power(spec: Option<&PointSpec>) -> bool {
@@ -532,6 +686,53 @@ fn value_words(spec: Option<&PointSpec>, v: &Json) -> String {
         Json::Number(n) => format!("{}{unit}", decimal(&n.to_string())),
         Json::String(s) => tr!("moteur.valeur.texte", texte = s),
         other => other.to_string(),
+    }
+}
+
+/// A value an action or a rule wants: the constant, or « the Comfort of
+/// Settings + 0.5 °C » when it is read from another point.
+fn wanted_words(hub: &Hub, spec: Option<&PointSpec>, v: &Json) -> String {
+    let Some(from) = FromPoint::of(v) else {
+        return value_words(spec, v);
+    };
+    let s = said(hub, from.point);
+    let label = s.spec.as_ref().map_or_else(
+        || from.point.rsplit('/').next().unwrap_or_default().to_owned(),
+        |p| p.label.to_string(),
+    );
+    // A household setting is named once (« Comfort »), not « Comfort » of Comfort.
+    let alone = s.device == label;
+    match from.add {
+        Some(add) if add.abs() > f64::EPSILON => {
+            let sign = if add > 0.0 { "+" } else { "−" };
+            let n = add.abs();
+            let number = if n.fract().abs() < f64::EPSILON {
+                format!("{n:.0}")
+            } else {
+                n.to_string()
+            };
+            let unit = spec
+                .and_then(|s| s.unit.as_ref())
+                .map(|u| format!(" {}", u.symbol()))
+                .unwrap_or_default();
+            let ecart = format!("{sign} {}{unit}", decimal(&number));
+            if alone {
+                tr!(
+                    "moteur.valeur.reglage_ecart",
+                    libelle = label,
+                    ecart = ecart
+                )
+            } else {
+                tr!(
+                    "moteur.valeur.depuis_ecart",
+                    libelle = label,
+                    appareil = s.device,
+                    ecart = ecart
+                )
+            }
+        }
+        _ if alone => tr!("moteur.valeur.reglage", libelle = label),
+        _ => tr!("moteur.valeur.depuis", libelle = label, appareil = s.device),
     }
 }
 
@@ -595,6 +796,15 @@ fn clock_words(at: &str) -> String {
 
 /// What a point changing to a value means, in words.
 fn change_words(key: &str, spec: Option<&PointSpec>, to: Option<&Json>) -> String {
+    if spec.is_some_and(PointSpec::is_impulse) {
+        return tr!("moteur.changement.impulsion");
+    }
+    if is_press(spec) {
+        return match to.and_then(Json::as_str).and_then(press_word) {
+            Some(word) => tr!("moteur.changement.appui", appui = word),
+            None => tr!("moteur.changement.appui_tout"),
+        };
+    }
     let t = to.and_then(truthy);
     let known = match (key, t) {
         ("contact", Some(false)) | ("doorcontact_state", Some(true)) => "moteur.changement.ouvre",
@@ -806,7 +1016,7 @@ pub(crate) fn rule_words(rule: &Rule, hub: &Hub) -> String {
                 phrase,
                 libelle = label,
                 appareil = s.device,
-                valeur = value_words(s.spec.as_ref(), value)
+                valeur = wanted_words(hub, s.spec.as_ref(), value)
             )
         }
         Rule::Time {
@@ -871,7 +1081,7 @@ fn action_words(step: &Step, hub: &Hub) -> String {
             if key == "key" {
                 return tr!(
                     "moteur.action.appuyer",
-                    valeur = value_words(None, value),
+                    valeur = wanted_words(hub, None, value),
                     appareil = s.device
                 );
             }
@@ -883,7 +1093,7 @@ fn action_words(step: &Step, hub: &Hub) -> String {
                 "moteur.action.regler",
                 libelle = label,
                 appareil = s.device,
-                valeur = value_words(s.spec.as_ref(), value)
+                valeur = wanted_words(hub, s.spec.as_ref(), value)
             )
         }
         Step::Toggle { point } => {
@@ -896,7 +1106,10 @@ fn action_words(step: &Step, hub: &Hub) -> String {
             duree = duration(*timeout_s)
         ),
         Step::Notify {
-            message, channels, ..
+            message,
+            channels,
+            open_app,
+            ..
         } => {
             let mut places = Vec::new();
             if channels.contains(&Channel::Maison) {
@@ -909,7 +1122,11 @@ fn action_words(step: &Step, hub: &Hub) -> String {
                 places.push("Telegram".to_owned());
             }
             if channels.contains(&Channel::Telephone) {
-                places.push(tr!("moteur.lieu.telephone"));
+                places.push(if *open_app {
+                    tr!("moteur.lieu.telephone_ouvert")
+                } else {
+                    tr!("moteur.lieu.telephone")
+                });
             }
             let to = if places.is_empty() {
                 tr!("moteur.lieu.maison")
@@ -1055,6 +1272,58 @@ mod tests {
         let words = change_words("dry", Some(&dry), Some(&serde_json::json!(true)));
         assert_eq!(words, tr!("moteur.changement.soif"));
         assert_ne!(words, tr!("moteur.changement.fuite"));
+    }
+
+    #[test]
+    fn a_press_reads_as_a_press_never_as_a_state() {
+        let press = PointSpec {
+            key: "button2".into(),
+            label: "Bouton 2".into(),
+            kind: moli_core::Kind::Enum {
+                values: ["initial_press", "short_release", "long_release"]
+                    .map(Into::into)
+                    .to_vec(),
+            },
+            access: moli_core::Access {
+                read: true,
+                write: false,
+            },
+            unit: None,
+            semantic: moli_core::Semantic::Press,
+        };
+        let say =
+            |to: Option<serde_json::Value>| change_words("button2", Some(&press), to.as_ref());
+        let word = |key| tr!("moteur.changement.appui", appui = tr!(key));
+        assert_eq!(
+            say(Some(serde_json::json!("short_release"))),
+            word("commun.appui.simple")
+        );
+        assert_eq!(
+            say(Some(serde_json::json!("double"))),
+            word("commun.appui.double")
+        );
+        // A Hue hold ends on `long_release`: held, never released.
+        assert_eq!(
+            say(Some(serde_json::json!("long_release"))),
+            word("commun.appui.maintenu")
+        );
+        // Any press, or the start of one: no gesture to name.
+        assert_eq!(say(None), tr!("moteur.changement.appui_tout"));
+        assert_eq!(
+            say(Some(serde_json::json!("initial_press"))),
+            tr!("moteur.changement.appui_tout")
+        );
+        // An unknown value, as the brand gives it.
+        assert_eq!(
+            say(Some(serde_json::json!("rotate_left"))),
+            tr!("moteur.changement.appui", appui = "rotate_left")
+        );
+        // Not a press any more once settable, nor with another meaning.
+        let other = PointSpec {
+            semantic: moli_core::Semantic::Other,
+            ..press.clone()
+        };
+        assert!(!is_press(Some(&other)));
     }
 
     #[test]

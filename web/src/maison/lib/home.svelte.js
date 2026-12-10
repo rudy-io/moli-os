@@ -1,9 +1,10 @@
 // The family dashboard's model: the hub's live state (SSE, shared with the
 // Atelier), the home layout (/api/home), and gentle helpers on top.
 
+import { orderError } from './errors.js';
 import { hub, connect, login, decide, refreshSession } from '../../lib/hub.svelte.js';
 import { t, locale } from '../../lib/i18n.svelte.js';
-import { canWrite, powerPoint, knownDeviceKind, positionPoint, coverOrder, isValve, impulsePoints } from './capabilities.js';
+import { canWrite, enumChoice, powerPoint, knownDeviceKind, positionPoint, coverOrder, isValve, impulsePoints, alarmPoint, isHeatSource } from './capabilities.js';
 import { coverPositionTarget } from './cover-controls.js';
 
 export { hub };
@@ -20,9 +21,11 @@ export const home = $state({
   /** theme preference: 'auto' follows daylight */
   theme: readPref('maison-theme', 'auto'),
   now: Date.now(),
+  /** the menu's pages that have something to show (set by the menu) */
+  present: [],
 });
 
-function readPref(key, fallback) {
+export function readPref(key, fallback) {
   try {
     return localStorage.getItem(key) ?? fallback;
   } catch {
@@ -65,6 +68,9 @@ export async function reloadLayout() {
 }
 
 export function note(text, tone = 'info') {
+  // The same words already on screen: once is enough (fifteen volume presses
+  // that all fail must not stack fifteen banners).
+  if (home.notes.some((n) => n.text === text && n.tone === tone)) return;
   const id = Date.now() + Math.random();
   home.notes = [...home.notes, { id, text, tone }];
   setTimeout(() => (home.notes = home.notes.filter((n) => n.id !== id)), 4500);
@@ -83,16 +89,38 @@ export function since(id, key) {
   return hub.devices[id]?.state?.[key]?.ts ?? null;
 }
 
-/** A button's or a remote's last press (#198): its `action` (an enum it only
- *  tells), with when. `null`: no button; `{ action: null }`: no press seen yet. */
+/** A button's or a remote's last press (#198, #211): the most recent of its
+ *  `press` points (the driver says which, whatever the key: Z2M `action`, Hue
+ *  `button<N>`, Dirigera `button`, Tuya `switch_mode…`), with when. `button`:
+ *  the point's label when the device has several (a Hue dimmer), else null.
+ *  `null`: no button; `{ action: null }`: no press seen yet. */
 export function lastPress(d) {
-  const point = d?.points.find((p) => p.key === 'action' && p.kind?.type === 'enum' && !p.access?.write);
-  if (!point) return null;
-  const action = value(d.id, 'action');
-  return { action: typeof action === 'string' && action ? action : null, ts: since(d.id, 'action') };
+  const points = (d?.points ?? []).filter((p) => p.semantic === 'press' && !p.access?.write);
+  if (!points.length) return null;
+  let last = { action: null, ts: null, button: null };
+  for (const p of points) {
+    const action = value(d.id, p.key);
+    if (typeof action !== 'string' || !action) continue;
+    const ts = since(d.id, p.key);
+    if (last.action == null || (ts ?? 0) > (last.ts ?? 0)) {
+      last = { action, ts, button: points.length > 1 ? (p.label ?? p.key) : null };
+    }
+  }
+  return last;
 }
 
-const PRESSES = { single: 'commun.appui.simple', double: 'commun.appui.double', triple: 'commun.appui.triple', hold: 'commun.appui.maintenu', long: 'commun.appui.maintenu', release: 'commun.appui.relache' };
+// Each gesture named by the event that ends it: a Hue press sends
+// `initial_press` then `short_release` (or `long_press`, `repeat`… then
+// `long_release`), and the chip shows the last one, so a hold ends « maintenu ».
+const PRESSES = {
+  single: 'commun.appui.simple', click: 'commun.appui.simple', short_release: 'commun.appui.simple',
+  double: 'commun.appui.double', double_click: 'commun.appui.double', double_short_release: 'commun.appui.double',
+  triple: 'commun.appui.triple',
+  hold: 'commun.appui.maintenu', long: 'commun.appui.maintenu', press: 'commun.appui.maintenu',
+  long_press: 'commun.appui.maintenu', repeat: 'commun.appui.maintenu', long_release: 'commun.appui.maintenu',
+  initial_press: 'commun.appui.appui',
+  release: 'commun.appui.relache',
+};
 /** A press in words (« simple », « double », « maintenu »); any other, as told. */
 export const pressWord = (action) => (PRESSES[action] ? t(PRESSES[action]) : action);
 
@@ -237,6 +265,10 @@ export const protectedRoom = (name) =>
  *  whether it is well (the « Parc » page). */
 export const watches = (d) => (d?.points ?? []).some((p) => p.semantic === 'alert');
 
+/** The security panels of the house, wherever they are (the dashboard, the
+ *  cameras' safety panel, their room). Hidden devices stay hidden. */
+export const alarmDevices = () => Object.values(hub.devices).filter((d) => !hidden(d.id) && deviceKind(d) === 'alarm');
+
 export function hidden(id) {
   return (home.config?.hidden ?? []).includes(id);
 }
@@ -247,15 +279,35 @@ export function quiet(id) {
   return (home.config?.quiet ?? []).includes(id);
 }
 
-/** A power strip's outlets, each its own pad: `home.json` `outlets`
- *  `{ "<id>": { "switch_1": "Écran", … } }`, in that order. */
+/** An outlet's switch: a numbered on/off point (`on_1`, `switch_2`, `state_l3`). */
+const OUTLET = /^(?:on|switch|state|outlet|relay)_l?(\d+)$/;
+const onOff = (p) => p.kind?.type === 'binary'
+  || (p.kind?.type === 'enum' && enumChoice(p.kind.values, 'on') && enumChoice(p.kind.values, 'off'));
+
+/** A power strip's outlets, each its own socket on the strip's tile. By
+ *  default, every writable numbered on/off point the device reports, when
+ *  there are two or more (a Meross MSS425's `on_1`…`on_5`), in their order,
+ *  named by their label.
+ *  `home.json` `outlets` `{ "<id>": { "on_1": "Écran", … } }` names them and
+ *  chooses which show, in that order; `{ "<id>": {} }`: a single switch.
+ *  A name the family gave on the dashboard (the device's label, `points`)
+ *  comes first. */
 export function outletsOf(id) {
   const names = home.config?.outlets?.[id];
   const d = device(id);
-  if (!names || !d) return [];
-  return Object.entries(names)
-    .filter(([key]) => d.points.some((p) => p.key === key && p.access?.write))
-    .map(([key, name]) => ({ key, name }));
+  if (!d) return [];
+  const given = d.label?.points ?? {};
+  if (names) {
+    return Object.entries(names)
+      .filter(([key]) => d.points.some((p) => p.key === key && p.access?.write))
+      .map(([key, name]) => ({ key, name: given[key] || name, fallback: name }));
+  }
+  const numbered = d.points
+    // An outlet the device has never reported is one it does not have (a double plug).
+    .filter((p) => p.access?.write && OUTLET.test(p.key) && onOff(p) && value(id, p.key) != null)
+    .map((p) => ({ key: p.key, name: given[p.key] || p.label || p.key, fallback: p.label || p.key, n: Number(OUTLET.exec(p.key)[1]) }))
+    .sort((a, b) => a.n - b.n);
+  return numbered.length >= 2 ? numbered.map(({ key, name, fallback }) => ({ key, name, fallback })) : [];
 }
 
 const LIGHTISH = /lumi|lamp|light|spot|plafon|applique|ampoule|globe|suspension|bureau|salon|cuisine|couloir|studio|véranda|veranda|entrée|chambre|toilette|combles|meuble|bulb|ceiling|desk|kitchen|hallway|bedroom|attic|fixture|lounge|éclairage|eclairage|néon|neon|\bleds?\b|veilleuse|guirlande|phare/i;
@@ -263,19 +315,37 @@ const LIGHTISH = /lumi|lamp|light|spot|plafon|applique|ampoule|globe|suspension|
 const NOT_LIGHT = /vmc|ventil|pompe|prise|chauffe|\bfan\b|pump|heater|outlet|socket/i;
 const has = (d, key, write = false) => d.points.some((p) => p.key === key && (!write || p.access?.write));
 
+/** A helper: a value Moli keeps for itself (`helpers` driver), never a plug. */
+export const isHelper = (d) => d?.manufacturer === 'Moli' && d?.model === 'Aide';
+
+/** A helper's icon, by its kind: a switch, a choice, a number or a text. */
+export function helperIcon(d) {
+  const kind = d?.points?.[0]?.kind?.type;
+  if (kind === 'binary') return 'toggle';
+  if (kind === 'enum') return 'helper-select';
+  if (kind === 'numeric') return 'helper-number';
+  return 'helper-text';
+}
+
+/** A helper that is a switch: a pad, Oui / Non. The others are chips. */
+export const isSwitchHelper = (d) => isHelper(d) && d.points?.some((p) => p.key === 'on');
+
 /** What a device is, for choosing how to show it. */
 export function deviceKind(d) {
   if (!d) return 'unknown';
+  if (isHelper(d)) return 'helper';
   if (has(d, 'progress') && has(d, 'nozzle_temperature')) return 'printer';
   // `camera` means « makes images »: a printer or a TV may too, and stays what it is.
   if (has(d, 'key', true)) return 'tv';
   if (d.camera) return 'camera';
   const known = knownDeviceKind(d);
   if (known) return known;
+  if (alarmPoint(d)) return 'alarm';
   if (has(d, 'clean') && has(d, 'battery')) return 'vacuum';
+  if (isHeatSource(d)) return 'source';
   // A heat pump, or a heating circuit (the three set points a thermostat or a valve never has together).
   if (has(d, 'compressor_active') || (has(d, 'mode', true) && has(d, 'comfort_temperature') && has(d, 'reduced_temperature'))) return 'heating';
-  if (has(d, 'target_temperature') || isValve(d)) return 'climate';
+  if (has(d, 'target_temperature') || (has(d, 'heat_setpoint') && has(d, 'cool_setpoint')) || isValve(d)) return 'climate';
   if (has(d, 'playing') && has(d, 'volume')) return 'speaker';
   if (positionPoint(d) || coverOrder(d) || has(d, 'percent_control'))
     return 'cover';
@@ -297,13 +367,17 @@ export function deviceKind(d) {
 /** Rooms with their devices sorted by kind, the layout's order first. */
 export function roomList() {
   const defs = home.config?.rooms ?? [];
-  const map = new Map(defs.map((r) => [r.name, []]));
+  // A room `/api/home` added (`added`: outside, not listed by the family)
+  // takes no place in the order: it comes with the other unlisted rooms.
+  const map = new Map(defs.filter((r) => !r.added).map((r) => [r.name, []]));
   // A fixture's bulbs and relay show inside it, not beside it.
   const inFixture = new Set(Object.values(hub.devices).filter(isFixture).flatMap((d) => d.members ?? []));
+  // A heat source's relay is driven by Moli alone: no plug to press in its room.
+  const inSource = new Set(Object.values(hub.devices).filter(isHeatSource).flatMap((d) => d.members ?? []));
   for (const d of Object.values(hub.devices)) {
-    if (hidden(d.id) || inFixture.has(d.id)) continue;
-    // A heat pump and its circuits live on the Chauffage page, not on a room's card.
-    if (deviceKind(d) === 'heating') continue;
+    if (hidden(d.id) || inFixture.has(d.id) || inSource.has(d.id)) continue;
+    // A heat pump, its circuits and a heat source live on the Chauffage page, not on a room's card.
+    if (['heating', 'source'].includes(deviceKind(d))) continue;
     const room = roomOf(d);
     if (!room) continue;
     if (!map.has(room)) map.set(room, []);
@@ -323,6 +397,8 @@ export function roomList() {
         impulses: by('impulse'),
         climates: by('climate'),
         media: by('tv', 'speaker'),
+        alarms: by('alarm'),
+        helpers: by('helper'),
         sensors: [...by('sensor', 'plant', 'camera', 'printer'), ...by('plug').filter((d) => quiet(d.id))],
         lit: by('light').filter((d) => isOn(d.id)).length,
         opened: by('cover').filter((d) => {
@@ -369,7 +445,9 @@ export async function act(point, val, label) {
       home.held = { id: body.pending, point, reason: body.reason, label };
       return 'held';
     }
-    if (!res.ok) throw new Error(body.error ?? res.statusText);
+    // Never an empty message: a relay's own error page has no `error`, and
+    // over HTTP/2 no status text either.
+    if (!res.ok) throw new Error(body.error || res.statusText || `HTTP ${res.status}`);
     setTimeout(() => {
       if (hub.pending[point] === val) delete hub.pending[point];
     }, 8000);
@@ -425,9 +503,8 @@ export async function setLook(lights, look, label) {
 }
 
 function humanError(message) {
-  if (/unreachable|injoignable|did not answer|no answer/i.test(message)) return t('commun.appareil_injoignable');
-  if (/read-only|lecture seule|cannot be set/i.test(message)) return t('commun.non_pilotable');
-  return message;
+  const e = orderError(message);
+  return e.key ? t(e.key) : e.text;
 }
 
 export function toggle(id, label, point = null) {
@@ -457,8 +534,8 @@ export async function confirmHeld(pin) {
     await held.custom(held.freshPin ? pin : undefined);
     return null;
   }
-  await decide({ id: held.id, point: held.point }, true);
-  held.onApproved?.();
+  const done = await decide({ id: held.id, point: held.point }, true, pin);
+  if (done) held.onApproved?.();
   home.held = null;
   return null;
 }
@@ -476,7 +553,9 @@ export { refreshSession };
 
 export function num(v, digits = 0) {
   if (v == null || !Number.isFinite(Number(v))) return '—';
-  return Number(v).toLocaleString(locale(), { maximumFractionDigits: digits, minimumFractionDigits: digits });
+  // -0.2 rounded to 0 digits is « -0 »: a zero has no sign.
+  const n = Number(Number(v).toFixed(digits)) || 0;
+  return n.toLocaleString(locale(), { maximumFractionDigits: digits, minimumFractionDigits: digits });
 }
 
 export function clock(ts) {

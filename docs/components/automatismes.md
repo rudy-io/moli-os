@@ -10,6 +10,11 @@ Livré le 3 oct., durci après une revue adversariale (1 critique, 5 élevés co
    (session PIN du dashboard) a validé *la version qu'il avait sous les yeux* : valider,
    allumer et lancer envoient l'**empreinte** (SHA-256 complet du graphe + mode) de ce qui est
    affiché ; si quelqu'un l'a changée entre-temps → **409**, il faut relire.
+   Exception voulue par le propriétaire : son agent d'administration, muni d'une clé
+   d'administration MCP (`moli-os admin-key new <nom>`, voir `api.md` § 4.5), peut valider et
+   allumer par l'outil `approve_automation`, au journal sous `<nom> (admin)`, la maison
+   prévenue. Jamais un automatisme dont un ordre demande le code à chaque fois : la clé ne vaut
+   pas le code de la maison.
 2. **Enregistrer n'approuve jamais et n'allume jamais.** Seule la validation le fait. Créé
    ou modifié par Moli, un agent MCP, l'API sans PIN ou un import : brouillon. Un agent ne
    peut **qu'éteindre**. Un changement de logique d'un automatisme validé le fait cesser de
@@ -59,7 +64,29 @@ Une automatisation = un **graphe** de nœuds reliés (comme n8n), stocké dans
 | | `write` | `prompt` → texte `{{texte}}` pour la suite (IA, jamais de contrôle) |
 
 Messages : `{{<appareil>/<clé>}}` = valeur actuelle (avec unité), `{{texte}}` = dernier texte
-de Moli, `{{heure}}`.
+de Moli, `{{heure}}`. Le texte écrit par un `set` sur un point qui ne fait que parler (`say`,
+`announce` : une annonce sur une seule enceinte) les prend aussi ; ailleurs un `{{` reste tel quel
+(le texte de l'IA ne devient jamais un ordre, `command` d'un assistant compris). Une valeur ainsi
+construite n'est connue qu'à l'exécution : la garde la juge comme un `toggle`.
+
+**Valeur lue dans un autre point.** Là où une automatisation attend une valeur (`value` d'un
+`set`, d'une règle `state`), elle peut la lire au moment de l'étape au lieu d'une constante :
+`{"from": "<appareil>/<clé>", "add": -0.5}` (`add` facultatif, nombres seulement). Usage
+type : une aide `number` de la maison (« Confort salon ») qui pilote une consigne ; la changer
+dans le tableau de bord change le comportement sans toucher au graphe (donc sans nouvelle
+validation). Jamais de valeur inventée : un point sans valeur, d'un appareil qui ne répond
+plus, ou pas encore relu depuis le démarrage (valeur reprise du cache), fait échouer le `set` (raison au journal) et rend la règle fausse. Le vérificateur signale
+un point introuvable, une forme illisible, un genre de valeur qui ne va pas (un nombre vers un
+interrupteur…) ; le résumé dit le nom du point, le test à blanc la valeur lue (« → 21,5
+(Confort salon) »).
+
+Garde : un automatisme validé passe la garde, donc une valeur lue ailleurs laisserait celui
+qui écrit ce point (un agent, quelqu'un sans le code) choisir ce qu'il écrit. D'où : **jamais**
+vers une serrure, un portail, l'arrêt d'une machine ou un point qui demande le code de la maison (`[[guard.code_each_time]]`) (valeur fixe obligatoire) ; vers une
+pièce protégée, seulement depuis un point protégé lui aussi (une aide rangée dans une pièce
+protégée) ; jamais depuis une valeur privée (position d'un téléphone…). Lancer à la main depuis
+le tableau de bord sans code juge un tel `set` comme une bascule (ce qui ouvre est retenu). Les seuils des déclencheurs `when_threshold`
+restent des constantes : pour comparer à un réglage, un `every` suivi d'un `if`.
 
 Modes (comme HA) : `restart` (défaut : minuteries « mouvement → lumière 5 min »), `single`,
 `queued`.
@@ -69,6 +96,22 @@ La règle `stale` (`point`, `for_s` entier de 1 à 86 400 secondes) est utilisab
 reçu, ou si le dernier remonte à au moins `for_s` secondes. Chaque nouveau relevé remet
 le délai à zéro, même si sa valeur reste identique. Pour vérifier régulièrement ce
 silence, relier un déclencheur `every` à un `if` contenant la règle `stale`.
+
+Un déclencheur `when_state` sur un appui (point de sens `press`, #211) se lit comme un
+appui, avec les mots de la pastille : « quand Bouton reçoit un appui double », « quand
+Bouton reçoit un appui » sans valeur (ou sur `initial_press`, le début d'un appui Hue) ; un
+appui long Hue (`long_release`) se dit « maintenu » ; une valeur inconnue, telle quelle. Sur
+une télécommande à plusieurs boutons, le bouton est nommé : « quand Variateur · Bouton 2
+reçoit un appui simple ». Un appui ne dure pas : un `for_s` sur un appui est signalé en
+avertissement (le déclencheur partirait après le dernier appui, pas pendant).
+
+Un relais à impulsion (portail, porte de garage : point `cycle` de sens `control`) n'a pas
+d'état : chaque impulsion que son pilote confirme est un événement (`pulsed`, #430), d'où
+qu'elle vienne (tableau de bord, automatisme, Moli). Un déclencheur `when_state` sur ce point,
+sans `to` ou avec `to: "cycle"`, part à chaque fois, sans `from` ni `for_s` (une impulsion ne
+dure pas). Le « pourquoi » du passage dit qui l'a donnée : « Portail → impulsion (Tableau de
+bord) ». Un ordre retenu, refusé ou que le relais n'a pas pris ne déclenche rien. Un
+automatisme qui relance l'impulsion qui le déclenche est arrêté comme toute boucle.
 
 ## Journal et coupure
 
@@ -91,7 +134,8 @@ lui fait perdre sa validation, la maison est prévenue (notice dans le dashboard
   après un redémarrage dans la même minute). L'heure sautée au passage à l'heure d'été ne
   tire pas (comme HA).
 - Soleil : calcul astronomique local (NOAA, ±1 min, vérifié contre un almanach) depuis
-  `[automations] latitude/longitude` ; à défaut, le dernier point `daylight` frais
+  `[automations] latitude/longitude`, dans `moli_core::sun` : les mêmes formules donnent
+  `dehors:soleil` (élévation, azimut, #258, voir [pilotes.md](pilotes.md)) ; à défaut, le dernier point `daylight` frais
   de la météo. Sans position ni mesure fraîche, les conditions jour/nuit utilisent
   la dernière observation connue, même après redémarrage avec la météo hors ligne.
   Ce repli est une estimation qui reste figée tant que la météo ne revient pas ;
@@ -107,8 +151,12 @@ lui fait perdre sa validation, la maison est prévenue (notice dans le dashboard
   Sonos, commande d'automatisme au journal) ;
   `telegram` = une commande (titre, ou nom de l'automatisme, puis le message) sur chaque
   point `notify` inscriptible, c'est-à-dire l'appareil du pilote Telegram
-  (`integrations/telegram/`), journalisée au nom de l'automatisme ; sans aucun point
-  `notify`, le message part dans la maison.
+  (`integrations/telegram/`), journalisée au nom de l'automatisme ;
+  `telephone` = la même commande sur chaque point `push` inscriptible (l'appli Moli, et
+  l'appareil du pilote Pushover, `integrations/pushover/`).
+  Un canal demandé qui ne joint personne (aucun point `notify`, aucun téléphone appairé,
+  aucune enceinte) envoie le message dans la maison, pour ne jamais le perdre ; un message
+  arrivé sur le téléphone n'y est pas affiché en plus.
 - Persistance : `data/automations.json` écrit à part, `fsync`, puis renommé ; version
   précédente en `.bak` ; un fichier abîmé est mis de côté et Moli repart sur le `.bak`.
 

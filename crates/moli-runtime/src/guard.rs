@@ -25,6 +25,9 @@ pub struct GuardPolicy {
     /// Devices where the same goes, whatever their room (a plug feeding the
     /// internet box). Ids, as in `z2m:0x…`.
     pub protected_devices: Vec<String>,
+    /// Values (`<device>/<key>`) only a person with the code writes, whatever
+    /// the room: the outlet a computer is plugged in, a freezer's.
+    pub protected_points: Vec<String>,
     pub quiet_hours: Option<QuietHours>,
     /// Treat devices with no room at all as protected (nobody can tell
     /// where they are, so nobody should act on them unattended).
@@ -32,6 +35,88 @@ pub struct GuardPolicy {
     /// Who the dashboard is: the household (no code to command), or only a
     /// person with a PIN session.
     pub dashboard: Dashboard,
+    /// Orders that want the house's code typed for them, every time, even
+    /// from an open session (disarming the alarm): only an automation a
+    /// person approved goes without.
+    pub code_each_time: Vec<CodeEachTime>,
+    /// Orders agents (the assistant, a voice, MCP, a script) may give
+    /// themselves, on a point the guard would otherwise keep for a person
+    /// (a control, a protected device): arming the alarm by voice. Protected
+    /// rooms and quiet hours still apply; written by a person, in the file.
+    pub agents_may: Vec<PointValues>,
+    /// A light switched on or off by voice, from a physical satellite, is
+    /// judged as the household's at its dashboard, not as an agent's: quiet
+    /// hours no longer hold it. Protected rooms and devices, devices without
+    /// a room (`protect_unassigned`), `dashboard = "pin"` and the code each
+    /// time keep holding it. Off by default; written by a person, in the file.
+    pub voice_lights: bool,
+}
+
+/// Orders on a point: the point, and the values concerned (none listed:
+/// every value).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointValues {
+    pub point: String,
+    #[serde(default)]
+    pub values: Vec<String>,
+}
+
+impl PointValues {
+    fn covers(&self, point: &str, value: &moli_core::Value) -> bool {
+        self.point == point
+            && (self.values.is_empty() || self.values.iter().any(|v| same_value(v, value)))
+    }
+}
+
+/// Whether a value written in the file (`"off"`, `"true"`, `"0"`) is this
+/// value, by meaning and not by spelling: `0`, `0.0` and `"0"` are one
+/// number, as a rule must not miss an order for the way it was written.
+fn same_value(written: &str, value: &moli_core::Value) -> bool {
+    use moli_core::Value;
+    let number = |n: f64| {
+        written
+            .trim()
+            .parse::<f64>()
+            .is_ok_and(|w| (w - n).abs() <= f64::EPSILON * w.abs().max(n.abs()).max(1.0))
+    };
+    match value {
+        Value::Text(t) => &**t == written,
+        Value::Bool(b) => written.trim() == if *b { "true" } else { "false" },
+        Value::Int(i) => {
+            written.trim().parse::<i64>().ok() == Some(*i) || {
+                #[allow(clippy::cast_precision_loss)]
+                let n = *i as f64;
+                number(n)
+            }
+        }
+        Value::Float(f) => number(*f),
+        Value::Null => written.trim() == "null",
+    }
+}
+
+/// One order that wants the code each time.
+pub type CodeEachTime = PointValues;
+
+impl GuardPolicy {
+    /// Whether this order wants the code typed for it.
+    #[must_use]
+    pub fn code_each_time(&self, point: &str, value: &moli_core::Value) -> bool {
+        self.code_each_time.iter().any(|r| r.covers(point, value))
+    }
+
+    /// Whether some order on this point wants the code each time, whatever
+    /// the value: what a toggle, or an order not known yet, may turn into.
+    #[must_use]
+    pub fn code_each_time_on(&self, point: &str) -> bool {
+        self.code_each_time.iter().any(|r| r.point == point)
+    }
+
+    /// Whether a person allowed agents this very order (`agents_may`).
+    #[must_use]
+    pub fn agents_may(&self, point: &str, value: &moli_core::Value) -> bool {
+        self.agents_may.iter().any(|r| r.covers(point, value))
+    }
 }
 
 /// How the dashboard is recognized as the family (`[guard] dashboard`).
@@ -78,10 +163,14 @@ pub struct GuardStatus {
     /// Protected devices the hub does not know: same silence.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unmatched_protected_devices: Vec<String>,
+    pub protected_points: Vec<String>,
     pub protect_unassigned: bool,
     pub dashboard: Dashboard,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quiet_hours: Option<QuietStatus>,
+    /// `voice_lights`: shown only when a person turned it on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub voice_lights: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -124,6 +213,19 @@ impl QuietHours {
             std::cmp::Ordering::Less => self.from <= local && local < self.to,
             std::cmp::Ordering::Greater => local >= self.from || local < self.to,
         }
+    }
+
+    /// The window, as the house reads it (`22:00 → 07:00`), when `now`
+    /// is inside it for a device in `rooms`.
+    #[must_use]
+    pub fn now_for(&self, rooms: &[&str], now: Timestamp) -> Option<String> {
+        (self.covers(rooms) && self.contains(now)).then(|| {
+            format!(
+                "{} → {}",
+                self.from.strftime("%H:%M"),
+                self.to.strftime("%H:%M")
+            )
+        })
     }
 
     fn covers(&self, rooms: &[&str]) -> bool {
@@ -207,6 +309,12 @@ impl GuardPolicy {
             .map(String::as_str)
     }
 
+    /// Whether `point` (`<device>/<key>`) is one only a person writes.
+    #[must_use]
+    pub fn protects_point(&self, point: &str) -> bool {
+        self.protected_points.iter().any(|p| p.trim() == point)
+    }
+
     #[must_use]
     pub fn status(&self, now: Timestamp) -> GuardStatus {
         GuardStatus {
@@ -214,6 +322,7 @@ impl GuardPolicy {
             unmatched_protected_rooms: Vec::new(),
             protected_devices: self.protected_devices.clone(),
             unmatched_protected_devices: Vec::new(),
+            protected_points: self.protected_points.clone(),
             protect_unassigned: self.protect_unassigned,
             dashboard: self.dashboard,
             quiet_hours: self.quiet_hours.as_ref().map(|q| QuietStatus {
@@ -223,6 +332,7 @@ impl GuardPolicy {
                 rooms: q.rooms.clone(),
                 active: q.contains(now),
             }),
+            voice_lights: self.voice_lights,
         }
     }
 }
@@ -267,9 +377,13 @@ mod tests {
         GuardPolicy {
             protected_rooms: vec!["Chambre à coucher".into(), "Petite chambre".into()],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: Some(QuietHours::parse("21:00", "07:30", "Europe/Paris", vec![]).unwrap()),
             protect_unassigned: false,
             dashboard: Dashboard::Trusted,
+            code_each_time: vec![],
+            agents_may: vec![],
+            voice_lights: false,
         }
     }
 
@@ -323,9 +437,13 @@ mod tests {
         let pin = GuardPolicy {
             protected_rooms: vec![],
             protected_devices: vec![],
+            protected_points: vec![],
             quiet_hours: None,
             protect_unassigned: false,
             dashboard: Dashboard::Pin,
+            code_each_time: vec![],
+            agents_may: vec![],
+            voice_lights: false,
         };
         // No protected room, no quiet hours: a script, an agent, the command
         // line and the dashboard without a code still wait for the code.
@@ -418,11 +536,15 @@ mod tests {
         let p = GuardPolicy {
             protected_rooms: vec![],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: Some(
                 QuietHours::parse("21:00", "07:30", "Europe/Paris", vec!["Salon".into()]).unwrap(),
             ),
             protect_unassigned: false,
             dashboard: Dashboard::Trusted,
+            code_each_time: vec![],
+            agents_may: vec![],
+            voice_lights: false,
         };
         let night = at("2026-10-02T21:30:00Z");
         assert!(matches!(
@@ -478,11 +600,15 @@ mod tests {
         let quiet_salon = GuardPolicy {
             protected_rooms: vec![],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: Some(
                 QuietHours::parse("21:00", "07:30", "Europe/Paris", vec!["Salon".into()]).unwrap(),
             ),
             protect_unassigned: false,
             dashboard: Dashboard::Trusted,
+            code_each_time: vec![],
+            agents_may: vec![],
+            voice_lights: false,
         };
         assert!(quiet_salon.room_change_needs_human(&["salon"]).is_some());
         assert!(quiet_salon.room_change_needs_human(&["Grenier"]).is_none());
@@ -493,14 +619,53 @@ mod tests {
         let p = GuardPolicy {
             protected_rooms: vec![],
             protected_devices: vec![],
+            protected_points: Vec::new(),
             quiet_hours: Some(QuietHours::parse("00:00", "00:00", "Europe/Paris", vec![]).unwrap()),
             protect_unassigned: false,
             dashboard: Dashboard::Trusted,
+            code_each_time: vec![],
+            agents_may: vec![],
+            voice_lights: false,
         };
         assert!(matches!(
             p.check(&[], Origin::Mcp, at("2026-10-03T12:00:00Z")),
             Verdict::Approval(_)
         ));
+    }
+
+    #[test]
+    fn a_rule_reads_the_value_by_meaning_not_by_spelling() {
+        use moli_core::Value;
+        let p = GuardPolicy {
+            code_each_time: vec![
+                PointValues {
+                    point: "x:t/level".into(),
+                    values: vec!["0".into()],
+                },
+                PointValues {
+                    point: "x:a/mode".into(),
+                    values: vec!["off".into()],
+                },
+                PointValues {
+                    point: "x:p/state".into(),
+                    values: vec!["false".into()],
+                },
+            ],
+            ..GuardPolicy::default()
+        };
+        // One number, however it was written.
+        assert!(p.code_each_time("x:t/level", &Value::Int(0)));
+        assert!(p.code_each_time("x:t/level", &Value::Float(0.0)));
+        assert!(p.code_each_time("x:t/level", &Value::Float(-0.0)));
+        assert!(!p.code_each_time("x:t/level", &Value::Float(0.5)));
+        // Words stay words; a boolean is `true` or `false`.
+        assert!(p.code_each_time("x:a/mode", &Value::from("off")));
+        assert!(!p.code_each_time("x:a/mode", &Value::from("home")));
+        assert!(p.code_each_time("x:p/state", &Value::Bool(false)));
+        assert!(!p.code_each_time("x:p/state", &Value::Bool(true)));
+        // Whatever the value: what a toggle may become.
+        assert!(p.code_each_time_on("x:p/state"));
+        assert!(!p.code_each_time_on("x:p/other"));
     }
 
     #[test]

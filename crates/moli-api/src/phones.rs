@@ -265,6 +265,8 @@ mod tests {
 
     fn caller(via: Via, person: bool) -> Caller {
         Caller {
+            remote: false,
+            admin_agent: None,
             via,
             key: "10.0.0.30".into(),
             person: person.then(|| PersonRef {

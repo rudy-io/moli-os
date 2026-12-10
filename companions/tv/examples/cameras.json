@@ -1,0 +1,7 @@
+{
+  "bind": "127.0.0.1",
+  "port": 8794,
+  "allowedClients": ["127.0.0.1"],
+  "frigate": "http://127.0.0.1:5000",
+  "cameras": [{"id": "entrance", "label": "Entrance", "mode": "live", "source": "entrance"}]
+}

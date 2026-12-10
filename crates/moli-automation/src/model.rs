@@ -25,6 +25,12 @@ pub struct Automation {
     /// after someone else changed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_version: Option<Version>,
+    /// The house's code was typed when that version was approved. Outside
+    /// the fingerprint, and only ever set by the approval itself (never by
+    /// what is saved): it names, at start, an automation approved before a
+    /// `[[guard.code_each_time]]` rule covered one of its orders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approved_with_code: bool,
     /// Why it stopped by itself, what an import could not translate…
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -247,6 +253,10 @@ pub enum Step {
         message: String,
         #[serde(default = "home_channel")]
         channels: Vec<Channel>,
+        /// On the phone, the Moli app opens by itself (full screen, even
+        /// locked): for what cannot wait, like the alarm going off.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open_app: bool,
     },
     /// Moli writes a text (`{{texte}}` afterwards). Words only: never a
     /// decision.
@@ -370,6 +380,65 @@ pub enum Op {
     Le,
 }
 
+/// A value taken from another point when the step runs, instead of a
+/// constant: `{"from": "<device>/<key>", "add": -0.5}` (`add` is optional,
+/// numbers only). Wherever a `set` or a `state` rule expects a value, so a
+/// setting the household tunes (a target temperature…) drives the automation
+/// without editing it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FromPoint<'a> {
+    pub point: &'a str,
+    pub add: Option<f64>,
+}
+
+impl<'a> FromPoint<'a> {
+    /// `None` for a constant.
+    #[must_use]
+    pub fn of(value: &'a Json) -> Option<Self> {
+        let fields = value.as_object()?;
+        let point = fields.get("from")?.as_str()?;
+        if fields.keys().any(|k| k != "from" && k != "add") {
+            return None;
+        }
+        let add = match fields.get("add") {
+            None => None,
+            Some(n) => Some(n.as_f64()?),
+        };
+        Some(Self { point, add })
+    }
+
+    /// Looks like a reference (an object with `from`) but is not a valid one.
+    #[must_use]
+    pub fn malformed(value: &Json) -> bool {
+        value.get("from").is_some() && FromPoint::of(value).is_none()
+    }
+}
+
+/// The points whose words a `set` may build with `{{…}}`, as a message: they
+/// only speak (a speaker saying or announcing them). Anywhere else a `{{`
+/// stays as written: Moli's AI text (`{{texte}}`) never becomes an order
+/// (an assistant's `command`), and a value approved never turns into
+/// another one (`disarmed`, `unlock`) when it runs.
+pub const SPOKEN_KEYS: &[&str] = &["say", "announce"];
+
+/// A `set` whose words are built when it runs (`{{…}}` on a point that
+/// only speaks, [`SPOKEN_KEYS`]).
+#[must_use]
+pub fn templated(point: &str, value: &Json) -> bool {
+    let speaks = point
+        .rsplit_once('/')
+        .is_some_and(|(_, key)| SPOKEN_KEYS.contains(&key));
+    speaks && value.as_str().is_some_and(|s| s.contains("{{"))
+}
+
+/// What a `set` writes, when it is known before it runs: not read from a
+/// point ([`FromPoint`]), not built from `{{…}}` ([`templated`]). The guard
+/// judges an unknown value like a toggle: any value the point takes.
+#[must_use]
+pub fn known_value<'a>(point: &str, value: &'a Json) -> Option<&'a Json> {
+    (FromPoint::of(value).is_none() && !templated(point, value)).then_some(value)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DayNight {
@@ -387,6 +456,29 @@ pub fn minutes_of(at: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_point_that_speaks_builds_its_words_when_it_runs() {
+        let words = serde_json::json!("Il est {{heure}}");
+        assert!(templated("alexa:salon/announce", &words));
+        assert!(templated("alexa:salon/say", &words));
+        // Moli's AI text never becomes an assistant's order, nor a mode.
+        assert!(!templated(
+            "alexa:salon/command",
+            &serde_json::json!("{{texte}}")
+        ));
+        assert!(!templated(
+            "alarme:maison/mode",
+            &serde_json::json!("{{texte}}")
+        ));
+        assert!(!templated("alexa:salon/say", &serde_json::json!("Bonjour")));
+        // Known before it runs: a constant, or a `{{` left as written.
+        assert_eq!(known_value("alexa:salon/say", &words), None);
+        let mode = serde_json::json!("{{texte}}");
+        assert_eq!(known_value("alarme:maison/mode", &mode), Some(&mode));
+        let read = serde_json::json!({ "from": "z:1/temperature" });
+        assert_eq!(known_value("hue:2/on", &read), None);
+    }
 
     fn sample() -> Automation {
         serde_json::from_value(serde_json::json!({

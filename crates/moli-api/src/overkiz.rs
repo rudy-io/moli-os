@@ -426,9 +426,11 @@ mod tests {
         ] {
             let (mut parts, ()) = http::Request::new(()).into_parts();
             parts.extensions.insert(Caller {
+                admin_agent: None,
                 via,
                 key: "synthetic".into(),
                 person: None,
+                remote: false,
             });
             parts.extensions.insert(humans.clone());
             parts.extensions.insert(persons.clone());

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bluetooth relay for Matter pairing (modules/moli-ble): the phone connects
+     to a new Matter device and moves bytes between it and Moli. Nothing here
+     locates the phone: scanning never derives a location. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Android 12 and later. -->
+  <uses-permission
+    android:name="android.permission.BLUETOOTH_SCAN"
+    android:usesPermissionFlags="neverForLocation" />
+  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+  <!-- Android 11 and earlier (scanning also needs the location the app already asks). -->
+  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+  <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+  <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+</manifest>

@@ -26,6 +26,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::access::Verifier;
 use crate::people::{People, PersonRef, Vouched};
+use crate::remote::RemoteConfig;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Via {
@@ -40,6 +41,9 @@ pub(crate) enum Via {
     /// The Moli app on a phone, reporting with its own token: it reaches
     /// one route only (its reports), where the token is checked.
     Phone,
+    /// A vehicle's Torque app, uploading with its own token: it reaches one
+    /// route only (its uploads), where the token is checked.
+    Vehicle,
     /// Someone trying a demo house: anyone, anywhere.
     Visitor,
     /// From the Internet, a person signed in with their password.
@@ -56,6 +60,69 @@ pub(crate) struct Gate {
     /// `[server.access] known_only`: an e-mail none of the people has is a
     /// stranger's.
     pub(crate) known_only: bool,
+    /// `[server.remote]`: the declared VPNs and proxies.
+    pub(crate) remote: Arc<RemoteConfig>,
+    /// The owner's admin keys (`crate::admin_key`): none on a demo house.
+    pub(crate) admin: Option<AdminKeys>,
+}
+
+/// Where admin keys are checked: the vault (read afresh each time, so a key
+/// revoked by the CLI stops at once), and the failures counted per caller.
+#[derive(Clone)]
+pub(crate) struct AdminKeys {
+    pub(crate) hub: moli_runtime::Hub,
+    pub(crate) tries: Arc<crate::limit::Limits>,
+}
+
+/// Wrong admin keys a caller may present per ten seconds before it is
+/// refused without even a check.
+const ADMIN_TRIES: u32 = 5;
+
+/// `Authorization: Bearer <key>` on `/mcp`: the key, if any.
+fn admin_bearer<'a>(path: &str, headers: &'a HeaderMap) -> Option<&'a str> {
+    if path != "/mcp" && !path.starts_with("/mcp/") {
+        return None;
+    }
+    let value = header(headers, "authorization")?;
+    let (scheme, key) = value.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| key.trim())
+}
+
+/// `{ "error": <the house's words for `message`> }` with `status`.
+fn refusal(status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        axum::Json(serde_json::json!({ "error": moli_i18n::tr!(message) })),
+    )
+        .into_response()
+}
+
+/// Which admin key `presented` is, or why not: 401, or 429 after too many
+/// wrong ones (with the message's key).
+async fn admin_name(
+    keys: &AdminKeys,
+    caller: &Caller,
+    presented: &str,
+) -> Result<String, (StatusCode, &'static str)> {
+    if keys.tries.spent(&caller.key, "admin_key", ADMIN_TRIES) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "serveur.limite.trop_de_demandes",
+        ));
+    }
+    let hub = keys.hub.clone();
+    let stored =
+        tokio::task::spawn_blocking(move || hub.core_secrets_now(crate::admin_key::PREFIX))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+    if let Some(name) = crate::admin_key::matching(&stored, presented) {
+        return Ok(name);
+    }
+    tracing::warn!(client = caller.key, "wrong admin key");
+    keys.tries.allow(&caller.key, "admin_key", ADMIN_TRIES);
+    Err((StatusCode::UNAUTHORIZED, "serveur.admin.cle_invalide"))
 }
 
 /// What a guest may reach: the dashboard, what it reads of its rooms (the
@@ -97,6 +164,9 @@ fn public(method: &Method, path: &str) -> bool {
     (!api && (method == Method::GET || method == Method::HEAD))
         || path == "/api/session"
         || (path == "/api/invitation" && method == Method::POST)
+        // The app's Google sign-in handoff: its one-time code and secret are
+        // the proof (appli.rs).
+        || (path == "/api/phones/handoff" && method == Method::POST)
 }
 
 /// What a visitor may not change in a demo house: everything but playing
@@ -116,7 +186,12 @@ fn demo_locked(method: &Method, path: &str) -> bool {
     };
     let plays = matches!(
         path,
-        "/api/command" | "/api/ambiance" | "/api/session" | "/api/automations/check" | "/mcp"
+        "/api/command"
+            | "/api/ambiance"
+            | "/api/session"
+            | "/api/automations/check"
+            | "/mcp"
+            | "/mcp/readonly"
     ) || one("/api/approvals/", "")
         || one("/api/automations/", "/test")
         || one("/api/automations/", "/run");
@@ -130,6 +205,12 @@ pub(crate) struct Caller {
     pub(crate) key: String,
     /// The person, when Moli knows who it is (Access e-mail, password).
     pub(crate) person: Option<PersonRef>,
+    /// Came in through `[server.remote]` (a declared VPN or proxy): what
+    /// stays at home is refused ([`crate::remote::home_only`]).
+    pub(crate) remote: bool,
+    /// The owner's administration agent, by the name of its admin key
+    /// (`Authorization: Bearer` on `/mcp`, see `crate::admin_key`).
+    pub(crate) admin_agent: Option<String>,
 }
 
 impl Caller {
@@ -173,6 +254,7 @@ impl Caller {
             Via::Access { .. } => "access",
             Via::Outside => "outside",
             Via::Phone => "phone",
+            Via::Vehicle => "vehicle",
             Via::Visitor => "visitor",
             Via::Person => "person",
         }
@@ -220,20 +302,48 @@ fn is_home(ip: IpAddr) -> bool {
 }
 
 /// `access`: the e-mail of a verified Access assertion, if any.
-pub(crate) fn classify(peer: IpAddr, headers: &HeaderMap, access: Option<String>) -> Caller {
+pub(crate) fn classify(
+    peer: IpAddr,
+    headers: &HeaderMap,
+    access: Option<String>,
+    remote: &RemoteConfig,
+) -> Caller {
     // `::ffff:192.168.0.20` is the home network too.
     let mapped = peer.to_canonical();
+    // From the address alone, in every branch: no header makes a VPN device
+    // leave the `distant` column.
+    let in_vpn = !mapped.is_loopback() && remote.in_vpn(mapped);
+    // Whatever comes from a declared proxy's address comes from outside, the
+    // headers it carries (Cloudflare's included) changing nothing: a stranger
+    // until a person signs in, known by the client address the proxy added
+    // (never one the client wrote). Only a proxy on this machine may also be
+    // a local tool, the command line, which relays nothing.
+    if remote.is_proxy(mapped)
+        && (!mapped.is_loopback() || relayed(headers) || through_cloudflare(headers))
+    {
+        return Caller {
+            admin_agent: None,
+            via: Via::Outside,
+            key: RemoteConfig::client_of(mapped, headers),
+            person: None,
+            remote: true,
+        };
+    }
     if through_cloudflare(headers) {
         // The tunnel ends on this very machine: only from there are
         // Cloudflare's headers Cloudflare's. Keys never come from a header
         // a client could choose, except through the tunnel.
         return match (mapped.is_loopback(), access) {
             (true, Some(email)) => Caller {
+                remote: false,
+                admin_agent: None,
                 key: format!("access:{email}"),
                 via: Via::Access { email },
                 person: None,
             },
             (true, None) => Caller {
+                remote: false, // loopback: never a VPN address
+                admin_agent: None,
                 key: format!(
                     "cf:{}",
                     header(headers, "cf-connecting-ip")
@@ -244,6 +354,8 @@ pub(crate) fn classify(peer: IpAddr, headers: &HeaderMap, access: Option<String>
                 person: None,
             },
             (false, _) => Caller {
+                remote: in_vpn,
+                admin_agent: None,
                 key: mapped.to_string(),
                 via: Via::Outside,
                 person: None,
@@ -252,6 +364,8 @@ pub(crate) fn classify(peer: IpAddr, headers: &HeaderMap, access: Option<String>
     }
     let via = if relayed(headers) {
         Via::Outside
+    } else if in_vpn {
+        Via::Lan
     } else if mapped.is_loopback() {
         Via::Loopback
     } else if is_home(mapped) {
@@ -260,6 +374,8 @@ pub(crate) fn classify(peer: IpAddr, headers: &HeaderMap, access: Option<String>
         Via::Outside
     };
     Caller {
+        remote: in_vpn,
+        admin_agent: None,
         via,
         key: mapped.to_string(),
         person: None,
@@ -280,11 +396,38 @@ fn vouch(gate: &Gate, caller: &mut Caller) {
     }
 }
 
-/// `/api/phones/<id>/report` → the phone's id.
+/// `/api/phones/<id>/report` (and the app's update, `/app`, `/app.apk`) →
+/// the phone's id.
 fn phone_report(path: &str) -> Option<&str> {
-    let id = path.strip_prefix("/api/phones/")?.strip_suffix("/report")?;
+    let rest = path.strip_prefix("/api/phones/")?;
+    let id = ["/report", "/app", "/app.apk"]
+        .iter()
+        .find_map(|end| rest.strip_suffix(end))?;
     (!id.is_empty() && id.len() <= 16 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
         .then_some(id)
+}
+
+/// `/api/torque/<token>`: a vehicle's upload (the token is checked by the
+/// route).
+fn torque_upload(path: &str) -> bool {
+    let token_ok = |t: &str| {
+        !t.is_empty()
+            && t.len() <= 128
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    if let Some(token) = path.strip_prefix("/api/torque/") {
+        return token_ok(token);
+    }
+    // The car's own screen: `/api/car/<token>/dashboard`, `/api/car/<token>/action/<id>`.
+    path.strip_prefix("/api/car/")
+        .is_some_and(|rest| match rest.split_once('/') {
+            Some((token, "dashboard")) => token_ok(token),
+            Some((token, tail)) => {
+                token_ok(token) && tail.strip_prefix("action/").is_some_and(token_ok)
+            }
+            None => false,
+        })
 }
 
 /// Middleware: identifies the caller and leaves it in the request.
@@ -306,7 +449,7 @@ pub(crate) async fn identify(
         },
         _ => None,
     };
-    let mut caller = classify(peer, request.headers(), email);
+    let mut caller = classify(peer, request.headers(), email, &gate.remote);
     // The person Access vouched for, or a stranger if no longer of the house.
     vouch(&gate, &mut caller);
     // A phone's report carries its own token (checked by the route): the
@@ -318,10 +461,19 @@ pub(crate) async fn identify(
             .contains_key(axum::http::header::AUTHORIZATION)
     {
         caller = Caller {
+            remote: caller.remote,
+            admin_agent: None,
             key: format!("phone:{id}"),
             via: Via::Phone,
             person: None,
         };
+    }
+    // A vehicle's upload carries its own token in its address (Torque
+    // cannot send a header): the one other way in from outside.
+    if caller.via == Via::Outside && torque_upload(request.uri().path()) {
+        // Keep the peer's identity for invalid-token throttling. The route
+        // checks the token before spending a vehicle's own budget.
+        caller.via = Via::Vehicle;
     }
     // Who it is, when Access named nobody: the person signed in on this
     // browser (from anywhere: a phone moves).
@@ -361,6 +513,15 @@ pub(crate) async fn identify(
             caller.via = Via::Visitor;
         }
     }
+    // What stays at home is refused to whoever came in from outside (I4).
+    if caller.remote && crate::remote::home_only(request.uri().path()) {
+        tracing::warn!(client = caller.key, path = %request.uri().path(), "remote refused");
+        return (
+            StatusCode::FORBIDDEN,
+            axum::Json(serde_json::json!({ "error": moli_i18n::tr!("serveur.acces.a_la_maison") })),
+        )
+            .into_response();
+    }
     // Strangers get nothing: not a reading, not a PIN attempt. Moli is the
     // home network's, and Cloudflare Access's for the people it lets in.
     if caller.via == Via::Outside && !public(request.method(), request.uri().path()) {
@@ -370,6 +531,16 @@ pub(crate) async fn identify(
             axum::Json(serde_json::json!({ "error": moli_i18n::tr!("serveur.acces.refuse") })),
         )
             .into_response();
+    }
+    // The owner's administration agent: its key raises a caller already let
+    // in, never opens the door. A demo house has none (`gate.admin`).
+    if let Some(keys) = &gate.admin
+        && let Some(presented) = admin_bearer(request.uri().path(), request.headers())
+    {
+        match admin_name(keys, &caller, presented).await {
+            Ok(name) => caller.admin_agent = Some(name),
+            Err((status, message)) => return refusal(status, message),
+        }
     }
     request.extensions_mut().insert(caller);
     next.run(request).await
@@ -435,6 +606,7 @@ mod tests {
             (Method::DELETE, "/api/assistant/rules/3"),
             (Method::PUT, "/api/session/pin"),
             (Method::PUT, "/api/energy/price"),
+            (Method::PUT, "/api/energy/prices"),
             (Method::POST, "/api/session/setup"),
             (Method::POST, "/api/machines/pc/remote"),
             (Method::POST, "/api/automations/soir/run/again"),
@@ -446,29 +618,55 @@ mod tests {
 
     #[test]
     fn the_home_network_is_the_household() {
-        let lan = classify("192.168.0.20".parse().unwrap(), &HeaderMap::new(), None);
+        let lan = classify(
+            "192.168.0.20".parse().unwrap(),
+            &HeaderMap::new(),
+            None,
+            &RemoteConfig::default(),
+        );
         assert_eq!(lan.via, Via::Lan);
         assert_eq!(lan.key, "192.168.0.20");
         assert!(lan.is_household() && !lan.is_local_machine());
-        let local = classify("127.0.0.1".parse().unwrap(), &HeaderMap::new(), None);
+        let local = classify(
+            "127.0.0.1".parse().unwrap(),
+            &HeaderMap::new(),
+            None,
+            &RemoteConfig::default(),
+        );
         assert!(local.is_local_machine());
         let mapped = classify(
             "::ffff:192.168.0.20".parse().unwrap(),
             &HeaderMap::new(),
             None,
+            &RemoteConfig::default(),
         );
         assert_eq!(mapped.via, Via::Lan);
         assert_eq!(mapped.key, "192.168.0.20");
-        let ula = classify("fd00::1".parse().unwrap(), &HeaderMap::new(), None);
+        let ula = classify(
+            "fd00::1".parse().unwrap(),
+            &HeaderMap::new(),
+            None,
+            &RemoteConfig::default(),
+        );
         assert_eq!(ula.via, Via::Lan);
-        let public = classify("8.8.8.8".parse().unwrap(), &HeaderMap::new(), None);
+        let public = classify(
+            "8.8.8.8".parse().unwrap(),
+            &HeaderMap::new(),
+            None,
+            &RemoteConfig::default(),
+        );
         assert_eq!(public.via, Via::Outside);
         assert!(!public.is_household());
         // A proxy on this machine would make everyone local: relayed is a stranger.
         for relay in ["x-forwarded-for", "forwarded", "tailscale-user-login"] {
             let mut headers = HeaderMap::new();
             headers.insert(relay, "100.64.0.7".parse().unwrap());
-            let relayed = classify("127.0.0.1".parse().unwrap(), &headers, None);
+            let relayed = classify(
+                "127.0.0.1".parse().unwrap(),
+                &headers,
+                None,
+                &RemoteConfig::default(),
+            );
             assert_eq!(relayed.via, Via::Outside, "{relay}");
             assert!(!relayed.is_household() && !relayed.is_local_machine());
         }
@@ -488,7 +686,12 @@ mod tests {
             ] {
                 let mut headers = HeaderMap::new();
                 headers.insert(relay, "203.0.113.9".parse().unwrap());
-                let relayed = classify(peer.parse().unwrap(), &headers, None);
+                let relayed = classify(
+                    peer.parse().unwrap(),
+                    &headers,
+                    None,
+                    &RemoteConfig::default(),
+                );
                 assert_eq!(relayed.via, Via::Outside, "{peer} {relay}");
                 assert!(!relayed.is_household(), "{peer} {relay}");
             }
@@ -503,6 +706,16 @@ mod tests {
         );
         assert_eq!(phone_report("/api/phones/../devices/report"), None);
         assert_eq!(phone_report("/api/phones/p1/report/x"), None);
+        assert!(torque_upload("/api/torque/abc-DEF_123"));
+        assert!(!torque_upload("/api/torque/"));
+        assert!(!torque_upload("/api/torque/a/b"));
+        assert!(!torque_upload("/api/torque/../devices"));
+        assert!(!torque_upload("/api/torques/abc"));
+        assert!(torque_upload("/api/car/abc/dashboard"));
+        assert!(torque_upload("/api/car/abc/action/warm"));
+        assert!(!torque_upload("/api/car/abc/devices"));
+        assert!(!torque_upload("/api/car/abc/action/../x"));
+        assert!(!torque_upload("/api/car/abc"));
         assert_eq!(phone_report("/api/devices"), None);
     }
 
@@ -554,6 +767,7 @@ mod tests {
             "192.168.0.30".parse().unwrap(),
             &cf,
             Some("moi@example.org".into()),
+            &RemoteConfig::default(),
         );
         assert_eq!(
             posing.via,
@@ -571,7 +785,12 @@ mod tests {
         // The tunnel ends on this machine: without proof, a stranger, and
         // never the CLI.
         let cf = headers(&[("cf-ray", "8c…-CDG"), ("cf-connecting-ip", "203.0.113.7")]);
-        let stranger = classify("127.0.0.1".parse().unwrap(), &cf, None);
+        let stranger = classify(
+            "127.0.0.1".parse().unwrap(),
+            &cf,
+            None,
+            &RemoteConfig::default(),
+        );
         assert_eq!(stranger.via, Via::Outside);
         assert_eq!(stranger.key, "cf:203.0.113.7");
         assert!(!stranger.is_household() && !stranger.is_local_machine());
@@ -579,6 +798,7 @@ mod tests {
             "127.0.0.1".parse().unwrap(),
             &cf,
             Some("moi@example.org".into()),
+            &RemoteConfig::default(),
         );
         assert_eq!(
             owner.via,
@@ -589,5 +809,141 @@ mod tests {
         assert_eq!(owner.key, "access:moi@example.org");
         assert!(owner.is_household() && !owner.is_local_machine());
         assert_eq!(owner.describe(), "tableau de bord (moi@example.org)");
+    }
+
+    fn remote() -> RemoteConfig {
+        toml_like(&["10.6.0.0/24"], &["192.168.0.45"])
+    }
+
+    fn toml_like(vpn: &[&str], proxies: &[&str]) -> RemoteConfig {
+        RemoteConfig {
+            vpn: vpn
+                .iter()
+                .map(|n| crate::remote::Net::try_from((*n).to_owned()).unwrap())
+                .collect(),
+            proxies: proxies.iter().map(|p| p.parse().unwrap()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_declared_vpn_is_the_household_from_outside() {
+        let remote = remote();
+        let phone = classify(
+            "10.6.0.7".parse().unwrap(),
+            &HeaderMap::new(),
+            None,
+            &remote,
+        );
+        assert_eq!(phone.via, Via::Lan);
+        assert!(phone.is_household() && phone.remote);
+        // Nothing declared: as before, the home network, not from outside.
+        let home = classify(
+            "192.168.0.20".parse().unwrap(),
+            &HeaderMap::new(),
+            None,
+            &remote,
+        );
+        assert!(home.is_household() && !home.remote);
+        let undeclared = classify(
+            "10.6.0.7".parse().unwrap(),
+            &HeaderMap::new(),
+            None,
+            &RemoteConfig::default(),
+        );
+        assert!(undeclared.is_household() && !undeclared.remote);
+        // A VPN caller that says it was relayed is a stranger, like anyone.
+        let mut relayed = HeaderMap::new();
+        relayed.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        let posing = classify("10.6.0.7".parse().unwrap(), &relayed, None, &remote);
+        assert_eq!(posing.via, Via::Outside);
+    }
+
+    #[test]
+    fn a_declared_proxy_relays_strangers_known_by_the_hop_it_added() {
+        let remote = remote();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "192.168.0.20, 203.0.113.9".parse().unwrap(),
+        );
+        let client = classify("192.168.0.45".parse().unwrap(), &headers, None, &remote);
+        assert_eq!(client.via, Via::Outside);
+        assert_eq!(
+            client.key, "via-proxy:203.0.113.9",
+            "the hop the proxy added"
+        );
+        assert!(client.remote && !client.is_household());
+        // Two clients behind the proxy are counted apart.
+        let mut other = HeaderMap::new();
+        other.insert("x-forwarded-for", "198.51.100.4".parse().unwrap());
+        let other = classify("192.168.0.45".parse().unwrap(), &other, None, &remote);
+        assert_ne!(other.key, client.key);
+        // The same proxy, relaying nothing, is still a stranger's.
+        let silent = classify(
+            "192.168.0.45".parse().unwrap(),
+            &HeaderMap::new(),
+            None,
+            &remote,
+        );
+        assert!(silent.remote && !silent.is_household());
+        assert_eq!(silent.key, "proxy:192.168.0.45");
+        // Another address of the network relaying: a stranger, not remote.
+        let undeclared = classify("192.168.0.46".parse().unwrap(), &headers, None, &remote);
+        assert_eq!(undeclared.via, Via::Outside);
+        assert_eq!(undeclared.key, "192.168.0.46");
+    }
+
+    #[test]
+    fn nothing_a_proxy_forwards_brings_the_client_home() {
+        let remote = remote();
+        let proxy: IpAddr = "192.168.0.45".parse().unwrap();
+        for (name, value) in [
+            ("cf-ray", "x"),
+            ("cf-connecting-ip", "198.51.100.4"),
+            ("forwarded", "for=198.51.100.4"),
+            ("x-real-ip", "198.51.100.4"),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            let caller = classify(proxy, &headers, None, &remote);
+            assert!(caller.remote && !caller.is_household(), "{name}");
+            assert_eq!(caller.via, Via::Outside, "{name}");
+            assert_eq!(caller.key, "proxy:192.168.0.45", "{name}");
+        }
+        // On this machine: the same once it relays; a local tool does not.
+        let local = RemoteConfig {
+            vpn: Vec::new(),
+            proxies: vec!["127.0.0.1".parse().unwrap()],
+        };
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("cf-ray", "x".parse().unwrap());
+        headers.insert("cf-connecting-ip", "10.0.0.1".parse().unwrap());
+        let caller = classify(loopback, &headers, None, &local);
+        assert!(caller.remote && caller.via == Via::Outside);
+        assert_eq!(caller.key, "proxy:127.0.0.1", "never the client's own key");
+        let tool = classify(loopback, &HeaderMap::new(), None, &local);
+        assert_eq!(tool.via, Via::Loopback);
+    }
+
+    #[test]
+    fn nothing_a_vpn_device_sends_takes_it_out_of_the_remote_column() {
+        let remote = remote();
+        let device: IpAddr = "10.6.0.7".parse().unwrap();
+        for (name, value) in [
+            ("x-forwarded-for", "203.0.113.9"),
+            ("forwarded", "for=203.0.113.9"),
+            ("x-real-ip", "203.0.113.9"),
+            ("cf-ray", "x"),
+            ("cf-connecting-ip", "203.0.113.9"),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            let caller = classify(device, &headers, None, &remote);
+            assert!(caller.remote, "{name}");
+            assert!(!caller.is_household(), "{name}");
+        }
+        let plain = classify(device, &HeaderMap::new(), None, &remote);
+        assert!(plain.remote && plain.is_household());
     }
 }

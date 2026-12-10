@@ -1,0 +1,46 @@
+name: auto
+on:
+  push:
+    branches: [main]
+    paths: ['companions/auto/**', 'locales/*/auto.json', '.github/workflows/auto.yml']
+  pull_request:
+    paths: ['companions/auto/**', 'locales/*/auto.json', '.github/workflows/auto.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: companions/auto
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: 8.10.2
+          cache-disabled: true
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test && npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run test:ui
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"'
+      - run: gradle --no-daemon -p android testDebugUnitTest assembleDebug lintDebug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: moli-auto-debug
+          path: |
+            companions/auto/android/app/build/outputs/apk/debug/app-debug.apk
+            companions/auto/android/app/build/reports/lint-results-debug.html
+            companions/auto/android/app/build/reports/tests/testDebugUnitTest/
+            companions/auto/.artifacts/auto-demo-*.png
+          if-no-files-found: error
+          include-hidden-files: true # Only the explicitly listed synthetic screenshots and build reports.
+          retention-days: 7

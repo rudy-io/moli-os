@@ -7,6 +7,7 @@
   import LightTile from '../ui/LightTile.svelte';
   import SpeakerCard from '../ui/SpeakerCard.svelte';
   import AmbiancePicker from '../ui/AmbiancePicker.svelte';
+  import { appLabel as tvAppLabel, listedApps, appName as tvAppName } from '../lib/tv.js';
 
   const s = $derived(home.config?.salon ?? {});
   const tv = $derived(s.tv);
@@ -35,22 +36,26 @@
   }
   const app = $derived(value(tv, 'app'));
 
-  const APPS = {
-    'com.netflix.ninja': 'Netflix',
-    'com.google.android.youtube.tv': 'YouTube',
-    'org.jellyfin.androidtv': 'Jellyfin',
-    'com.disney.disneyplus': 'Disney+',
-    'com.amazon.amazonvideo.livingroom': 'Prime Video',
-    'com.limelight': 'Moonlight',
-    'org.droidtv.playtv': 'salon.app.chaines',
-    'com.google.android.tvlauncher': 'salon.app.accueil',
-    'com.google.android.apps.tv.launcherx': 'salon.app.accueil',
-  };
-  // The brands keep their name; the other apps are words (keys, translated when shown).
-  const appLabel = (pkg) => (APPS[pkg]?.startsWith('salon.') ? t(APPS[pkg]) : APPS[pkg]);
+  // The brands keep their name; the other apps are words (lib/tv.js).
+  const appLabel = (pkg) => tvAppLabel(pkg, t);
   // The ones to open from here (the TV's own remote does the rest).
   const LAUNCH = ['com.netflix.ninja', 'com.google.android.youtube.tv', 'com.disney.disneyplus', 'com.amazon.amazonvideo.livingroom', 'com.limelight', 'org.droidtv.playtv'];
-  const appName = $derived(app ? (appLabel(app) ?? t('salon.une_application')) : null);
+  /** The apps a device lists itself, else the Android ones (lib/tv.js). */
+  const listed = $derived(listedApps(value(tv, 'apps')));
+  const appName = $derived(tvAppName(app, listed, t));
+  // Brands: their own names, the same in every language.
+  const FAVOURITES = ['Netflix', 'YouTube', 'Disney+', 'Prime Video', 'CANAL+', 'TV', 'Molotov'];
+  const picked = $derived.by(() => {
+    if (!listed) return LAUNCH.map((pkg) => ({ id: pkg, name: appLabel(pkg) }));
+    const named = (want) => listed.find((a) => a.name.toLowerCase() === want.toLowerCase());
+    const found = FAVOURITES.map(named).filter(Boolean);
+    return found.length ? found : listed.slice(0, 6);
+  });
+  // Favourites first, but every app the TV lists is one click away (Molotov…
+  // on a Google TV, none of the hardcoded packages may be installed).
+  let showAll = $state(false);
+  const launch = $derived(showAll && listed ? listed : picked);
+  const canShowAll = $derived(!!listed && listed.length > picked.length);
 
   // What plays, as Cast tells it (title, picture, progress).
   const title = $derived(value(tv, 'media_title'));
@@ -75,9 +80,9 @@
   };
   const playing = $derived(state === 'playing' || state === 'buffering');
   let busy = $state(null);
-  async function open(pkg) {
+  async function open(pkg, name) {
     busy = pkg;
-    await act(`${tv}/app`, pkg, t('salon.ouvrir', { app: appLabel(pkg) ?? t('salon.l_appli') }));
+    await act(`${tv}/app`, pkg, t('salon.ouvrir', { app: name ?? appLabel(pkg) ?? t('salon.l_appli') }));
     busy = null;
   }
   function playPause() {
@@ -120,10 +125,15 @@
           </p>
         {/if}
         <div class="apps" role="group" aria-label={t('salon.ouvrir_une_appli')}>
-          {#each LAUNCH as pkg (pkg)}
-            <button class:on={app === pkg} disabled={!tvOn || busy != null} onclick={() => open(pkg)}>{appLabel(pkg)}</button>
+          {#each launch as a (a.id)}
+            <button class:on={app === a.id} disabled={!tvOn || busy != null} onclick={() => open(a.id, a.name)}>{a.name}</button>
           {/each}
         </div>
+        {#if canShowAll}
+          <button class="more-apps" aria-expanded={showAll} onclick={() => (showAll = !showAll)}>
+            {showAll ? t('salon.voir_moins') : t('salon.voir_toutes_les_applis')}
+          </button>
+        {/if}
       </section>
 
       {#if tvScreen}
@@ -341,6 +351,18 @@
   .apps button:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+
+  .more-apps {
+    margin-top: 10px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--cool);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 650;
+    cursor: pointer;
   }
 
   @media (max-width: 560px) {

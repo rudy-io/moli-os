@@ -465,6 +465,24 @@ test('system always exposes the gateway management route after every Airzone dri
   assert.match(render(System).body,/href="#\/airzone\/installation"/);
 });
 
+test('without an Airzone driver, system keeps one small link to the gateways instead of the full block',async()=>{
+  const System=(await vite.ssrLoadModule('/src/maison/pages/Systeme.svelte')).default;
+  const html=render(System).body;
+  assert.match(text(html),/Une climatisation Airzone \? Ajouter sa passerelle/);
+  assert.match(html,/href="#\/airzone\/installation"/);
+  assert.doesNotMatch(text(html),/API locale/);
+  assert.doesNotMatch(html,/href="#\/somfy"/);
+});
+
+test('with Airzone and TaHoma drivers, system shows the full Airzone block and the TaHoma entry',async()=>{
+  const System=(await vite.ssrLoadModule('/src/maison/pages/Systeme.svelte')).default;
+  hub.drivers=[driver('native-a'),{...driver('box','overkiz'),integration:'overkiz'}];
+  const html=render(System).body;
+  assert.match(text(html),/API locale/);
+  assert.match(html,/href="#\/airzone\/add"/);
+  assert.match(html,/href="#\/somfy"/);
+});
+
 test('gateway cards distinguish pause from offline and show actual writable configuration',async()=>{
   const Card=(await vite.ssrLoadModule('/src/maison/ui/AirzoneGatewayCard.svelte')).default;
   const gateway={instance:'airzone-old',host:'172.31.1.1',port:3000,enabled:false,source:'configuration',read_only:false,running:false};

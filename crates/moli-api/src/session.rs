@@ -648,6 +648,8 @@ mod tests {
     /// A device of the home network.
     fn lan(ip: &str) -> Caller {
         Caller {
+            remote: false,
+            admin_agent: None,
             via: Via::Lan,
             key: ip.to_owned(),
             person: None,
@@ -657,6 +659,8 @@ mod tests {
     /// Someone on the Internet: a password, an invitation.
     fn internet(key: &str) -> Caller {
         Caller {
+            remote: false,
+            admin_agent: None,
             via: Via::Outside,
             key: key.to_owned(),
             person: None,
@@ -771,6 +775,8 @@ mod tests {
             Err(LoginError::Locked)
         );
         let person = Caller {
+            remote: false,
+            admin_agent: None,
             via: Via::Person,
             ..internet("person:sam")
         };

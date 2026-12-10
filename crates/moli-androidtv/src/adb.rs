@@ -16,8 +16,10 @@ use num_traits::{One as _, Zero as _};
 use ring::rand::{SecureRandom as _, SystemRandom};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
+use tokio::sync::oneshot;
+use tokio::time::Instant;
 
-use crate::cast::Playing;
+use crate::{cast::Playing, remote};
 
 pub const PORT: u16 = 5555;
 const CNXN: u32 = u32::from_le_bytes(*b"CNXN");
@@ -314,14 +316,24 @@ impl<S> std::fmt::Debug for Adb<S> {
     }
 }
 
+#[cfg(test)]
+impl<S> Adb<S> {
+    /// An ADB connection over a stream, without the handshake: a test's TV.
+    pub(crate) fn over(stream: S) -> Self {
+        Self { stream, next_id: 1 }
+    }
+}
+
 impl Adb<TcpStream> {
     /// Connects and authenticates; `asking` is called when the TV shows its
-    /// question (then the answer is awaited for [`ASKING`]).
+    /// question (then the answer is awaited for [`ASKING`]). Without it the
+    /// key is only tried: a TV that does not know it is left alone, nothing
+    /// shows on its screen.
     pub async fn connect(
         host: &str,
         key: &Key,
         name: &str,
-        asking: impl FnOnce(),
+        asking: Option<impl FnOnce()>,
     ) -> anyhow::Result<(Self, Auth)> {
         let tcp = tokio::time::timeout(ANSWER, TcpStream::connect((host, PORT)))
             .await
@@ -336,11 +348,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Adb<S> {
         mut stream: S,
         key: &Key,
         name: &str,
-        asking: impl FnOnce(),
+        asking: Option<impl FnOnce()>,
     ) -> anyhow::Result<(Self, Auth)> {
         send(&mut stream, CNXN, VERSION, MAX_DATA, b"host::\0").await?;
         let mut signed = false;
-        let mut asking = Some(asking);
+        let quiet = asking.is_none();
+        let mut asking = asking;
         let mut wait = ANSWER;
         loop {
             let m = tokio::time::timeout(wait, read(&mut stream))
@@ -348,7 +361,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Adb<S> {
                 .context("adb: the TV did not answer (or no one allowed Moli on it)")??;
             match (m.command, m.arg0) {
                 (CNXN, _) => {
-                    let auth = if asking.is_none() {
+                    let auth = if asking.is_none() && !quiet {
                         Auth::Allowed
                     } else {
                         Auth::Known
@@ -366,7 +379,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Adb<S> {
                 }
                 (AUTH, AUTH_TOKEN) => {
                     let Some(asking) = asking.take() else {
-                        bail!("adb: the TV refused Moli's key");
+                        bail!("adb: the TV does not know Moli's key");
                     };
                     send(
                         &mut stream,
@@ -434,6 +447,162 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Adb<S> {
 /// The command that says what plays: the media sessions, then the TV's
 /// clock (positions are told at a moment of that clock).
 pub const MEDIA: &str = "dumpsys media_session; echo; cat /proc/uptime";
+/// The enabled apps a person installed, then all the enabled packages (the
+/// separator lets [`packages`] add the known apps the maker installed as
+/// system apps: YouTube and Prime Video usually are). A disabled app is
+/// still listed by `pm` without `-e`, but cannot be opened: leave it out.
+pub const APPS: &str = "pm list packages -3 -e; echo MOLI_APPS_ALL; pm list packages -e";
+
+/// An app to open on the ADB connection, and who waits for the answer.
+pub struct Command {
+    pub package: String,
+    /// When the hub stops waiting: a little before its own deadline, so the
+    /// answer still reaches it. Past it, the order is not opened at all.
+    pub deadline: Instant,
+    pub answer: oneshot::Sender<anyhow::Result<()>>,
+}
+
+impl Command {
+    /// Whether the hub still wants this app opened: no one has given up on the
+    /// answer, and the deadline has not passed. Checked before every shell
+    /// command: an order left in the queue must never open an app once Moli
+    /// has told someone it could not.
+    #[must_use]
+    pub fn wanted(&self, now: Instant) -> bool {
+        !self.answer.is_closed() && now < self.deadline
+    }
+}
+
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Command")
+            .field("package", &self.package)
+            .field("deadline", &self.deadline)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Only an Android package goes to a shell: no space, no quote, no `;` and
+/// no option that could turn a name into another command.
+#[must_use]
+pub fn valid_package(package: &str) -> bool {
+    !package.is_empty()
+        && !package.starts_with('-')
+        && package.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        })
+}
+
+/// The shell commands that open a package: Android TV's Leanback launcher
+/// first, the plain launcher when the app has no Leanback activity.
+#[must_use]
+pub fn launch(package: &str) -> Option<(String, String)> {
+    valid_package(package).then(|| {
+        (
+            format!("am start -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p {package}"),
+            format!("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p {package}"),
+        )
+    })
+}
+
+/// Ask Android for the activity a package opens with `MAIN`. No category is
+/// given: a launcher activity matches that filter too, and some TV apps
+/// declare `MAIN` without any launcher category.
+#[must_use]
+pub fn resolve(package: &str) -> Option<String> {
+    valid_package(package).then(|| {
+        format!("cmd package resolve-activity --brief -a android.intent.action.MAIN {package}")
+    })
+}
+
+/// An activity name after a `/`: fully qualified, or relative with a leading
+/// dot. No shell metacharacter is ever passed to `am start -n`.
+#[must_use]
+pub fn valid_activity(activity: &str) -> bool {
+    let activity = activity.strip_prefix('.').unwrap_or(activity);
+    !activity.is_empty()
+        && !activity.starts_with('-')
+        && activity
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+}
+
+/// The `package/activity` component in `resolve-activity`'s answer: a brief
+/// answer says it on one line, a full answer in `ActivityInfo`'s `name` and
+/// `packageName` fields.
+#[must_use]
+pub fn component(out: &str) -> Option<String> {
+    let mut package = None;
+    let mut activity = None;
+    for line in out.lines().map(str::trim) {
+        if let Some((p, a)) = line.split_once('/')
+            && valid_package(p)
+            && valid_activity(a)
+        {
+            return Some(format!("{p}/{a}"));
+        }
+        if let Some(p) = line.strip_prefix("packageName=")
+            && valid_package(p)
+        {
+            package = Some(p.to_owned());
+        }
+        if let Some(a) = line.strip_prefix("name=")
+            && valid_activity(a)
+        {
+            activity = Some(a.to_owned());
+        }
+    }
+    match (package, activity) {
+        (Some(p), Some(a)) => Some(format!("{p}/{a}")),
+        _ => None,
+    }
+}
+
+/// The command that opens an explicit component, for apps whose launcher
+/// intent Android cannot resolve.
+#[must_use]
+pub fn start(component: &str) -> Option<String> {
+    let (package, activity) = component.split_once('/')?;
+    (valid_package(package) && valid_activity(activity)).then(|| format!("am start -n {component}"))
+}
+
+/// Whether `am start` said it opened the activity (an app that is not
+/// installed, or has no such activity, says `Error type 3`).
+#[must_use]
+pub fn launched(out: &str) -> bool {
+    !["Error", "error", "Exception"]
+        .iter()
+        .any(|w| out.contains(w))
+}
+
+/// The packages in [`APPS`]' output: every third-party app, plus the known
+/// streaming apps the maker installed as system apps. Once each, sorted.
+#[must_use]
+pub fn packages(out: &str) -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
+    let mut all = false;
+    for line in out.lines() {
+        let line = line.trim();
+        if line == "MOLI_APPS_ALL" {
+            all = true;
+            continue;
+        }
+        let Some(package) = line.strip_prefix("package:") else {
+            continue;
+        };
+        if !valid_package(package) || (all && !remote::is_known_package(package)) {
+            continue;
+        }
+        if !list.iter().any(|p| p == package) {
+            list.push(package.to_owned());
+        }
+    }
+    list.sort();
+    list
+}
 
 /// What plays, from [`MEDIA`]'s output: the session playing (or paused,
 /// or the last one with something to show), its position brought to now.
@@ -546,6 +715,93 @@ mod tests {
     use super::*;
 
     #[test]
+    fn packages_are_read_once_each_and_only_a_package_goes_to_the_shell() {
+        // First section: a person's apps. Second: all packages, where only
+        // the known streaming apps count (a maker's system apps).
+        let out = "package:tv.molotov.app\npackage:org.example.playtv\r\n\
+                   package:tv.molotov.app\njargon:ignored\n  package:org.example.some_app  \n\
+                   MOLI_APPS_ALL\n\
+                   package:android\npackage:com.android.settings\n\
+                   package:com.google.android.youtube\n\
+                   package:com.amazon.avod.thirdpartyclient\n\
+                   package:tv.molotov.app\n";
+        assert_eq!(
+            packages(out),
+            [
+                "com.amazon.avod.thirdpartyclient",
+                "com.google.android.youtube",
+                "org.example.playtv",
+                "org.example.some_app",
+                "tv.molotov.app"
+            ]
+        );
+        assert!(valid_package("tv.molotov.app"));
+        for bad in [
+            "",
+            "-p com.x",
+            "com.x; echo hi",
+            "com..x",
+            "com.x y",
+            "com.x$(id)",
+            "com.x\ny",
+        ] {
+            assert!(!valid_package(bad), "{bad:?}");
+            assert!(launch(bad).is_none(), "{bad:?}");
+        }
+        let (leanback, plain) = launch("tv.molotov.app").unwrap();
+        assert!(leanback.contains("LEANBACK_LAUNCHER"), "{leanback}");
+        assert!(plain.contains("category.LAUNCHER"), "{plain}");
+        assert!(leanback.contains("-p tv.molotov.app"), "{leanback}");
+        assert!(launched(
+            "Starting: Intent { act=android.intent.action.MAIN }"
+        ));
+        assert!(!launched("Error type 3: Unable to find explicit activity"));
+        assert!(!launched("java.lang.SecurityException: nope"));
+    }
+
+    #[test]
+    fn an_app_opens_by_the_activity_android_found() {
+        let ask = resolve("org.example.player").unwrap();
+        assert_eq!(
+            ask,
+            "cmd package resolve-activity --brief -a android.intent.action.MAIN org.example.player"
+        );
+        assert!(resolve("com.x; id").is_none());
+
+        // `resolve-activity --brief`, on two Android versions.
+        for answer in [
+            "org.example.player/org.example.player.ui.MainActivity\n",
+            "priority=0 preferredOrder=0\nActivityInfo:\n  name=org.example.player.ui.MainActivity\n  packageName=org.example.player\n",
+        ] {
+            let component = component(answer).unwrap();
+            assert_eq!(
+                component,
+                "org.example.player/org.example.player.ui.MainActivity"
+            );
+            let start = start(&component).unwrap();
+            assert_eq!(
+                start,
+                "am start -n org.example.player/org.example.player.ui.MainActivity"
+            );
+        }
+        assert_eq!(
+            component("org.example.player/.ui.MainActivity"),
+            Some("org.example.player/.ui.MainActivity".to_owned())
+        );
+        assert_eq!(component("No activity found"), None);
+        for bad in [
+            "com.x; am start -n com.y/.A",
+            "com.x/com.y; id",
+            "com.x/com.y z",
+            "com.x/$(id)",
+            "com.x/com.y${HOME}",
+            "-p com.x/.A",
+        ] {
+            assert!(start(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn a_position_that_is_not_a_number_is_none() {
         for bad in ["inf", "NaN", "-inf", "1e400"] {
             let (_, p) =
@@ -609,7 +865,7 @@ mod tests {
             // Nothing signed comes back: the connection ends.
             assert!(read(&mut tv).await.is_err());
         });
-        let error = Adb::handshake(client, &key, "moli-os", || {})
+        let error = Adb::handshake(client, &key, "moli-os", Some(|| {}))
             .await
             .unwrap_err();
         assert!(format!("{error:#}").contains("300 bytes"), "{error:#}");
@@ -699,12 +955,30 @@ mod tests {
             assert_eq!(read(&mut tv).await.unwrap().command, CLSE);
         });
         let mut asked = false;
-        let (mut adb, auth) = Adb::handshake(client, &key, "moli-os", || asked = true)
+        let (mut adb, auth) = Adb::handshake(client, &key, "moli-os", Some(|| asked = true))
             .await
             .unwrap();
         assert!(asked);
         assert_eq!(auth, Auth::Allowed);
         assert_eq!(adb.shell("echo hi").await.unwrap(), "hi\n");
+        device.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_key_only_tried_never_puts_the_question_on_the_screen() {
+        let key = key();
+        let (client, mut tv) = tokio::io::duplex(64 * 1024);
+        let device = tokio::spawn(async move {
+            read(&mut tv).await.unwrap();
+            send(&mut tv, AUTH, AUTH_TOKEN, 0, &[1; 20]).await.unwrap();
+            assert_eq!(read(&mut tv).await.unwrap().arg0, AUTH_SIGNATURE);
+            // Unknown key: the TV would take the public one and ask.
+            send(&mut tv, AUTH, AUTH_TOKEN, 0, &[2; 20]).await.unwrap();
+            // Nothing more comes: the connection is dropped.
+            assert!(read(&mut tv).await.is_err());
+        });
+        let refused = Adb::handshake(client, &key, "moli-os", None::<fn()>).await;
+        assert!(refused.is_err());
         device.await.unwrap();
     }
 

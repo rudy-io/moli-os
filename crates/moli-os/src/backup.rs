@@ -5,7 +5,8 @@
 //!   safe while Moli runs (WAL), compact, a standalone file.
 //! - Small files are copied as they are (`secrets.enc` stays encrypted: the
 //!   master key lives in a secrets manager, never in a backup).
-//! - The house plan's images (`plan/`) go along with `plan.json`.
+//! - The house plan's images (`plan/`) go along with `plan.json`, and the
+//!   Cellier's receipt photos (`receipts/`) with `pantry.db`.
 //! - `manifest.json` says when, which version, and each file's size.
 //!
 //! Restoring is for a stopped Moli and never overwrites without `--force`.
@@ -17,13 +18,23 @@ use std::path::Path;
 use anyhow::{Context as _, bail};
 
 /// SQLite databases: copied through SQLite itself.
-const DATABASES: [&str; 2] = ["history.db", "energy.db"];
+const DATABASES: [&str; 3] = ["history.db", "energy.db", "pantry.db"];
+/// Whether a file name is one a folder of [`FOLDERS`] keeps.
+type NameCheck = fn(&str) -> bool;
+/// Folders of images, each with the check its file names pass: only those
+/// are copied, and a manifest naming anything else is refused.
+const FOLDERS: [(&str, NameCheck); 2] = [
+    ("plan", moli_api::plan_image_name_ok),
+    ("receipts", moli_pantry::receipt_photo_name_ok),
+];
 /// Everything else worth keeping (missing ones are skipped).
-const FILES: [&str; 20] = [
+const FILES: [&str; 22] = [
     "moli.toml",
     crate::managed_airzone::FILE,
+    crate::managed_devices::FILE,
     "plan.json",
     "phones.json",
+    "vehicles.json",
     "former-emails.json",
     "secrets.enc",
     "private-state.enc",
@@ -75,20 +86,23 @@ pub fn backup(data_dir: &Path, dir: &Path) -> anyhow::Result<()> {
             .with_context(|| format!("cannot copy {name}"))?;
         files.insert(name.into(), bytes.into());
     }
-    if let Ok(entries) = std::fs::read_dir(data_dir.join("plan")) {
-        std::fs::create_dir_all(dir.join("plan"))?;
+    for (folder, name_ok) in FOLDERS {
+        let Ok(entries) = std::fs::read_dir(data_dir.join(folder)) else {
+            continue;
+        };
+        std::fs::create_dir_all(dir.join(folder))?;
         for entry in entries.filter_map(Result::ok) {
             let Some(name) = entry
                 .file_name()
                 .to_str()
-                .filter(|n| moli_api::plan_image_name_ok(n))
+                .filter(|n| name_ok(n))
                 .map(str::to_owned)
             else {
                 continue;
             };
-            let bytes = std::fs::copy(entry.path(), dir.join("plan").join(&name))
-                .with_context(|| format!("cannot copy plan/{name}"))?;
-            files.insert(format!("plan/{name}"), bytes.into());
+            let bytes = std::fs::copy(entry.path(), dir.join(folder).join(&name))
+                .with_context(|| format!("cannot copy {folder}/{name}"))?;
+            files.insert(format!("{folder}/{name}"), bytes.into());
         }
     }
     let manifest = serde_json::json!({
@@ -142,6 +156,7 @@ pub fn restore(data_dir: &Path, dir: &Path, force: bool) -> anyhow::Result<()> {
         "state.observations.json",
         "private-state.enc",
         crate::managed_airzone::FILE,
+        crate::managed_devices::FILE,
     ]
     .into_iter()
     .filter(|name| !listed.contains_key(*name) && data_dir.join(name).exists())
@@ -155,8 +170,11 @@ pub fn restore(data_dir: &Path, dir: &Path, force: bool) -> anyhow::Result<()> {
         );
     }
     std::fs::create_dir_all(data_dir)?;
-    if names.iter().any(|n| n.starts_with("plan/")) {
-        std::fs::create_dir_all(data_dir.join("plan"))?;
+    for (folder, _) in FOLDERS {
+        let prefix = format!("{folder}/");
+        if names.iter().any(|n| n.starts_with(&prefix)) {
+            std::fs::create_dir_all(data_dir.join(folder))?;
+        }
     }
     for name in &names {
         let target = data_dir.join(name);
@@ -186,9 +204,11 @@ pub fn restore(data_dir: &Path, dir: &Path, force: bool) -> anyhow::Result<()> {
 fn known_name(name: &str) -> bool {
     DATABASES.contains(&name)
         || FILES.contains(&name)
-        || name
-            .strip_prefix("plan/")
-            .is_some_and(moli_api::plan_image_name_ok)
+        || FOLDERS.iter().any(|(folder, name_ok)| {
+            name.strip_prefix(folder)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .is_some_and(name_ok)
+        })
 }
 
 #[cfg(test)]
@@ -205,6 +225,13 @@ mod tests {
             "PRAGMA journal_mode = WAL; CREATE TABLE t (v INTEGER); INSERT INTO t VALUES (42);",
         )
         .unwrap();
+        let pantry = rusqlite::Connection::open(data.join("pantry.db")).unwrap();
+        pantry
+            .execute_batch(
+                "PRAGMA journal_mode = WAL; CREATE TABLE items (text TEXT);
+                 INSERT INTO items VALUES ('couches');",
+            )
+            .unwrap();
         std::fs::write(data.join("labels.toml"), "x = 1\n").unwrap();
         let definitions = br#"{"version":1,"devices":{},"unclaimed":{}}"#;
         std::fs::write(data.join("state.devices.json"), definitions).unwrap();
@@ -233,6 +260,11 @@ mod tests {
         let back = rusqlite::Connection::open(fresh.join("history.db")).unwrap();
         let v: i64 = back.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
         assert_eq!(v, 42);
+        let cellier = rusqlite::Connection::open(fresh.join("pantry.db")).unwrap();
+        let text: String = cellier
+            .query_row("SELECT text FROM items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(text, "couches", "the pantry comes back too");
         assert_eq!(
             std::fs::read(fresh.join("state.devices.json")).unwrap(),
             definitions
@@ -274,7 +306,69 @@ mod tests {
         let other = base.join("other");
         assert!(restore(&other, &saved, false).is_err());
         assert!(!other.join("history.db").exists(), "nothing half-restored");
-        drop((db, back));
+        drop((db, back, pantry, cellier));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// The Cellier's receipts come back with their photos: the draft in
+    /// `pantry.db`, its shots in `receipts/` (a half-written one stays out).
+    #[tokio::test]
+    async fn receipt_photos_come_back_with_the_pantry() {
+        let base =
+            std::env::temp_dir().join(format!("moli-backup-receipts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (data, saved, fresh) = (base.join("data"), base.join("saved"), base.join("fresh"));
+        std::fs::create_dir_all(&data).unwrap();
+        let hub = moli_runtime::Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let pantry = moli_pantry::Pantry::open(&hub, &data).unwrap();
+        let shots = vec![vec![0xFF, 0xD8, 1], vec![0xFF, 0xD8, 2]];
+        let draft = moli_pantry::ReceiptDraft {
+            provider: "enseigne-x".into(),
+            store: "Ville-A".into(),
+            at: None,
+            total_cents: Some(250),
+            lines: Vec::new(),
+            unreadable: false,
+            items_done: Vec::new(),
+        };
+        let receipt = pantry
+            .add_receipt(
+                shots.clone(),
+                draft,
+                serde_json::json!({}),
+                "model-x".into(),
+                "Sam".into(),
+            )
+            .await
+            .unwrap();
+        let half = data
+            .join("receipts")
+            .join(format!("{}-3.jpg.tmp", receipt.id));
+        std::fs::write(&half, b"half").unwrap();
+        drop(pantry);
+
+        backup(&data, &saved).unwrap();
+        restore(&fresh, &saved, false).unwrap();
+        let back = moli_pantry::Pantry::open(&hub, &fresh).unwrap();
+        assert_eq!(back.receipt(receipt.id).await.unwrap().photos, 2);
+        for (n, shot) in shots.iter().enumerate() {
+            assert_eq!(
+                &std::fs::read(back.photo_path(receipt.id, n + 1)).unwrap(),
+                shot,
+                "shot {}",
+                n + 1
+            );
+        }
+        assert!(
+            !fresh
+                .join("receipts")
+                .join(format!("{}-3.jpg.tmp", receipt.id))
+                .exists()
+        );
+        assert!(!known_name("receipts/../moli.toml"));
+        assert!(!known_name("receipts/1-1.jpg.tmp"));
+        assert!(known_name("receipts/1-1.jpg"));
+        drop(back);
         let _ = std::fs::remove_dir_all(base);
     }
 

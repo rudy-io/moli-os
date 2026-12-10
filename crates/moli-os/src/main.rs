@@ -5,6 +5,7 @@ mod backup;
 mod catalogue;
 mod config;
 mod managed_airzone;
+mod managed_devices;
 mod timezone;
 
 use std::path::PathBuf;
@@ -51,6 +52,12 @@ enum Command {
     /// Operator tools for the encrypted secret store (values are never shown).
     #[command(subcommand)]
     Secrets(SecretsCommand),
+    /// Admin keys: the owner's administration agent on `/mcp` may approve
+    /// automations and held orders (never what wants the house's code).
+    /// None exists until one is created. Safe while moli-os runs: it reads
+    /// them afresh, a revoked key stops at once.
+    #[command(subcommand)]
+    AdminKey(AdminKeyCommand),
     /// Device profiles (declarative drivers).
     #[command(subcommand)]
     Profile(ProfileCommand),
@@ -60,6 +67,9 @@ enum Command {
     /// Energy history.
     #[command(subcommand)]
     Energy(EnergyCommand),
+    /// History of the points kept for ever (`[server] history_hourly`).
+    #[command(subcommand)]
+    History(HistoryCommand),
     /// Tuya devices.
     #[command(subcommand)]
     Tuya(TuyaCommand),
@@ -146,6 +156,16 @@ enum ZigbeeCommand {
 }
 
 #[derive(Subcommand)]
+enum HistoryCommand {
+    /// Import hourly statistics of a point kept for ever (JSON lines
+    /// `{"point", "hour" (ms), "avg", "min", "max"}` on standard input), e.g.
+    /// from Home Assistant statistics or a weather archive. Only hours
+    /// before Moli's own statistics of the point are taken; safe to run
+    /// twice, and while moli-os runs.
+    Import,
+}
+
+#[derive(Subcommand)]
 enum EnergyCommand {
     /// Import hourly history (JSON lines `{"meter", "hour" (ms), "kwh"}` on
     /// standard input), e.g. from Home Assistant statistics. Only hours
@@ -196,6 +216,17 @@ enum SecretsCommand {
     /// (never from the command line, never printed). Safe while moli-os runs;
     /// restart it afterwards (drivers read their secrets at start).
     Set { instance: String, name: String },
+}
+
+#[derive(Subcommand)]
+enum AdminKeyCommand {
+    /// Create a key named <name> (a-z, 0-9, - and _): printed once, only
+    /// its SHA-256 is kept. The agent sends `Authorization: Bearer <key>`.
+    New { name: String },
+    /// The names of the keys (never a key).
+    List,
+    /// Revoke the key named <name>.
+    Revoke { name: String },
 }
 
 #[derive(Subcommand)]
@@ -275,6 +306,7 @@ fn main() -> anyhow::Result<()> {
         }) => tuya_import(&config, &instance, devices_file, cloud, summary),
         Command::Zigbee(command) => zigbee_command(&config, command),
         Command::Energy(EnergyCommand::Import) => energy_import(&config),
+        Command::History(HistoryCommand::Import) => history_import(&config),
         Command::Energy(EnergyCommand::Demo { days }) => energy_demo(&config, days),
         Command::CheckConfig => check_config(&config),
         Command::AirzoneInspect(args) => airzone::run(&config, &args),
@@ -297,6 +329,7 @@ fn main() -> anyhow::Result<()> {
             );
             Ok(())
         }
+        Command::AdminKey(command) => admin_key_command(&config, &command),
         Command::Secrets(SecretsCommand::Set { instance, name }) => {
             // Typed at a terminal, the value would echo on screen (and end
             // up in scrollback, recordings…): demand a pipe.
@@ -336,6 +369,61 @@ fn main() -> anyhow::Result<()> {
             .build()?
             .block_on(serve(config, boot)),
     }
+}
+
+/// `moli-os admin-key …`: straight in the vault file, beside a running
+/// moli-os (which reads the keys afresh on every check).
+fn admin_key_command(config: &Config, command: &AdminKeyCommand) -> anyhow::Result<()> {
+    use moli_api::admin_key;
+    if config.server.demo {
+        bail!("a demo house has no admin key");
+    }
+    let key = master_key(&config.server.data_dir, false)?
+        .context("no master key (MOLI_MASTER_KEY[_FILE], or master.key in the data directory)")?;
+    let path = config.server.data_dir.join("secrets.enc");
+    let entry = |name: &str| {
+        format!(
+            "{}/{}{name}",
+            moli_runtime::CORE_NAMESPACE,
+            admin_key::PREFIX
+        )
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    match command {
+        AdminKeyCommand::New { name } => {
+            if !admin_key::valid_name(name) {
+                bail!("{name:?}: 1 to 40 of a-z, 0-9, - and _");
+            }
+            let secret = admin_key::generate()?;
+            let created = runtime.block_on(moli_runtime::insert_secret_if_absent(
+                &path,
+                &key,
+                &entry(name),
+                &admin_key::fingerprint(&secret),
+            ))?;
+            if !created {
+                bail!("{name}: exists already (revoke it first)");
+            }
+            println!("{secret}");
+            eprintln!(
+                "{name}: admin key created. Shown this once: give it to the agent's MCP client as the header `Authorization: Bearer <key>`."
+            );
+        }
+        AdminKeyCommand::List => {
+            let prefix = entry("");
+            for name in moli_runtime::secret_names(&path, &key, &prefix)? {
+                println!("{}", name.strip_prefix(&prefix).unwrap_or(&name));
+            }
+        }
+        AdminKeyCommand::Revoke { name } => {
+            let existed =
+                runtime.block_on(moli_runtime::forget_secret(&path, &key, &entry(name)))?;
+            println!("{name}: {}", if existed { "revoked" } else { "not found" });
+        }
+    }
+    Ok(())
 }
 
 /// The file that says a data directory is a demo's: only such a directory
@@ -395,7 +483,7 @@ fn speak_and_tell_the_time(config: &Config) {
         tracing::warn!(%language, "unknown language: Moli speaks {}", moli_i18n::FALLBACK);
     }
     tracing::info!(timezone = %config.zone.name, from = %config.zone.origin(), "the house's time zone");
-    for warning in config.zone.warnings() {
+    for warning in config.zone.warnings().into_iter().chain(config.warnings()) {
         tracing::warn!("{warning}");
     }
 }
@@ -418,9 +506,30 @@ fn open_hub(config: &Config) -> anyhow::Result<Hub> {
         secrets,
         guard: config.guard.policy()?,
         mirror: config.server.mirror,
+        mirror_except: config.server.mirror_except.clone(),
         ..HubOptions::default()
     })
     .context("cannot open the data directory (labels, journal, secrets)")
+}
+
+/// `[energy]` and the measured plugs it does not read yet (as the house's
+/// drivers last described them): a plug paired since shows at the next start.
+fn with_plugs(energy: &moli_energy::Config, config: &Config, hub: &Hub) -> moli_energy::Config {
+    let running: std::collections::HashSet<&str> =
+        config.drivers.iter().map(|d| d.id.as_str()).collect();
+    let known = hub.known_devices();
+    let devices: Vec<_> = known
+        .iter()
+        .filter(|(d, _)| running.contains(d.instance.as_str()))
+        .map(|(d, label)| (&**d, label))
+        .collect();
+    let plugs = moli_energy::plugs::meters(energy, &devices);
+    for plug in &plugs {
+        tracing::info!(meter = %plug.id, point = %plug.point, "energy: measured plug counted as an appliance");
+    }
+    let mut energy = energy.clone();
+    energy.meters.extend(plugs);
+    energy
 }
 
 async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
@@ -434,22 +543,23 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
     // History first: it must be listening before drivers publish anything.
     let (history, recorder) = start_history(&config, &hub, &cancel)?.unzip();
     // Energy too: a reading missed is energy filed in the wrong hour.
-    let (energy, metering) = match &config.energy {
-        Some(energy) => {
-            let (energy, task) = moli_energy::Energy::start(
-                &hub,
-                &config.server.data_dir.join("energy.db"),
-                energy.clone(),
-                cancel.clone(),
-            )
-            .context("cannot open the energy database")?;
-            (Some(energy), Some(task))
-        }
-        None => (None, None),
-    };
+    let (energy, metering) = start_energy(&config, &hub, &cancel, history.clone())?.unzip();
+    // Opened at start, so a broken database shows in the log at once.
+    let pantry = pantry(&config, &hub);
 
     let (mut tasks, gates) = spawn_drivers(&config, &hub, &cancel, &airzone_setup)?;
-    tasks.extend(spawn_house_drivers(&config, &hub, energy.as_ref(), &cancel));
+    let device_setup = managed_devices::Manager::start(hub.clone(), &config, cancel.clone());
+    // Where the house is, for `dehors:soleil`: the automations hold it (and
+    // follow a position chosen from the conversation); they start below.
+    let placed: Arc<std::sync::OnceLock<moli_automation::Automations>> = Arc::default();
+    tasks.extend(spawn_house_drivers(
+        &config,
+        &hub,
+        energy.as_ref(),
+        history.as_ref(),
+        &placed,
+        &cancel,
+    ));
     let (household, whereabouts) = spawn_household(&config, &hub, gates.phones.clone(), &cancel);
     tasks.push(whereabouts);
 
@@ -464,6 +574,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
     );
 
     let saver = housekeeping(&hub, &cancel);
+    let purger = pantry.as_ref().map(|p| pantry_upkeep(p, &cancel));
     let shutdown = cancel.clone();
     // Given, even empty: the house is set up (its vault is wrong); absent:
     // a new house, which may ask for its installation.
@@ -472,8 +583,10 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         .map(moli_api::UiPin::new);
     let (assistant, automations, automating) =
         start_brains(&config, &hub, energy.as_ref(), history.as_ref(), &cancel).await?;
+    let _ = placed.set(automations.clone());
     let surfaces = moli_api::Options {
         airzone_setup: Some(Arc::new(airzone_setup.clone())),
+        device_setup: Some(Arc::new(device_setup.clone())),
         allowed_hosts: config.server.allowed_hosts.clone(),
         ui_pin,
         history,
@@ -483,13 +596,19 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         assistant,
         automations: Some(automations),
         access: config.server.access.clone(),
+        remote: config.server.remote.clone(),
         demo: config.server.demo,
+        mcp_disabled_tools: config.mcp.disabled_tools()?,
+        mcp_admin_openings: config.mcp.admin.openings,
         household: Some(household),
         phones: gates.phones,
+        vehicles: gates.vehicles,
         machines: gates.machines,
         weather: weather(&config),
+        pantry,
         timezone: Some(config.zone.name.clone()),
         overkiz_cloud: overkiz_cloud(&config.drivers)?,
+        calendars: calendars(&config.drivers, &config.server.data_dir)?,
     };
     // Client addresses matter: human sessions are bound to them.
     axum::serve(
@@ -504,10 +623,14 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
     })
     .await?;
     airzone_setup.shutdown().await;
+    device_setup.shutdown().await;
     for task in tasks {
         let _ = task.await;
     }
     let _ = saver.await;
+    if let Some(purger) = purger {
+        let _ = purger.await;
+    }
     let _ = automating.await;
     if let Some(recorder) = recorder {
         let _ = recorder.await; // flushes its last batch
@@ -557,6 +680,41 @@ fn new_weather(config: &Config) -> Option<moli_weather::Weather> {
     })
 }
 
+/// The pantry, « Le Cellier »: only with a `[pantry]` section, never in the
+/// demo house. A database that cannot be opened is logged, and the house
+/// starts without it.
+fn pantry(config: &Config, hub: &Hub) -> Option<moli_pantry::Pantry> {
+    let pantry = config.pantry.as_ref().filter(|_| !config.server.demo)?;
+    moli_pantry::Pantry::open_with(hub, &config.server.data_dir, pantry)
+        .inspect_err(|e| tracing::error!(error = %e, "cannot open the pantry, started without it"))
+        .ok()
+}
+
+/// How often the pantry erases the receipt photos past their keeping time.
+const PHOTO_PURGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+/// Receipt photos are kept 90 days after their receipt is validated: erased
+/// at start, then every day, whether or not another receipt is validated.
+fn pantry_upkeep(
+    pantry: &moli_pantry::Pantry,
+    cancel: &CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    let (pantry, cancel) = (pantry.clone(), cancel.clone());
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(PHOTO_PURGE);
+        loop {
+            tokio::select! {
+                () = cancel.cancelled() => break,
+                // The first tick is immediate: the purge at start.
+                _ = tick.tick() => {}
+            }
+            if let Err(e) = pantry.purge_photos(moli_core::now_ms()).await {
+                tracing::warn!(error = %e, "cannot erase the old receipt photos");
+            }
+        }
+    })
+}
+
 /// The automations engine, and Moli (who drafts them and writes their
 /// messages).
 async fn start_brains(
@@ -584,6 +742,16 @@ async fn start_brains(
     )
     .await
     .context("cannot load the automations")?;
+    // Approved before a `[[guard.code_each_time]]` rule covered one of their
+    // orders: they still run without the code (SECURITY-MODEL.md, known
+    // limit). Named, so a person approves them again, with the code.
+    let unchecked = automations.approved_before_the_code();
+    if !unchecked.is_empty() {
+        tracing::warn!(
+            automations = %unchecked.join(", "),
+            "approved without the code an order of theirs now wants each time ([[guard.code_each_time]]): they still run without it; approve them again, with the code"
+        );
+    }
     let assistant = start_assistant(config, hub, energy, history)?;
     if let Some(moli) = &assistant {
         moli.set_automations(automations.clone());
@@ -604,11 +772,28 @@ fn check_config(config: &Config) -> anyhow::Result<()> {
         assistant.check().context("[assistant]")?;
     }
     println!("time zone: {} ({})", config.zone.name, config.zone.origin());
-    for warning in config.zone.warnings() {
+    let layout = home_layout_warnings(&config.server.data_dir.join("home.json"));
+    for warning in config
+        .zone
+        .warnings()
+        .into_iter()
+        .chain(config.warnings())
+        .chain(layout)
+    {
         println!("  ! {warning}");
     }
     println!("configuration OK ({} driver(s))", config.drivers.len());
     Ok(())
+}
+
+/// What the dashboard will leave out of `home.json` (none without the file;
+/// a file that does not parse is the dashboard's error to show).
+fn home_layout_warnings(path: &std::path::Path) -> Vec<String> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .map(|layout| moli_api::home_layout::warnings(&layout))
+        .unwrap_or_default()
 }
 
 /// The home's own assistant: always there (without `[assistant]`, with its
@@ -1012,6 +1197,48 @@ fn energy_import(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `moli-os history import`: hourly statistics from elsewhere.
+fn history_import(config: &Config) -> anyhow::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        point: String,
+        #[serde(flatten)]
+        hour: moli_history::Hour,
+    }
+    if config.server.history_days == 0 {
+        bail!("history is disabled ([server] history_days = 0)");
+    }
+    let kept = &config.server.history_hourly;
+    let mut by_point: std::collections::BTreeMap<String, Vec<moli_history::Hour>> =
+        std::collections::BTreeMap::new();
+    let mut invalid = 0usize;
+    for (n, line) in std::io::stdin().lines().enumerate() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let row: Row = serde_json::from_str(&line).with_context(|| format!("line {}", n + 1))?;
+        if kept.contains(&row.point) && row.hour.is_valid() {
+            by_point.entry(row.point).or_default().push(row.hour);
+        } else {
+            invalid += 1;
+        }
+    }
+    let store = moli_history::Store::open(&config.server.data_dir.join("history.db"))?;
+    for (point, hours) in &by_point {
+        let (inserted, skipped) = store.import_hourly(point, hours, moli_core::now_ms())?;
+        println!(
+            "{point}: {inserted} hours imported, {skipped} skipped (known, recorded live, or not over yet)"
+        );
+    }
+    if invalid > 0 {
+        println!(
+            "{invalid} invalid (a point not in [server] history_hourly, or an impossible hour)"
+        );
+    }
+    Ok(())
+}
+
 fn energy_demo(config: &Config, days: u32) -> anyhow::Result<()> {
     if !config.server.demo {
         bail!("a made-up past is for a demo house only ([server] demo = true)");
@@ -1244,7 +1471,15 @@ fn print_profile(compiled: &moli_profile::Compiled, file: Option<&moli_profile::
     }
     println!("  writes (each one is a command: guard and journal apply):");
     for w in &compiled.writes {
-        println!("  write   {:<20} GET {}", w.key, w.path);
+        match &w.call {
+            moli_profile::WriteCall::Get => {
+                println!("  write   {:<20} GET {}", w.key, w.path);
+            }
+            moli_profile::WriteCall::Meross { namespace, payload } => println!(
+                "  write   {:<20} POST (meross SET {namespace}) {}  payload {payload}",
+                w.key, w.path
+            ),
+        }
         if let Some(i) = w.refresh {
             println!("          then reads {}", compiled.requests[i].id);
         }
@@ -1296,6 +1531,29 @@ fn housekeeping(hub: &Hub, cancel: &CancellationToken) -> tokio::task::JoinHandl
     })
 }
 
+/// Subscribe to energy readings before any driver can publish them.
+fn start_energy(
+    config: &Config,
+    hub: &Hub,
+    cancel: &CancellationToken,
+    history: Option<moli_history::History>,
+) -> anyhow::Result<Option<(moli_energy::Energy, tokio::task::JoinHandle<()>)>> {
+    config
+        .energy
+        .as_ref()
+        .map(|energy| {
+            moli_energy::Energy::start_with_history(
+                hub,
+                &config.server.data_dir.join("energy.db"),
+                with_plugs(energy, config, hub),
+                cancel.clone(),
+                history,
+            )
+            .context("cannot open the energy database")
+        })
+        .transpose()
+}
+
 /// History: every change, kept `history_days` days (0 disables it).
 fn start_history(
     config: &Config,
@@ -1308,6 +1566,7 @@ fn start_history(
     let options = moli_history::Options {
         path: config.server.data_dir.join("history.db"),
         retention_days: config.server.history_days,
+        hourly: config.server.history_hourly.clone(),
     };
     let started = moli_history::History::start(hub, &options, cancel.clone())
         .context("cannot open the history database")?;
@@ -1321,39 +1580,56 @@ const KINDS: &[&str] = &[
     "z2m",
     "zigbee",
     "zwave",
+    "rfxcom2mqtt",
     "hue",
     "overkiz",
     "dirigera",
     "enedis",
+    "grdf",
+    "solcast",
     "linky-tic",
     "homeassistant",
     "igd",
+    "freebox",
     "melcloud",
     "kasa",
     "recycleapp",
+    "calendar",
     "engie",
     "tapo",
     "lifx",
+    "govee",
+    "matter",
     "voltalis",
     "shelly",
     "airzone",
     "izypower",
     "solarman",
+    "jackery",
     "vicare",
+    "synology",
+    "proxmox",
     "philips",
+    "androidtv",
+    "appletv",
     "frigate",
+    "victron",
     "bambu",
     "esphome",
     "alexa",
     "sonos",
     "airplay",
+    "cast",
     "reolink",
     "tuya",
     "tesla",
     "helpers",
+    "alarm",
     "presence",
     "telegram",
+    "pushover",
     "phones",
+    "vehicles",
     "moonraker",
     "ipp",
     "host",
@@ -1369,6 +1645,8 @@ fn spawn_house_drivers(
     config: &Config,
     hub: &Hub,
     energy: Option<&moli_energy::Energy>,
+    history: Option<&moli_history::History>,
+    placed: &Arc<std::sync::OnceLock<moli_automation::Automations>>,
     cancel: &CancellationToken,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let mut tasks = Vec::new();
@@ -1379,6 +1657,36 @@ fn spawn_house_drivers(
             Arc::new(moli_lights::Fixtures::new(
                 hub.clone(),
                 config.fixtures.clone(),
+            )),
+            cancel.clone(),
+        ));
+    }
+    // « Dehors »: the weather with `[outdoor]`, the sun wherever the house
+    // is placed (the demo house sits nowhere: no sun).
+    if config.outdoor.is_some() || !config.server.demo {
+        let place: Option<moli_outdoor::sun::Place> = (!config.server.demo).then(|| {
+            let placed = placed.clone();
+            let place: moli_outdoor::sun::Place = Arc::new(move || {
+                placed
+                    .get()
+                    .and_then(moli_automation::Automations::position)
+            });
+            place
+        });
+        tasks.push(spawn_driver(
+            hub,
+            InstanceId::from(moli_outdoor::INSTANCE),
+            Arc::new(moli_outdoor::Outdoor::new(
+                hub.clone(),
+                config.outdoor.as_ref(),
+                history.cloned(),
+                &config.zone.name,
+                place,
+                config
+                    .sun
+                    .as_ref()
+                    .map(moli_outdoor::sun::Config::facades)
+                    .unwrap_or_default(),
             )),
             cancel.clone(),
         ));
@@ -1395,6 +1703,24 @@ fn spawn_house_drivers(
                 config.rhythm.clone(),
                 zone,
             )),
+            cancel.clone(),
+        ));
+    }
+    if !config.heating.is_empty() {
+        // The schedule follows the house's clock; an unknown zone falls back to UTC.
+        let zone = jiff::tz::TimeZone::get(&config.zone.name).unwrap_or(jiff::tz::TimeZone::UTC);
+        tasks.push(spawn_driver(
+            hub,
+            InstanceId::from(moli_heating::INSTANCE),
+            Arc::new(
+                moli_heating::Heating::new(
+                    hub.clone(),
+                    config.heating.clone(),
+                    config.heating_house.clone(),
+                    zone,
+                )
+                .with_sources(config.heating_sources.clone()),
+            ),
             cancel.clone(),
         ));
     }
@@ -1454,6 +1780,7 @@ fn spawn_household(
 #[derive(Default)]
 struct Gateways {
     phones: Option<moli_phones::Gateway>,
+    vehicles: Option<moli_vehicles::Gateway>,
     machines: Option<moli_host::agents::Agents>,
 }
 
@@ -1476,6 +1803,12 @@ fn spawn_drivers(
                 let (gateway, phones_driver) = moli_phones::open(options, &config.server.data_dir)?;
                 gates.phones = Some(gateway);
                 Arc::new(phones_driver)
+            }
+            "vehicles" => {
+                let options = driver.options.clone().try_into().with_context(context)?;
+                let (gateway, vehicles) = moli_vehicles::open(options, &config.server.data_dir)?;
+                gates.vehicles = Some(gateway);
+                Arc::new(vehicles)
             }
             "host" => {
                 let options = driver.options.clone().try_into().with_context(context)?;
@@ -1521,6 +1854,9 @@ fn build_driver(
         "zwave" => Arc::new(moli_zwave::Zwave::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "rfxcom2mqtt" => Arc::new(moli_rfxcom2mqtt::Rfxcom2Mqtt::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
         "hue" => Arc::new(moli_hue::Hue::new(
             config.options.clone().try_into().with_context(context)?,
         )),
@@ -1532,13 +1868,22 @@ fn build_driver(
         "enedis" => Arc::new(moli_enedis::Enedis::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "grdf" => Arc::new(moli_grdf::Grdf::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
         "linky-tic" => Arc::new(moli_linky_tic::LinkyTic::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         "igd" => Arc::new(moli_igd::Igd::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "freebox" => Arc::new(moli_freebox::Freebox::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
         "melcloud" => Arc::new(moli_melcloud::Melcloud::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        "matter" => Arc::new(moli_matter::Matter::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         "tapo" => Arc::new(moli_tapo::Tapo::new(
@@ -1547,26 +1892,38 @@ fn build_driver(
         "lifx" => Arc::new(moli_lifx::Lifx::new(
             config.options.clone().try_into().with_context(context)?,
         )?),
+        "govee" => configured_driver(config, moli_govee::Govee::new)?,
         "voltalis" => Arc::new(moli_voltalis::Voltalis::new(
             config.options.clone().try_into().with_context(context)?,
         )),
-        "shelly" => Arc::new(moli_shelly::Shelly::new(
-            config.options.clone().try_into().with_context(context)?,
-        )),
+        "shelly" => configured_driver(config, moli_shelly::Shelly::new)?,
         "airzone" => configured_driver(config, moli_airzone::Airzone::new)?,
         "izypower" => Arc::new(moli_izypower::Izypower::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "synology" => configured_driver(config, moli_synology::Synology::new)?,
+        "solcast" => configured_driver(config, moli_solcast::Solcast::new)?,
+        "proxmox" => configured_driver(config, moli_proxmox::Proxmox::new)?,
         "vicare" => Arc::new(moli_vicare::Vicare::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         "solarman" => Arc::new(moli_solarman::Solarman::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "jackery" => Arc::new(moli_jackery::Jackery::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
         "philips" => Arc::new(moli_philips::Philips::new(
             config.options.clone().try_into().with_context(context)?,
         )),
-        "frigate" => Arc::new(moli_frigate::Frigate::new(
+        "androidtv" => Arc::new(moli_androidtv::AndroidTv::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        "appletv" => Arc::new(moli_appletv::AppleTv::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        "frigate" => configured_driver(config, moli_frigate::Frigate::new)?,
+        "victron" => Arc::new(moli_victron::Victron::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         "bambu" => Arc::new(moli_bambu::Bambu::new(
@@ -1593,6 +1950,9 @@ fn build_driver(
         "airplay" => Arc::new(moli_airplay::Airplay::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        "cast" => Arc::new(moli_cast::Cast::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
         "reolink" => Arc::new(moli_reolink::Reolink::new(
             config.options.clone().try_into().with_context(context)?,
         )),
@@ -1607,12 +1967,25 @@ fn build_driver(
             )?
             .1,
         ),
+        "vehicles" => Arc::new(
+            moli_vehicles::open(
+                config.options.clone().try_into().with_context(context)?,
+                data_dir,
+            )?
+            .1,
+        ),
         "telegram" => configured_driver(config, moli_telegram::Telegram::new)?,
+        "pushover" => configured_driver(config, moli_pushover::Pushover::new)?,
         "kasa" => configured_driver(config, moli_kasa::Kasa::new)?,
         "recycleapp" => configured_driver(config, moli_recycleapp::RecycleApp::new)?,
+        "calendar" => Arc::new(moli_calendar::Calendar::new(
+            config.options.clone().try_into().with_context(context)?,
+            data_dir,
+        )?),
         "engie" => configured_driver(config, moli_engie::Engie::new)?,
         "tesla" => configured_driver(config, moli_tesla::Tesla::new)?,
         "helpers" => configured_driver(config, moli_helpers::Helpers::new)?,
+        "alarm" => configured_driver(config, moli_alarm::AlarmDriver::new)?,
         "demo" => configured_driver(config, moli_demo::Demo::new)?,
         "profile" => Arc::new(moli_profile::ProfileDriver::new(
             config.options.clone().try_into().with_context(context)?,
@@ -1642,6 +2015,29 @@ fn overkiz_cloud(
         }
     }
     Ok(enabled)
+}
+
+/// The house's `calendar` drivers, for `/api/calendars`: each read from the
+/// same options and files as the driver itself.
+fn calendars(
+    drivers: &[DriverConfig],
+    data_dir: &std::path::Path,
+) -> anyhow::Result<Vec<(InstanceId, Arc<moli_calendar::Calendar>)>> {
+    drivers
+        .iter()
+        .filter(|d| d.enabled != Some(false) && d.kind == "calendar")
+        .map(|driver| {
+            let options = driver
+                .options
+                .clone()
+                .try_into()
+                .with_context(|| format!("driver {:?} options", driver.id))?;
+            Ok((
+                InstanceId::from(driver.id.as_str()),
+                Arc::new(moli_calendar::Calendar::new(options, data_dir)?),
+            ))
+        })
+        .collect()
 }
 
 /// Drivers with validated constructors share option decoding and error context.
@@ -1720,6 +2116,27 @@ mod tests {
         let mut invalid = driver("overkiz");
         invalid.options = toml::from_str("[cloud]\npoll_secs = 1").unwrap();
         assert!(overkiz_cloud(&[invalid]).is_err());
+    }
+
+    #[test]
+    fn the_pantry_opens_with_its_section_and_never_in_the_demo() {
+        let dir = std::env::temp_dir().join(format!("moli-pantry-main-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data_dir = toml::Value::String(dir.display().to_string());
+        let hub = Hub::new(HubOptions::default()).unwrap();
+        let config = |extra: &str| -> Config {
+            toml::from_str(&format!("[server]\ndata_dir = {data_dir}\n{extra}")).unwrap()
+        };
+        assert!(pantry(&config(""), &hub).is_none(), "no section, no pantry");
+        assert!(!dir.join("pantry.db").exists(), "nothing opened");
+        assert!(
+            pantry(&config("demo = true\n[pantry]\n"), &hub).is_none(),
+            "never in the demo house"
+        );
+        assert!(!dir.join("pantry.db").exists());
+        assert!(pantry(&config("[pantry]\n"), &hub).is_some());
+        assert!(dir.join("pantry.db").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { scriptFixture } from '../../../test-support/svelte-script-fixture.js';
-import { saveDeviceLabels, setDeviceHidden } from './device-management.js';
+import { saveDeviceLabels, setBrick, setDeviceHidden } from './device-management.js';
 
 const response = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
 
@@ -50,6 +50,16 @@ test('403 stays distinguishable even when its error response is not JSON, with n
   });
   assert.deepEqual(result, { ok: false, error: 'auth', status: 403 });
   assert.equal(count, 1);
+});
+
+test('a brick refused with the server own words keeps them, for the demo house', async () => {
+  const words = 'Réservé à la démo';
+  assert.deepEqual(await setBrick('impression', false, async () => response({ error: words }, 403)), {
+    ok: false, error: 'auth', status: 403, message: words,
+  });
+  assert.deepEqual(await setBrick('impression', false, async () => response({}, 403)), {
+    ok: false, error: 'auth', status: 403,
+  });
 });
 
 test('network failures and server refusals do not become successful metadata updates', async () => {

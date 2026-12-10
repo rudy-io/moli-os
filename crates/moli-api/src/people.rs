@@ -225,7 +225,10 @@ impl PersonRef {
             return false;
         }
         let rooms = hub.rooms_of(device);
-        !rooms.is_empty() && rooms.iter().all(|r| self.rooms.contains(r))
+        // A group with a member in no room reaches beyond the guest's rooms.
+        !rooms.is_empty()
+            && rooms.iter().all(|r| self.rooms.contains(r))
+            && !hub.unassigned_member(device)
     }
 }
 
@@ -1184,6 +1187,8 @@ mod tests {
     /// Someone on the Internet, where invitations and passwords come from.
     fn stranger(key: &str) -> Caller {
         Caller {
+            remote: false,
+            admin_agent: None,
             via: crate::caller::Via::Outside,
             key: key.to_owned(),
             person: None,

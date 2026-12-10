@@ -280,6 +280,7 @@ async fn an_approved_routine_runs_from_the_household_dashboard_without_a_code() 
     .unwrap();
     let person = Actor {
         human: true,
+        admin: false,
         author: Author::Human,
     };
     let routine: Automation = serde_json::from_value(json!({
@@ -1303,6 +1304,136 @@ async fn a_guest_reads_and_commands_its_rooms_only() {
     let _ = std::fs::remove_dir_all(&store_dir);
 }
 
+/// Groups (`grp:`): one of the guest room's lamp and a lamp in no room,
+/// and one of the guest room's lamp alone.
+struct GuestGroups;
+
+impl Driver for GuestGroups {
+    fn kind(&self) -> &'static str {
+        "fake"
+    }
+
+    fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let loose = ctx.device_id("loose");
+            let lamp = moli_core::DeviceId::from("fake:lamp");
+            for (id, members) in [
+                (loose.clone(), Vec::new()),
+                (ctx.device_id("mixed"), vec![lamp.clone(), loose.clone()]),
+                (ctx.device_id("room"), vec![lamp.clone()]),
+            ] {
+                ctx.upsert_device(Device {
+                    id: id.clone(),
+                    instance: ctx.instance().clone(),
+                    native_name: id.to_string().into(),
+                    manufacturer: None,
+                    model: None,
+                    description: None,
+                    native_room: None,
+                    members,
+                    points: vec![PointSpec {
+                        key: "state".into(),
+                        label: "State".into(),
+                        kind: Kind::Binary,
+                        access: Access {
+                            read: true,
+                            write: true,
+                        },
+                        unit: None,
+                        semantic: Semantic::OnOff,
+                    }],
+                });
+                ctx.set_state(&id, "state", Value::Bool(false));
+            }
+            ctx.ready();
+            while let Some(cmd) = ctx.next_command().await {
+                ctx.set_state(&cmd.device.id, &cmd.key, cmd.value.clone());
+                cmd.reply(Ok(()));
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A guest commands a group of its room's lamps, never one that also
+/// reaches a lamp in no room (#413).
+#[tokio::test]
+async fn a_guest_never_reaches_beyond_its_rooms_through_a_group() {
+    let house = guest_house("guest-groups", |_| {}).await;
+    let cancel = CancellationToken::new();
+    let _task = spawn_driver(
+        &house.hub,
+        InstanceId::from("grp"),
+        Arc::new(GuestGroups),
+        cancel.clone(),
+    );
+    for _ in 0..200 {
+        if house.hub.stats().drivers_running == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (addr, guest) = (&house.addr, &house.guest);
+    let (status, body) = request_with(addr, "GET", "/api/devices", None, guest).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        device_ids(&serde_json::from_str(&body).unwrap()),
+        ["fake:lamp", "grp:room"]
+    );
+    for (point, expected) in [("grp:room/state", 200), ("grp:mixed/state", 403)] {
+        let order = json!({ "point": point, "value": true });
+        let (status, body) = request_with(addr, "POST", "/api/command", Some(&order), guest).await;
+        assert_eq!(status, expected, "{point}: {body}");
+    }
+    assert_eq!(
+        house.hub.state(&"grp:loose/state".into()).unwrap().value,
+        Value::Bool(false)
+    );
+    cancel.cancel();
+    let _ = std::fs::remove_dir_all(&house.dir);
+}
+
+/// The house's own cards (home.json `cards`, #343): served bounded, and to
+/// a guest without what it does not see, never naming it.
+#[tokio::test]
+async fn a_guest_sees_a_house_card_without_what_it_cannot_see() {
+    let house = guest_house("guest-cards", |_| {}).await;
+    let card = json!({ "cards": [{
+        "id": "entree", "title": "Entrée", "icon": "gate",
+        "rows": [
+            [{ "point": "fake:lamp/state", "name": "Lampe invité" },
+             { "point": "salon:lamp/state", "name": "Lampe du salon" }],
+            [{ "device": "parti:1", "name": "Disparu" }]
+        ]
+    }]});
+    std::fs::write(house.dir.join("home.json"), card.to_string()).unwrap();
+    let (status, body) = request_with(&house.addr, "GET", "/api/home", None, &house.guest).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Lampe invité"), "{body}");
+    assert!(
+        !body.contains("Lampe du salon"),
+        "a room the guest has not: not named"
+    );
+    assert!(
+        !body.contains("Disparu"),
+        "lost or hidden: the guest cannot tell"
+    );
+    let (status, body) = request_with(&house.addr, "GET", "/api/home", None, &house.pin).await;
+    assert_eq!(status, 200, "{body}");
+    let home: Json = serde_json::from_str(&body).unwrap();
+    let rows = &home["cards"][0]["rows"];
+    assert_eq!(
+        rows[0].as_array().unwrap().len(),
+        2,
+        "the house sees it all"
+    );
+    assert_eq!(rows[1][0]["missing"], true, "a lost device: unavailable");
+    for (cancel, _) in &house.drivers {
+        cancel.cancel();
+    }
+    let _ = std::fs::remove_dir_all(&house.dir);
+}
+
 /// A live stream kept open: the connection, and what was read of it.
 struct Live {
     stream: tokio::net::TcpStream,
@@ -1348,13 +1479,21 @@ impl Live {
         }
     }
 
-    /// The next event: its name and its data.
+    /// The next event: its name and its data (pings, which carry nothing,
+    /// are skipped).
     async fn next(&mut self) -> (String, Json) {
         loop {
             let text = match std::str::from_utf8(&self.read) {
                 Ok(text) => text,
                 Err(e) => std::str::from_utf8(&self.read[..e.valid_up_to()]).unwrap(),
             };
+            if let Some(start) = text.find("event: ping\n")
+                && text.find("event: ") == Some(start)
+                && let Some(end) = text[start..].find("\n\n")
+            {
+                self.read.drain(..start + end + 2);
+                continue;
+            }
             if let Some(start) = text.find("event: ") {
                 let rest = &text[start + 7..];
                 if let Some((name, rest)) = rest.split_once('\n')
@@ -1370,6 +1509,209 @@ impl Live {
             self.more().await;
         }
     }
+}
+
+#[tokio::test]
+async fn mascot_appearance_is_persisted_and_sent_after_the_snapshot() {
+    const PATH: &str = "/api/assistant/mascot";
+    let dir = std::env::temp_dir().join(format!("moli-mascot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let prefs_file = dir.join("assistant.json");
+    std::fs::write(
+        &prefs_file,
+        br#"{"voice":"nova","style":"doux","pace":"normal"}"#,
+    )
+    .unwrap();
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    let assistant = mascot_assistant(&hub);
+    assistant.load_voice_prefs(prefs_file.clone());
+    let addr = serve(
+        &hub,
+        &moli_api::Options {
+            assistant: Some(assistant.clone()),
+            ..moli_api::Options::default()
+        },
+    )
+    .await;
+    let (status, body) = request(&addr, "GET", PATH, None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Json>(&body).unwrap(),
+        json!({"outfit":"classic","accent":"amber"})
+    );
+    let patch = json!({"outfit":"christmas"});
+    let (_, mut household) = live(&addr, "/api/events", "").await;
+    assert_eq!(household.next().await.0, "snapshot");
+    assert_eq!(
+        household.next().await,
+        (
+            "event".into(),
+            json!({"type":"mascot_appearance","outfit":"classic","accent":"amber"})
+        )
+    );
+    let (status, body) = request(&addr, "PUT", PATH, Some(&patch)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        household.next().await,
+        (
+            "event".into(),
+            json!({"type":"mascot_appearance","outfit":"christmas","accent":"amber"})
+        )
+    );
+    assistant
+        .set_voice_prefs(Some("sage"), None, None)
+        .await
+        .unwrap();
+    let stored: Json = serde_json::from_slice(&std::fs::read(&prefs_file).unwrap()).unwrap();
+    assert_eq!(stored["voice"], "sage");
+    assert_eq!(stored["style"], "doux");
+    assert_eq!(stored["pace"], "normal");
+    let restarted = mascot_assistant(&hub);
+    restarted.load_voice_prefs(prefs_file);
+    assert_eq!(restarted.settings()["voice"], "sage");
+    let restarted_addr = serve(
+        &hub,
+        &moli_api::Options {
+            assistant: Some(restarted),
+            ..moli_api::Options::default()
+        },
+    )
+    .await;
+    let (_, mut household) = live(&restarted_addr, "/api/events", "").await;
+    assert_eq!(household.next().await.0, "snapshot");
+    assert_eq!(
+        household.next().await,
+        (
+            "event".into(),
+            json!({"type":"mascot_appearance","outfit":"christmas","accent":"amber"})
+        )
+    );
+    for patch in [
+        json!({"outfit":"summer"}),
+        json!({"color":"rose"}),
+        json!({"accent":null}),
+        json!(["classic", "amber"]),
+    ] {
+        let (status, body) = request(&addr, "PUT", PATH, Some(&patch)).await;
+        assert_eq!(status, 422, "{patch}: {body}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn mascot_assistant(hub: &Hub) -> moli_assistant::Assistant {
+    moli_assistant::Assistant::new(
+        hub.clone(),
+        None,
+        None,
+        None,
+        serde_json::from_value(json!({})).unwrap(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn mascot_actions_are_validated_throttled_and_never_replayed() {
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    let assistant = mascot_assistant(&hub);
+    let addr = serve(
+        &hub,
+        &moli_api::Options {
+            assistant: Some(assistant),
+            ..moli_api::Options::default()
+        },
+    )
+    .await;
+    let (_, mut stream) = live(&addr, "/api/events", "").await;
+    assert_eq!(stream.next().await.0, "snapshot");
+    assert_eq!(stream.next().await.1["type"], "mascot_appearance");
+    let path = "/api/assistant/mascot/action";
+    for patch in [
+        json!({"action":"fly"}),
+        json!({"action":"wave", "url":"https://example.com"}),
+        json!(["wave"]),
+    ] {
+        assert_eq!(request(&addr, "POST", path, Some(&patch)).await.0, 422);
+    }
+    let action = json!({"action":"flip"});
+    let mut raw = hub.subscribe();
+    assert_eq!(request(&addr, "POST", path, Some(&action)).await.0, 204);
+    let (kind, event) = stream.next().await;
+    assert_eq!(kind, "event");
+    assert_eq!(event["type"], "mascot_action");
+    assert_eq!(event["action"], "flip");
+    assert!(!event["id"].as_str().unwrap().is_empty());
+    assert!(event["ts"].as_u64().unwrap().abs_diff(moli_core::now_ms()) < 5_000);
+    assert_eq!(event.as_object().unwrap().len(), 4);
+    assert_eq!(request(&addr, "POST", path, Some(&action)).await.0, 429);
+    assert_eq!(
+        serde_json::to_value(raw.try_recv().unwrap()).unwrap(),
+        event
+    );
+    assert!(raw.try_recv().is_err());
+    drop(stream);
+    let (_, mut stream) = live(&addr, "/api/events", "Last-Event-ID: previous\r\n").await;
+    let (kind, snapshot) = stream.next().await;
+    assert_eq!(kind, "snapshot");
+    assert!(snapshot.get("mascot_action").is_none());
+    assert_eq!(stream.next().await.1["type"], "mascot_appearance");
+    hub.mascot_appearance_changed(moli_core::MascotAppearance::default());
+    assert_eq!(stream.next().await.1["type"], "mascot_appearance");
+}
+
+#[tokio::test]
+async fn guests_cannot_access_the_mascot() {
+    const PATH: &str = "/api/assistant/mascot";
+    let house = guest_house("mascot-guest", |_| {}).await;
+    for (method, path, body) in [
+        ("GET", PATH, None),
+        ("PUT", PATH, Some(json!({"accent":"mint"}))),
+        (
+            "POST",
+            "/api/assistant/mascot/action",
+            Some(json!({"action":"flip"})),
+        ),
+    ] {
+        assert_eq!(
+            request_with(&house.addr, method, path, body.as_ref(), &house.guest)
+                .await
+                .0,
+            403
+        );
+    }
+    let (status, mut guest) = live(&house.addr, "/api/events", &house.guest).await;
+    assert_eq!(status, 200);
+    assert_eq!(guest.next().await.0, "snapshot");
+    house
+        .hub
+        .mascot_appearance_changed(moli_core::MascotAppearance::default());
+    house
+        .hub
+        .mascot_action("opaque".into(), moli_core::MascotAction::Wave);
+    house
+        .hub
+        .command(
+            &"fake:lamp/state".into(),
+            Value::Bool(true),
+            moli_core::Origin::Ui,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(guest.next().await.1["type"], "state");
+    let _ = std::fs::remove_dir_all(&house.dir);
+}
+
+/// The live stream pings right after its snapshot: a page learns at once
+/// that this hub pings, and may then take its silence for a dead link.
+#[tokio::test]
+async fn the_live_stream_pings_after_its_snapshot() {
+    let (addr, _hub) = server().await;
+    let (status, mut live) = live(&addr, "/api/events", "").await;
+    assert_eq!(status, 200);
+    live.until("event: ping\n").await;
+    let text = String::from_utf8_lossy(&live.read);
+    let snapshot = text.find("event: snapshot\n").expect("a snapshot first");
+    assert!(snapshot < text.find("event: ping\n").unwrap());
 }
 
 /// The live stream of a guest: its rooms' devices and changes, never the
@@ -1821,6 +2163,8 @@ async fn an_invited_person_reaches_the_house_from_the_internet() {
     let session: Json = serde_json::from_str(&session).unwrap();
     assert_eq!(session["person"]["id"], "elodie");
     assert_eq!(session["owner"], false);
+    // No owner in this house yet: its Atelier stays open to everyone.
+    assert_eq!(session["atelier"], true);
     let (status, _) = request_with(
         &addr,
         "POST",
@@ -2761,6 +3105,114 @@ async fn only_a_person_changes_the_price_of_a_kwh_and_it_is_journaled() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The house's list of prices, edited at once (a past price, one corrected,
+/// one removed): by a person only, never in cents, kept in order, journaled.
+#[tokio::test]
+async fn only_a_person_edits_the_list_of_prices_and_it_is_kept_in_order() {
+    let dir = std::env::temp_dir().join(format!("moli-http-prices-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let hub = lamp_hub().await;
+    let config: moli_energy::Config = serde_json::from_value(json!({
+        "meter": [{ "id": "plug", "name": "Plug", "point": "fake:lamp/power", "role": "appliance", "integrate": true }]
+    }))
+    .unwrap();
+    let (energy, _task) = moli_energy::Energy::start(
+        &hub,
+        &dir.join("energy.db"),
+        config,
+        CancellationToken::new(),
+    )
+    .unwrap();
+    let options = moli_api::Options {
+        ui_pin: Some(moli_api::UiPin::new("482915")),
+        energy: Some(energy.clone()),
+        ..moli_api::Options::default()
+    };
+    let addr = serve(&hub, &options).await;
+    let ui = "x-moli-origin: ui\r\n";
+    // 1 Aug 2023 and 1 Feb 2024, given newest first.
+    let list = json!({ "prices": [
+        { "since": 1_706_742_000_000_u64, "price": 0.2516 },
+        { "since": 1_690_840_800_000_u64, "price": 0.2276 },
+    ] });
+
+    let (status, body) = request_with(&addr, "PUT", "/api/energy/prices", Some(&list), ui).await;
+    assert_eq!(status, 403, "{body}");
+    assert!(energy.house_prices().is_empty());
+
+    let pin = pin_session(&addr, "482915").await;
+    let cents = json!({ "prices": [{ "since": 1_690_840_800_000_u64, "price": 22.76 }] });
+    let (status, body) = request_with(&addr, "PUT", "/api/energy/prices", Some(&cents), &pin).await;
+    assert_eq!(status, 422, "{body}");
+    let twice = json!({ "prices": [
+        { "since": 1_690_840_800_000_u64, "price": 0.2276 },
+        { "since": 1_690_840_800_000_u64, "price": 0.2516 },
+    ] });
+    let (status, body) = request_with(&addr, "PUT", "/api/energy/prices", Some(&twice), &pin).await;
+    assert_eq!(status, 422, "{body}");
+
+    let (status, body) = request_with(&addr, "PUT", "/api/energy/prices", Some(&list), &pin).await;
+    assert_eq!(status, 200, "{body}");
+    let answer: Json = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        answer["prices"],
+        json!([
+            { "since": 1_690_840_800_000_u64, "price": 0.2276 },
+            { "since": 1_706_742_000_000_u64, "price": 0.2516 },
+        ]),
+        "oldest first"
+    );
+    let (_, body) = request(&addr, "GET", "/api/energy", None).await;
+    let summary: Json = serde_json::from_str(&body).unwrap();
+    assert_eq!(summary["house_price"], json!(0.2516));
+
+    // An empty list would take every cost away: refused, nothing changes.
+    let (status, body) = request_with(
+        &addr,
+        "PUT",
+        "/api/energy/prices",
+        Some(&json!({ "prices": [] })),
+        &pin,
+    )
+    .await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(energy.house_prices().len(), 2);
+    // A field the list does not have: refused.
+    let odd = json!({ "prices": [{ "since": 1_690_840_800_000_u64, "price": 0.2276, "tva": 20 }] });
+    let (status, body) = request_with(&addr, "PUT", "/api/energy/prices", Some(&odd), &pin).await;
+    assert_eq!(status, 422, "{body}");
+
+    // One price taken out: the journal keeps the list as it was.
+    let one = json!({ "prices": [{ "since": 1_690_840_800_000_u64, "price": 0.2276 }] });
+    let (status, body) = request_with(&addr, "PUT", "/api/energy/prices", Some(&one), &pin).await;
+    assert_eq!(status, 200, "{body}");
+    let edits: Vec<(Option<moli_core::Value>, moli_core::Value)> = hub
+        .journal(50)
+        .iter()
+        .filter_map(|e| match &e.action {
+            moli_core::Action::Setting { name, from, to } if name == "energy.prices" => {
+                Some((from.clone(), to.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(edits.len(), 2);
+    let text = |v: &moli_core::Value| match v {
+        moli_core::Value::Text(t) => serde_json::from_str::<Json>(t).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let removal = edits
+        .iter()
+        .find(|(_, to)| text(to).as_array().unwrap().len() == 1)
+        .unwrap();
+    assert_eq!(
+        text(removal.0.as_ref().unwrap()).as_array().unwrap().len(),
+        2,
+        "the list before"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn live_dashboards_learn_a_new_drivers_kind_before_its_devices() {
     let (addr, hub) = server().await;
@@ -3144,6 +3596,416 @@ async fn airzone_fresh_code_attempts_share_the_session_lockout() {
         429
     );
     assert_eq!(setup.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+// ---- garde-fous du MCP (D103 à D105) ----------------------------------------------
+
+/// The 11 tools that only read, and the 3 that write.
+const MCP_READS: [&str; 11] = [
+    "system_status",
+    "list_devices",
+    "get_device",
+    "camera_snapshot",
+    "get_journal",
+    "history",
+    "energy",
+    "list_automations",
+    "get_automation",
+    "test_automation",
+    "history_sql",
+];
+const MCP_WRITES: [&str; 5] = [
+    "send_command",
+    "set_label",
+    "save_automation_draft",
+    "approve_automation",
+    "decide_request",
+];
+
+/// `tools/list` on `path`: each tool's name and annotations.
+async fn mcp_tools(addr: &str, path: &str) -> Vec<(String, Json)> {
+    let (status, body) = request(addr, "POST", path, Some(&rpc(1, "tools/list", &json!({})))).await;
+    assert_eq!(status, 200, "{body}");
+    let body: Json = serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    body["result"]["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no tools: {body}"))
+        .iter()
+        .map(|t| {
+            (
+                t["name"].as_str().unwrap().to_owned(),
+                t["annotations"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// D103: a tool switched off in `[mcp] disabled_tools` is neither listed nor
+/// callable; with nothing switched off, the same tool is there.
+#[tokio::test]
+async fn mcp_tool_switched_off_by_the_house_is_gone() {
+    let hub = lamp_hub().await;
+    let open = serve(&hub, &moli_api::Options::default()).await;
+    let names: Vec<String> = mcp_tools(&open, "/mcp")
+        .await
+        .into_iter()
+        .map(|t| t.0)
+        .collect();
+    assert!(names.iter().any(|n| n == "camera_snapshot"), "{names:?}");
+    assert!(names.iter().any(|n| n == "send_command"), "{names:?}");
+
+    let closed = serve(
+        &hub,
+        &moli_api::Options {
+            mcp_disabled_tools: vec!["camera_snapshot".into(), "send_command".into()],
+            ..moli_api::Options::default()
+        },
+    )
+    .await;
+    let names: Vec<String> = mcp_tools(&closed, "/mcp")
+        .await
+        .into_iter()
+        .map(|t| t.0)
+        .collect();
+    assert!(!names.iter().any(|n| n == "camera_snapshot"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "send_command"), "{names:?}");
+    assert!(names.iter().any(|n| n == "list_devices"), "{names:?}");
+    // Switched off on the read-only route too.
+    let names: Vec<String> = mcp_tools(&closed, "/mcp/readonly")
+        .await
+        .into_iter()
+        .map(|t| t.0)
+        .collect();
+    assert!(!names.iter().any(|n| n == "camera_snapshot"), "{names:?}");
+
+    // Called anyway: refused, and the lamp did not move.
+    let call = rpc(
+        2,
+        "tools/call",
+        &json!({"name": "send_command", "arguments": {"point": "fake:lamp/state", "value": true, "actor": "test-agent"}}),
+    );
+    let (_, body) = request(&closed, "POST", "/mcp", Some(&call)).await;
+    assert!(body.contains("tool not found"), "{body}");
+    assert_ne!(
+        hub.state(&"fake:lamp/state".into()).map(|s| s.value),
+        Some(Value::Bool(true))
+    );
+    assert!(hub.journal(10).is_empty(), "{:?}", hub.journal(10));
+}
+
+/// D104: `/mcp/readonly` lists the reads only and refuses a write on the
+/// server's side; the same write on `/mcp` goes through.
+#[tokio::test]
+async fn mcp_readonly_route_refuses_every_write() {
+    let (addr, hub) = server().await;
+    let names: Vec<String> = mcp_tools(&addr, "/mcp/readonly")
+        .await
+        .into_iter()
+        .map(|t| t.0)
+        .collect();
+    for read in MCP_READS {
+        assert!(names.iter().any(|n| n == read), "missing {read}: {names:?}");
+    }
+    for write in MCP_WRITES {
+        assert!(
+            !names.iter().any(|n| n == write),
+            "{write} offered: {names:?}"
+        );
+    }
+    assert_eq!(names.len(), MCP_READS.len(), "{names:?}");
+
+    let call = |id: u64, name: &str, arguments: Json| {
+        rpc(
+            id,
+            "tools/call",
+            &json!({ "name": name, "arguments": arguments }),
+        )
+    };
+    for (id, name, arguments) in [
+        (
+            2,
+            "send_command",
+            json!({"point": "fake:lamp/state", "value": true, "actor": "test-agent"}),
+        ),
+        (
+            3,
+            "set_label",
+            json!({"device_id": "fake:lamp", "name": "Renommée", "actor": "test-agent"}),
+        ),
+        (
+            4,
+            "save_automation_draft",
+            json!({"automation": {}, "actor": "test-agent"}),
+        ),
+        (7, "approve_automation", json!({"id": "soir"})),
+        (8, "decide_request", json!({"id": 1, "approve": true})),
+    ] {
+        let (_, body) = request(
+            &addr,
+            "POST",
+            "/mcp/readonly",
+            Some(&call(id, name, arguments)),
+        )
+        .await;
+        assert!(body.contains("tool not found"), "{name}: {body}");
+    }
+    assert_ne!(
+        hub.state(&"fake:lamp/state".into()).map(|s| s.value),
+        Some(Value::Bool(true))
+    );
+    assert!(hub.journal(10).is_empty(), "{:?}", hub.journal(10));
+
+    // A read goes through there.
+    let (_, body) = request(
+        &addr,
+        "POST",
+        "/mcp/readonly",
+        Some(&call(5, "get_device", json!({"device_id": "fake:lamp"}))),
+    )
+    .await;
+    assert!(
+        body.contains("fake:lamp") && !body.contains("\"error\""),
+        "{body}"
+    );
+
+    // The same order on /mcp: done.
+    let (status, body) = request(
+        &addr,
+        "POST",
+        "/mcp",
+        Some(&call(
+            6,
+            "send_command",
+            json!({"point": "fake:lamp/state", "value": true, "actor": "test-agent"}),
+        )),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        hub.state(&"fake:lamp/state".into()).unwrap().value,
+        Value::Bool(true)
+    );
+}
+
+/// D105: each tool says what it does to the client, tool by tool.
+#[tokio::test]
+async fn mcp_tools_carry_their_annotations() {
+    let (addr, _hub) = server().await;
+    let tools = mcp_tools(&addr, "/mcp").await;
+    assert_eq!(tools.len(), MCP_READS.len() + MCP_WRITES.len(), "{tools:?}");
+    for (name, a) in &tools {
+        let read_only = a["readOnlyHint"].as_bool();
+        if MCP_READS.contains(&name.as_str()) {
+            assert_eq!(read_only, Some(true), "{name}: {a}");
+        } else {
+            assert_ne!(read_only, Some(true), "{name} is a write: {a}");
+        }
+    }
+    let of = |name: &str| tools.iter().find(|t| t.0 == name).unwrap().1.clone();
+    assert_eq!(of("set_label")["destructiveHint"], json!(false));
+    assert_eq!(of("save_automation_draft")["destructiveHint"], json!(false));
+    assert_eq!(of("send_command")["openWorldHint"], json!(true));
+}
+
+/// Counts what reached the backend: a refused caller must reach nothing.
+#[derive(Debug, Default)]
+struct CountedDeviceSetup(std::sync::atomic::AtomicUsize);
+
+impl moli_api::device_setup::DeviceSetup for CountedDeviceSetup {
+    fn probe(
+        &self,
+        _request: moli_api::device_setup::DeviceProbe,
+    ) -> BoxFuture<
+        '_,
+        Result<moli_api::device_setup::DevicePreview, moli_api::device_setup::SetupError>,
+    > {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async {
+            Ok(moli_api::device_setup::DevicePreview {
+                status: "silent",
+                ..Default::default()
+            })
+        })
+    }
+    fn install(
+        &self,
+        _request: moli_api::device_setup::DeviceInstall,
+        _actor: String,
+    ) -> BoxFuture<
+        '_,
+        Result<moli_api::device_setup::DeviceInstalled, moli_api::device_setup::SetupError>,
+    > {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async { Err(moli_api::device_setup::SetupError::new("silent")) })
+    }
+}
+
+#[tokio::test]
+async fn only_a_person_adds_a_device_never_an_agent_nor_the_tablet_without_its_code() {
+    let hub = lamp_hub().await;
+    let setup = Arc::new(CountedDeviceSetup::default());
+    let options = moli_api::Options {
+        ui_pin: Some(moli_api::UiPin::new("482915")),
+        device_setup: Some(setup.clone()),
+        ..moli_api::Options::default()
+    };
+    let probe = json!({"host":"192.168.50.40"});
+    let install = json!({"host":"192.168.50.40","identity":"abc","name":"Lampe"});
+    let routes = [
+        ("/api/integrations/devices/probe", &probe),
+        ("/api/integrations/devices", &install),
+    ];
+    let addr = serve(&hub, &options).await;
+    for (who, headers) in [
+        // An agent through the API (`Api`), and one that says it is MCP.
+        ("agent", ""),
+        ("mcp", "x-moli-origin: mcp\r\n"),
+        // The household's dashboard without the code (`Household`).
+        ("tablet", "x-moli-origin: ui\r\n"),
+    ] {
+        for (route, body) in routes {
+            let (status, body) = request_with(&addr, "POST", route, Some(body), headers).await;
+            assert_eq!(status, 403, "{who} reached {route}: {body}");
+        }
+    }
+    assert_eq!(setup.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+    // A person with the house's code reaches the backend. Another server:
+    // the refusals above spent these routes' budget (six per 10 s).
+    let addr = serve(&hub, &options).await;
+    let human = format!(
+        "{}x-moli-origin: ui\r\n",
+        pin_session(&addr, "482915").await
+    );
+    // The fake backend: nobody answers the probe (200, `silent`), nor the addition (502).
+    for ((route, body), expected) in routes.into_iter().zip([200, 502]) {
+        let (status, body) = request_with(&addr, "POST", route, Some(body), &human).await;
+        assert_eq!(status, expected, "{route}: {body}");
+        assert!(body.contains("silent"), "{route}: {body}");
+    }
+    assert_eq!(setup.0.load(std::sync::atomic::Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
+    let data =
+        std::env::temp_dir().join(format!("moli-http-calendar-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(data.join("calendars")).unwrap();
+    std::fs::write(
+        data.join("calendars/conges.ics"),
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Congés\r\n\
+         DTSTART;VALUE=DATE:20990302\r\nDTEND;VALUE=DATE:20990307\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    )
+    .unwrap();
+    let declared = |id: &str, quiet: bool| moli_calendar::CalendarConfig {
+        id: id.into(),
+        name: id.into(),
+        file: format!("calendars/{id}.ics"),
+        quiet,
+    };
+    let config = moli_calendar::Config {
+        timezone: "Europe/Paris".into(),
+        alsace_moselle: false,
+        calendars: vec![declared("conges", false), declared("absent", true)],
+    };
+    let calendar = Arc::new(moli_calendar::Calendar::new(config, &data).unwrap());
+    let house = guest_house("calendars", |options| {
+        options.calendars = vec![(InstanceId::from("calendrier"), calendar)];
+    })
+    .await;
+
+    let (status, body) = request(&house.addr, "GET", "/api/calendars", None).await;
+    assert_eq!(status, 200, "{body}");
+    let ahead: Json = serde_json::from_str(&body).unwrap();
+    assert!(ahead["today"].is_string() && ahead["until"].is_string());
+    let calendars = ahead["calendars"].as_array().unwrap();
+    assert_eq!(calendars.len(), 2);
+    assert_eq!(calendars[0]["instance"], "calendrier");
+    assert_eq!(calendars[0]["id"], "conges");
+    assert_eq!(calendars[0]["read"], true);
+    // 2099: beyond the twelve months, so not listed.
+    assert_eq!(calendars[0]["events"], json!([]));
+    assert_eq!(calendars[1]["read"], false);
+    assert_eq!(calendars[1]["quiet"], true);
+    assert!(calendars[1]["problem"].is_string());
+    // Some public holiday always falls within twelve months.
+    assert!(!ahead["holidays"].as_array().unwrap().is_empty());
+
+    let (status, _) = request_with(&house.addr, "GET", "/api/calendars", None, &house.guest).await;
+    assert_eq!(status, 403, "a guest does not read the house's calendars");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[tokio::test]
+async fn a_brick_is_switched_by_a_person_for_the_whole_house() {
+    let (addr, hub, path, human) = visibility_house("bricks").await;
+    std::fs::write(&path, r#"{"rooms":[{"name":"Salon"}]}"#).unwrap();
+    for headers in ["", "X-Moli-Origin: ui\r\n"] {
+        let (status, _) = request_with(
+            &addr,
+            "PUT",
+            "/api/bricks/plan",
+            Some(&json!({"on": false})),
+            headers,
+        )
+        .await;
+        assert_eq!(status, 403, "a person on the dashboard only");
+    }
+    let mut events = hub.subscribe();
+    let (status, body) = request_with(
+        &addr,
+        "PUT",
+        "/api/bricks/plan",
+        Some(&json!({"on": false})),
+        &human,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let saved: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        json!({"rooms":[{"name":"Salon"}], "bricks":{"off":["plan"]}})
+    );
+    let mut notified = false;
+    while let Ok(event) = events.try_recv() {
+        notified |= serde_json::to_value(event).unwrap()["type"] == "layout_changed";
+    }
+    assert!(notified, "the other screens reload the layout");
+    let (status, body) = request_with(&addr, "GET", "/api/home", None, &human).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Json>(&body).unwrap()["bricks"],
+        json!({"off":["plan"]})
+    );
+    let (status, _) = request_with(
+        &addr,
+        "PUT",
+        "/api/bricks/plan",
+        Some(&json!({"on": true})),
+        &human,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let saved: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["bricks"], json!({"off":[]}));
+    for (id, change) in [
+        ("Plan", json!({"on": true})),
+        ("a%20b", json!({"on": true})),
+        ("plan", json!({"on": "yes"})),
+        ("plan", json!({"on": true, "extra": 1})),
+    ] {
+        let (status, _) = request_with(
+            &addr,
+            "PUT",
+            &format!("/api/bricks/{id}"),
+            Some(&change),
+            &human,
+        )
+        .await;
+        assert_eq!(status, 422, "{id} {change}");
+    }
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 #[allow(clippy::too_many_lines)] // one block per gate, PIN and redaction assertion

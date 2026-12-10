@@ -89,7 +89,7 @@
       });
       // A name is text, never HTML.
       const name = document.createElement('span');
-      name.textContent = person.name;
+      name.textContent = at.located ? `${person.name} · ${t('personnes.carte_page.position_du', { heure: since(at.located) })}` : person.name;
       L.marker([at.latitude, at.longitude], { icon }).bindTooltip(name).addTo(layer);
     }
     points = [...marks.map(({ at }) => [at.latitude, at.longitude]), ...zones.map((z) => [z.latitude, z.longitude])];
@@ -98,9 +98,12 @@
 
   const escape = (text) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+  /** The hour, with the day when it is not today (« mer. 07:49 »). */
   function since(ms) {
     if (!ms) return '';
-    return new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+    const at = new Date(ms);
+    const today = at.toDateString() === new Date().toDateString();
+    return at.toLocaleString(locale(), { ...(today ? {} : { weekday: 'short' }), hour: '2-digit', minute: '2-digit' });
   }
 
   async function keep(e) {
@@ -160,6 +163,7 @@
                 <span class="muted">
                   {at.home === true ? t('personnes.carte.a_la_maison') : (at.zone ?? t('personnes.carte.inconnu'))}
                   {#if at.since} · {t('personnes.carte_page.depuis', { heure: since(at.since) })}{/if}
+                  {#if at.home !== true && at.located} · {t('personnes.carte_page.position_du', { heure: since(at.located) })}{/if}
                   {#if at.battery != null} · {Math.round(at.battery)} %{/if}
                 </span>
               </div>
@@ -340,7 +344,7 @@
   .primary {
     border: none;
     background: var(--cool);
-    color: #fff;
+    color: var(--on-cool);
   }
 
   .ghost {

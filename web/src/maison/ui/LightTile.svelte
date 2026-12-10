@@ -56,10 +56,11 @@
     }
   }
 
-  // A fixture's bulbs one by one (a colour each), its relay left out.
+  // A fixture's bulbs one by one (a colour each), its relay and its bridge
+  // group (a member that has members itself) left out.
   const bulbs = $derived(
     dimmer && isFixture(d)
-      ? (d.members ?? []).filter((m) => device(m)?.points.some((p) => ['brightness', 'color', 'color_temp'].includes(p.key)))
+      ? (d.members ?? []).filter((m) => !device(m)?.members?.length && device(m)?.points.some((p) => ['brightness', 'color', 'color_temp'].includes(p.key)))
       : [],
   );
   let apart = $state(false);
@@ -96,7 +97,7 @@
   const tintInk = $derived.by(() => {
     if (!tint) return null;
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(tint.slice(i, i + 2), 16) / 255);
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 ? '#3a2a10' : '#fff';
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 ? 'var(--warm-deep)' : '#fff';
   });
 
   // [catalogue key of its name, kelvin, look]; and [key, colour sent to the lamp].
@@ -315,7 +316,7 @@
 
   .mode.on {
     background: var(--warm);
-    color: #3a2a10;
+    color: var(--warm-deep);
   }
 
   .fan {
@@ -343,7 +344,7 @@
 
   .fan-toggle.on {
     background: var(--cool);
-    color: #fff;
+    color: var(--on-cool);
   }
 
   .spin .fan-toggle :global(svg) {
@@ -398,7 +399,7 @@
 
   .apart.open {
     background: var(--warm);
-    color: #fff;
+    color: var(--on-warm);
   }
 
   .bulbs {
@@ -464,7 +465,7 @@
 
   .on .bulb {
     background: var(--warm);
-    color: #fff;
+    color: var(--warm-deep);
     box-shadow: 0 0 0 6px var(--glow, var(--warm-glow)), 0 6px 22px var(--glow, var(--warm-glow));
   }
 

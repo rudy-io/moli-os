@@ -40,6 +40,10 @@ fn budget(method: &Method, path: &str, from_dashboard: bool) -> Option<(&'static
     if path == "/api/integrations/airzone" || path.starts_with("/api/integrations/airzone/") {
         return Some(("airzone_setup", 6));
     }
+    // Each probe asks a device of the network; each addition starts a driver.
+    if path == "/api/integrations/devices" || path.starts_with("/api/integrations/devices/") {
+        return Some(("device_setup", 6));
+    }
     if path == "/api/command" || path.starts_with("/api/labels/") {
         return Some(if from_dashboard {
             ("dashboard", 100)
@@ -62,6 +66,8 @@ fn budget(method: &Method, path: &str, from_dashboard: bool) -> Option<(&'static
     if path == "/api/session" || path == "/api/session/pin" || path == "/api/session/setup" {
         return Some(("session", 10));
     }
+    // Vehicle routes enforce their budgets after checking the token,
+    // including Torque GET uploads (which write too).
     if path.starts_with("/api/phones/") || path == "/api/mobile/register" {
         return Some(("phone", 20));
     }
@@ -80,6 +86,15 @@ fn budget(method: &Method, path: &str, from_dashboard: bool) -> Option<(&'static
 }
 
 impl Limits {
+    /// Whether `caller` already spent all of `class` in this window (nothing
+    /// spent by asking).
+    pub(crate) fn spent(&self, key: &str, class: &'static str, max: u32) -> bool {
+        let windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
+        windows
+            .get(&(key.to_owned(), class))
+            .is_some_and(|(start, used)| start.elapsed() < WINDOW && *used >= max)
+    }
+
     /// Whether `caller` may spend one more unit of `class` (capacity `max`).
     pub(crate) fn allow(&self, key: &str, class: &'static str, max: u32) -> bool {
         let now = Instant::now();

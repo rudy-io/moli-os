@@ -45,6 +45,7 @@ music = ""             # le service par défaut : vide = celui du compte (AMAZON
 | `say` ✎ | une phrase dite (250 caractères au plus ; un groupe : par chaque membre) |
 | `announce` ✎ | une annonce (son d'annonce, puis la phrase ; à activer sur l'Echo) |
 | `command` ✎ | une commande Alexa écrite, comme si on lui parlait |
+| `sound` ✎ | un son d'Amazon, par son identifiant (`amzn_sfx_doorbell_01`, `amzn_sfx_scifi_alarm_01`… : minuscules, chiffres et `_`) |
 | `temperature` | température de la pièce en °C, seulement pour un Echo qui la mesure (Echo 4e génération, Dot 5e génération…), relue toutes les 5 min |
 
 ## Limites
@@ -53,4 +54,5 @@ music = ""             # le service par défaut : vide = celui du compte (AMAZON
   depuis un téléphone).
 - Un changement de mot de passe Amazon peut obliger à refaire la connexion.
 - L'état de lecture est relu toutes les 30 s.
+- Amazon rationne les ordres (HTTP 429), surtout quand plusieurs partent ensemble (les sons d'une alarme sur chaque enceinte) : un ordre refusé est retenté après 1 s puis 2 s, tant que la maison attend encore la réponse (5 s), jamais au-delà. La relève de l'état de lecture laisse alors passer son tour. Le groupe « Partout » (et les autres groupes) ne joue pas les sons : les envoyer à chaque enceinte.
 - La température vient du capteur qu'Amazon range parmi les appareils de la maison connectée, rattaché à l'Echo (requête GraphQL `/nexus/v1/graphql`, puis `/api/phoenix/state`). Si Amazon ne la donne pas, le point n'apparaît pas et la raison est écrite une fois dans le journal.

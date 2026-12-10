@@ -14,7 +14,8 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
-      }
+      },
+      "environment": "preview"
     },
     "production": {
       "autoIncrement": true,
@@ -24,10 +25,27 @@
       "ios": {
         "distribution": "store",
         "autoIncrement": "buildNumber"
+      },
+      "environment": "production"
+    },
+    "play": {
+      "extends": "production",
+      "autoIncrement": false,
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "MOLI_VARIANT": "play"
       }
     }
   },
   "submit": {
-    "production": {}
+    "production": {},
+    "play": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "completed"
+      }
+    }
   }
 }

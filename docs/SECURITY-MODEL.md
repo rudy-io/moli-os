@@ -12,7 +12,10 @@ Décidé dans #136. La suite se fait par petites PR, chacune validée au vu du c
 1. **Sécurité physique** : serrures, portail, chauffage, machines, pièces où l'on dort.
 2. **Vie privée** : caméras, présence (qui est où), historique, enregistrements.
 3. **Intégrité du contrôle** : automatismes, approbations, agents. Personne ne fait agir la maison à
-   la place d'une personne de la maison.
+   la place d'une personne de la maison. Seule exception, choisie par le propriétaire : son agent
+   d'administration, avec une clé créée sur la machine (`moli-os admin-key new`, `components/api.md`
+   § 4.5), valide automatismes et ordres retenus, journalisé et annoncé à la maison, jamais ce qui
+   demande le code de la maison.
 4. **Secrets** : coffre, clé maître, clés d'API des fournisseurs.
 5. **Disponibilité** : la maison marche sans Internet et sans accès distant.
 
@@ -26,6 +29,7 @@ Décidé dans #136. La suite se fait par petites PR, chacune validée au vu du c
 | Ancien membre ou invité | séjour fini, accès gardé |
 | Appareil compromis du réseau | prise, caméra, télé |
 | Agent manipulé | injection de prompt, MCP appelé de l'extérieur |
+| Page web ouverte par quelqu'un de la maison | DNS rebinding, formulaire ou script qui écrit vers Moli depuis un autre site |
 | Fournisseur d'identité ou de tunnel compromis | impact total, probabilité faible |
 
 La menace la plus probable est la mauvaise configuration : la conception la rend **difficile,
@@ -45,16 +49,33 @@ qu'un intermédiaire lui passe en clair.
 
 | # | Invariant | Preuve |
 |---|---|---|
-| I1 | **Refus par défaut** : un chemin d'accès ou une route non déclarés sont refusés. | Prouvé pour les routes : `crates/moli-api/tests/routes.txt` et `routes.rs`. Entrées : étape 2. |
-| I2 | **La position réseau ne prouve l'identité** que sur le réseau de la maison et les VPN déclarés. | Tests de `caller.rs` ; entrées déclarées : étape 2. |
+| I1 | **Refus par défaut** : un chemin d'accès ou une route non déclarés sont refusés. | Prouvé pour les routes : `crates/moli-api/tests/routes.txt` et `routes.rs`. Entrées : `[server.remote]` ne retient que ce qui y est déclaré, tout autre relais est un inconnu, et rien de ce qu'un proxy déclaré transmet (`CF-Ray`, `Forwarded`, `X-Real-IP`) ne ramène un client à la maison (`a_declared_proxy_relays_strangers_known_by_the_hop_it_added`, `nothing_a_proxy_forwards_brings_the_client_home`, `nothing_a_vpn_device_sends_takes_it_out_of_the_remote_column` : `remote` ne dépend que de l'adresse). |
+| I2 | **La position réseau ne prouve l'identité** que sur le réseau de la maison et les VPN déclarés. | Tests de `caller.rs` : `a_proxy_elsewhere_on_the_home_network_does_not_make_the_internet_the_household`, `a_declared_vpn_is_the_household_from_outside`. |
 | I3 | **L'identité est une preuve cryptographique** vérifiée par Moli (mot de passe, assertion signée, plus tard passkey), jamais un en-tête en clair. | Assertion Cloudflare Access : tests de `access.rs`. Générique : étape 4. |
-| I4 | **Moindre privilège** : les droits à distance sont un sous-ensemble des droits à la maison ; MCP reste à la maison sauf choix contraire. | Colonne `distant` de `routes.txt` (MCP `non` vérifié) ; appliquée aux entrées distantes : étape 2. |
+| I4 | **Moindre privilège** : les droits à distance sont un sous-ensemble des droits à la maison ; MCP reste à la maison sauf choix contraire ; un agent qui n'a qu'à lire se branche sur `/mcp/readonly` (les outils d’écriture n’y existent pas), et la maison coupe un outil pour tous (`[mcp] disabled_tools`). | Colonne `distant` de `routes.txt` (`/mcp` et `/mcp/readonly` `non`, vérifié) ; outils absents et refusés vérifiés par `tests/http.rs` (`mcp_readonly_route_refuses_every_write`, `mcp_tool_switched_off_by_the_house_is_gone`) ; appliquée route par route derrière un proxy déclaré par `routes.rs` ; `agents_machines_and_secrets_stay_at_home` (`remote.rs`). Pour `[server.access]` : à choisir, étape 4. |
 | I5 | **Échec fermé** : config invalide, fournisseur d'identité injoignable, fichier illisible = refus, jamais ouverture ; un fichier illisible n'est jamais écrasé. | `a_file_that_is_not_valid_is_never_overwritten` (règles de l'assistant), tests de `people.rs`, `a_trim_keeps_the_lines_it_could_not_read_aside` (historique des automatismes) ; entrées : étape 2. |
-| I6 | **Sûr par défaut** : l'accès distant est coupé tant qu'aucune entrée n'est déclarée ; les combinaisons dangereuses sont refusées au démarrage. | `check-config` : étape 2. |
+| I6 | **Sûr par défaut** : l'accès distant est coupé tant qu'aucune entrée n'est déclarée ; les combinaisons dangereuses sont refusées au démarrage. | Rien de déclaré : comportement d'avant. `[server.remote]` refusé au démarrage et par `moli-os check-config` s'il ouvrirait Internet (sous-réseau public, proxy public, proxy dans un VPN) : `what_would_open_the_house_to_the_internet_is_refused`, `a_remote_that_would_open_the_internet_is_refused` (sous-réseau avec bits d'hôte), `a_subnet_holds_its_addresses_only` (y compris `::ffff:…`), `the_tunnel_and_a_proxy_cannot_share_127_0_0_1` (tunnel et proxy sur `127.0.0.1`). |
 | I7 | **Indépendance locale** : rien de la maison ne dépend de l'accès distant ni d'un compteur ; un bouton coupe tout le distant. | Étape 3. |
 | I8 | **Traçabilité** : chaque événement distant est journalisé avec la vraie IP, sans secret ; les propriétaires sont avertis d'un nouvel appareil. | Avis d'appairage d'un téléphone (existant) ; journal d'authentification : étape 5. |
-| I9 | **Surface minimale** : Moli n'écoute jamais Internet directement ; garde `Host` sur toutes les routes. | Garde `Host` : `foreign_host_is_rejected_everywhere` ; écoute publique refusée : étape 2. |
+| I9 | **Surface minimale** : Moli n'écoute jamais Internet directement ; garde `Host` sur toutes les routes (un nom que la maison n'a pas déclaré est refusé : le DNS rebinding passe par un nom, jamais par une IP) ; une écriture qu'un navigateur envoie depuis un autre site (`Origin`, `Sec-Fetch-Site`) est refusée. Le réseau de la maison fait confiance au tableau de bord, pas à toute page que ses navigateurs ouvrent (`crates/moli-api/src/guard.rs`, [api.md § 1.2](components/api.md)). | Garde `Host` : `foreign_host_is_rejected_everywhere` et tests de `guard.rs` ; écoute sur une adresse publique signalée au démarrage et par `check-config` (point 4 de la revue de #213). |
 | I10 | **Révocable et limité dans le temps** : chaque session et chaque appareil, seul ou tous ensemble. | Sessions PIN de 30 jours (existant) ; par appareil : étape 3. |
+
+### Véhicules : jeton dédié, droits explicites, budgets séparés
+
+Le jeton d'un véhicule (seul son SHA-256 est configuré) ouvre uniquement ses envois Torque,
+son tableau de bord et les actions fixes que le propriétaire a déclarées. Il ne donne ni accès
+aux autres véhicules, ni au carnet complet, ni aux routes générales de la maison. Les actions
+passent par le hub avec `Origin::Household` : pièces protégées, appareils protégés et mode PIN
+restent sous la garde. Retirer ou remplacer le hash, puis redémarrer, révoque le jeton.
+
+Les quotas des véhicules authentifiés sont séparés de ceux des jetons refusés ; plusieurs
+voitures sur une même connexion gardent chacune leur budget. Les envois GET et POST partagent
+le même quota. Les horodatages des relevés sont contrôlés, et le dernier horodatage accepté
+est conservé avec le kilométrage pour ne pas recompter un lot après un redémarrage.
+
+Preuves : `crates/moli-api/tests/vehicles.rs` (jetons, périmètre, quotas, garde) et
+`crates/moli-vehicles/src/lib.rs` (rejeux, carnet et calcul des distances).
+Le jeton est dans l'URL pour Torque : le proxy ne doit pas journaliser ces URL complètes.
 
 ### TaHoma cloud : observation privée et déconnexion
 
@@ -124,6 +145,106 @@ et `tesla_setup_denies_non_owners_even_with_the_code` dans `crates/moli-api/test
 `redacted_command_refuses_points_that_are_not_internal_credentials` dans
 `crates/moli-runtime/tests/hub.rs` (la borne de la commande masquée : seul un
 point texte, config, non lisible et non inscriptible est accepté).
+### Matter : ajouter un appareil depuis l'interface
+
+Les routes `/api/integrations/matter/pairings` exigent une personne : un agent est refusé, et
+la demande doit venir de l'interface (origine `ui`). Comme tout `/api/integrations`, elles
+restent à la maison ; elles sont classées `humain non` dans l'inventaire. Un seul ajout tourne
+à la fois ; celui que plus personne ne suit est abandonné au bout de 60 s.
+
+Le code d'appairage va en mémoire au pilote qui tourne : il n'est ni écrit au coffre, ni
+journalisé, ni renvoyé. Le réseau Thread (dataset) est un secret : la page peut l'envoyer une
+fois, Moli le garde chiffré au coffre (`thread_dataset`), et aucune route ne le renvoie ni ne
+l'écrit dans un journal. Moli ne lit le réseau Thread qu'à l'adresse `otbr` de la configuration,
+jamais à une adresse venue de la page.
+
+L'écran qui relaie le Bluetooth (navigateur ou appli) ne voit que des octets BTP : PASE,
+l'attestation, l'installation du fabric, l'envoi du réseau Thread et CASE restent dans Moli.
+Dans l'appli Android, le pont Bluetooth ne répond qu'à la page de la maison, avec le même
+contrôle d'hôte et de nonce que les autres messages.
+
+Preuves : les lignes `matter/pairings` de `crates/moli-api/tests/routes.txt` ;
+`the_code_never_shows_in_debug` et `reports_are_bounded_bytes` dans
+`crates/moli-api/src/matter_pairing.rs` ; `one_pairing_at_a_time` et
+`failures_are_worded_without_their_fields` dans `crates/moli-matter/src/live.rs`.
+
+### Garde : le code à chaque fois, ce que les agents peuvent, les valeurs protégées
+
+Trois règles de `[guard]`, écrites par une personne dans le fichier, jamais par un agent :
+
+- `[[guard.code_each_time]]` (point + valeurs, toutes si aucune) : cet ordre attend le code
+  tapé pour lui, même d'une personne dont la session est ouverte (désarmer l'alarme). Il reste
+  en attente ; valider sans code est refusé (`CodeNeeded`) et il attend toujours. Le code
+  arrive dans la demande de validation (`pin`), vérifié comme à la connexion et avec le même
+  compteur d'essais, et seulement pour une personne en session (sans session, aucun code n'est
+  essayé). Seul un automatisme validé passe sans : **le valider ou l'allumer demande donc le code**
+  dès qu'il porte un tel ordre (un `toggle` sur le point compte), une session seule ne suffit
+  pas. Les ordres que la maison envoie en son nom (`system` : scènes, luminaires, charges
+  pilotées) sont retenus comme les autres, et une scène ou une charge qui en viserait un est
+  refusée au démarrage. La valeur se compare par son sens, une fois validée pour le point.
+- `[[guard.agents_may]]` (point + valeurs) : un agent (l'assistant, une voix, MCP, un script)
+  peut donner cet ordre lui-même sur une commande ou un appareil protégé, sans qu'une personne
+  le valide (armer l'alarme à la voix). Les pièces protégées et les heures calmes s'appliquent
+  toujours, et une valeur non listée attend une personne comme avant. Donc sans effet avec
+  `dashboard = "pin"` (tout ordre y attend le code), ni avec `protect_unassigned` pour un
+  appareil sans pièce.
+- `protected_points = ["<appareil>/<clé>"]` : une seule valeur d'un appareil (la prise d'une
+  multiprise derrière un ordinateur ou un congélateur) attend une personne, quelle que soit la
+  pièce, pour toute origine sauf une session (`ui`), la maison (`system`) et un automatisme
+  validé ; le tableau de bord sans code attend aussi. Les autres valeurs de l'appareil restent
+  libres. Une entrée mal formée (sans `/`) empêche le démarrage plutôt que de ne rien protéger.
+  Preuve : `a_protected_point_is_held_for_everyone_but_a_person` dans
+  `crates/moli-runtime/tests/hub.rs`.
+
+Sans ces sections, rien ne change. Preuves : `some_orders_want_the_code_each_time_even_from_a_session`,
+`the_house_s_own_orders_and_toggles_want_the_code_each_time_too` et
+`agents_may_what_a_person_allowed_them_in_the_file` dans `crates/moli-runtime/tests/hub.rs` ;
+`a_rule_reads_the_value_by_meaning_not_by_spelling` dans `crates/moli-runtime/src/guard.rs` ;
+`the_code_on_a_decision_is_tried_only_in_a_session` (code faux, compteur partagé avec la
+connexion, code juste sans session) et `an_automation_that_disarms_is_approved_with_the_code`
+dans `crates/moli-api/tests/household.rs` ;
+`a_scene_never_carries_an_order_that_wants_the_code_each_time` dans `crates/moli-os/src/config.rs`.
+
+### Garde : les lumières à la voix (`voice_lights`), coupé par défaut
+
+`[guard] voice_lights = true`, écrit par une personne dans le fichier (jamais par un écran, l'API
+ou un agent) : une lumière qu'un **satellite vocal physique** allume ou éteint est jugée comme un
+ordre de la famille à son tableau de bord sans code (`household`), et non comme celui d'un agent.
+Concrètement, **seules les heures calmes ne la retiennent plus** : dire « éteins la lumière » la
+nuit marche sans que personne valide la demande avec le code.
+
+Ce que le réglage ne change pas :
+
+- **Pièces protégées** (`protected_rooms`), **appareils protégés** (`protected_devices`, membres
+  d'un groupe compris) et **appareils sans pièce** (`protect_unassigned`) : l'ordre attend une
+  personne, comme pour la famille au tableau de bord.
+- **`dashboard = "pin"`** : tout ordre attend le code, celui-ci aussi.
+- **`[[guard.code_each_time]]`** : un ordre qui veut le code à chaque fois le veut toujours.
+- **Ce qu'est une lumière** : un appareil qui sait faire un niveau, une couleur ou un blanc
+  (`brightness`, `color`, `color_temp`), jamais d'après son nom ; seulement son point
+  marche/arrêt (`on_off`), avec `true` ou `false`. Un groupe ne compte que si aucun membre,
+  à n'importe quelle profondeur, n'est une serrure ou une machine au travail (`lock`,
+  `control`). Une prise, un réglage, un niveau ou une couleur restent des ordres d'agent.
+- **Qui est un satellite** : établi par le serveur (le tour que le pilote du satellite ouvre
+  lui-même, `satellite:<appareil>`), jamais d'après la demande : `surface` et `spoken` d'un appel
+  HTTP ou MCP ne donnent aucun droit. L'assistant écrit, le micro du tableau de bord, MCP et les
+  automatismes gardent la garde des agents.
+- **Le journal** : ces ordres restent de l'origine `assistant`, avec l'acteur `Moli (voix)`.
+
+Limite : quiconque parle assez fort près d'un satellite peut allumer ou éteindre une lumière
+pendant les heures calmes ; c'est ce que le réglage accepte, et pourquoi il est coupé par défaut.
+
+Preuves : `a_satellite_switches_a_light_in_quiet_hours_and_says_a_short_word`,
+`without_the_setting_quiet_hours_hold_a_satellite_s_light`,
+`the_satellite_cannot_be_claimed_by_a_request` et `the_setting_keeps_every_other_protection`
+dans `crates/moli-assistant/src/voice_lights_tests.rs`.
+
+Limite connue : un automatisme validé **avant** qu'une règle `code_each_time` soit écrite
+continue de tourner ; après avoir ajouté la règle, le revalider (avec le code). Moli les nomme
+au démarrage (avertissement au journal) : la validation retient si le code a été tapé
+(`approved_with_code`, hors de l'empreinte, jamais repris de ce qui est enregistré). Un
+automatisme validé avant cette version est nommé aussi tant qu'il n'est pas revalidé. Preuve :
+`an_automation_approved_before_the_rule_is_named_at_start` dans `crates/moli-automation/tests/engine.rs`.
 
 ## 5. Règles de conception
 
@@ -148,12 +269,19 @@ Ce que les PR suivantes respectent, décidé dans #136 :
 
 ## 6. Étapes
 
-1. Ce document et la colonne `distant` de `routes.txt`.
-2. Entrées déclarées (`lan`, `vpn`, `proxy`, `tunnel`) et règles de `check-config` (I1, I2, I4,
-   I5, I6, I9).
+1. Fait (#137) : ce document et la colonne `distant` de `routes.txt`.
+2. Fait : entrées déclarées dans `[server.remote]` (`vpn`, `proxies` ; le réseau de la maison et
+   `[server.access]` restent comme avant), colonne `distant` appliquée, règles au démarrage et
+   dans `check-config` (I1, I2, I4, I6, I9). Une entrée `tunnel` générique vient avec l'étape 4.
 3. Sessions par appareil, révocation, bouton « couper l'accès distant » (I7, I10).
 4. Identité signée générique (JWKS : Cloudflare Access, Authentik, Authelia, Pomerium, Keycloak)
    et authentification récente (I3, I4).
 5. Journal d'authentification, fichiers CrowdSec et fail2ban dans `tools/`, batterie d'attaque
    contre une instance jetable (I8).
 6. Passkeys et TOTP.
+
+Piste à développer (pas dans cette série) : **Pangolin**, un accès distant par un VPS que
+l'utilisateur possède (tunnel WireGuard sortant de la maison, proxy et identité sur son propre
+serveur), plutôt que par le réseau d'un tiers comme Cloudflare. Il se brancherait sur les mêmes
+entrées déclarées (`tunnel`, étape 4) : Moli revérifie tout, la colonne `distant` et les invariants
+ne changent pas.

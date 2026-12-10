@@ -9,9 +9,12 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use moli_assistant::{Assistant, AssistantError, CorrectionError, ProposalError, Speech, Turn};
+use moli_assistant::{
+    Assistant, AssistantError, CorrectionError, MascotPatch, MascotRequest, ProposalError, Speech,
+    Turn,
+};
 use moli_runtime::Hub;
-use serde_json::json;
+use serde_json::{Map, Value as Json, json};
 
 use crate::caller::Caller;
 use crate::session::Sessions;
@@ -449,6 +452,58 @@ pub(crate) async fn settings(Extension(Moli(moli)): Extension<Moli>) -> Response
         Some(moli) => axum::Json(moli.settings()).into_response(),
         None => not_configured(),
     }
+}
+
+pub(crate) async fn mascot_appearance(Extension(Moli(moli)): Extension<Moli>) -> Response {
+    match moli {
+        Some(moli) => axum::Json(moli.mascot_appearance()).into_response(),
+        None => not_configured(),
+    }
+}
+
+pub(crate) async fn set_mascot_appearance(
+    Extension(Moli(moli)): Extension<Moli>,
+    axum::Json(body): axum::Json<Map<String, Json>>,
+) -> Response {
+    let Some(moli) = moli else {
+        return not_configured();
+    };
+    let Ok(patch) = serde_json::from_value::<MascotPatch>(Json::Object(body)) else {
+        return invalid_mascot_request(&moli_i18n::tr!("assistant.mascot.invalid_appearance"));
+    };
+    match moli.set_mascot_appearance(patch).await {
+        Ok(appearance) => axum::Json(appearance).into_response(),
+        Err(error) => failure(&error),
+    }
+}
+
+pub(crate) async fn mascot_action(
+    Extension(Moli(moli)): Extension<Moli>,
+    axum::Json(body): axum::Json<Map<String, Json>>,
+) -> Response {
+    let Some(moli) = moli else {
+        return not_configured();
+    };
+    let Ok(request) = serde_json::from_value::<MascotRequest>(Json::Object(body)) else {
+        return invalid_mascot_request(&moli_i18n::tr!("assistant.mascot.invalid"));
+    };
+    match moli.mascot_action(request.action) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(AssistantError::Busy) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            axum::Json(json!({ "error": moli_i18n::tr!("assistant.mascot.busy") })),
+        )
+            .into_response(),
+        Err(error) => failure(&error),
+    }
+}
+
+fn invalid_mascot_request(error: &str) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        axum::Json(json!({ "error": error })),
+    )
+        .into_response()
 }
 
 #[derive(serde::Deserialize)]

@@ -1,16 +1,20 @@
 <script>
   import { onMount } from 'svelte';
   import { home, hub, value, isOn, nameOf, deviceKind, doorOpen, act } from '../lib/home.svelte.js';
-  import { isValve } from '../lib/capabilities.js';
-  import { energy, useEnergy, euros, kwh, watts, power, liveLook, billOf } from '../lib/energy-live.svelte.js';
-  import { offPeak, nextChange, clockText, minutesText, windowText, baseload, typicalDay, todayByHour, prices, advise } from '../lib/energy-advice.js';
-  import { t } from '../../lib/i18n.svelte.js';
+  import { isValve, voltagePoint } from '../lib/capabilities.js';
+  import { energy, useEnergy, euros, kwh, watts, power, volts, liveLook, billOf } from '../lib/energy-live.svelte.js';
+  import { offPeak, nextChange, clockText, minutesText, windowText, baseload, prices, advise } from '../lib/energy-advice.js';
+  import { t, locale } from '../../lib/i18n.svelte.js';
   import Icon from '../ui/Icon.svelte';
   import EnergyChart from '../ui/EnergyChart.svelte';
   import TariffPie from '../ui/TariffPie.svelte';
-  import DayProfile from '../ui/DayProfile.svelte';
   import HousePrice from '../ui/HousePrice.svelte';
   import EnergyFlow from '../ui/EnergyFlow.svelte';
+  import DayEnergy from '../ui/DayEnergy.svelte';
+  import { batteryNow } from '../lib/battery.js';
+  import { yearOverYear, trendTone } from '../lib/year-compare.js';
+  import { offPeakShare } from '../lib/off-peak.js';
+  import { lateHouse, lastDay, vsUsual } from '../lib/energy-late.js';
 
   onMount(useEnergy);
 
@@ -34,6 +38,18 @@
   }
   const cur = $derived(s?.currency ?? '€');
 
+  // Meters a day late and nothing live (a Linky through Enedis, a Gazpar
+  // through GRDF): the last day known instead of « now » and « today ».
+  const late = $derived(lateHouse(s));
+  const elecDay = $derived(late ? lastDay(s, 'electricity') : null);
+  const gasDay = $derived(lastDay(s, 'gas'));
+  const hasCircuits = $derived((s?.meters ?? []).some((m) => m.role === 'circuit' || m.role === 'appliance'));
+  const dayText = (ms) => {
+    const text = new Date(ms).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', timeZone: s?.timezone });
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  };
+  const shortDay = (ms) => new Date(ms).toLocaleDateString(locale(), { day: 'numeric', month: 'short', timeZone: s?.timezone });
+
   const livePower = (point, fallback) => {
     if (!point) return fallback ?? null;
     const i = point.indexOf('/');
@@ -41,10 +57,36 @@
     return typeof v === 'number' ? v : (fallback ?? null);
   };
 
+  // The home battery: its charge and power read live from their points.
+  const battery = $derived(batteryNow(s, (point) => livePower(point)));
+
   const total = $derived(s?.meters.find((m) => m.role === 'total'));
   const now = $derived(total ? livePower(total.power, total.power_w) : null);
   const meterNow = $derived(s?.live ? livePower(s.live.point, s.live.value) : null);
   const look = $derived(liveLook(meterNow, s?.live?.warn));
+
+  // The phase-1 voltage of the live meter's device (semantic `voltage`:
+  // Linky's `voltage_1`, a teleinfo profile's `tension`): what the « En ce moment »
+  // line says, where the plan reference used to be — under load, the volts the
+  // house actually gets say more than the amps it is allowed to ask for.
+  const liveVoltage = $derived.by(() => {
+    const point = s?.live?.point;
+    if (!point) return null;
+    const i = point.indexOf('/');
+    if (i < 0) return null;
+    const device = hub.devices[point.slice(0, i)];
+    const key = voltagePoint(device)?.key;
+    const v = key != null ? device?.state?.[key]?.value : null;
+    return typeof v === 'number' ? v : null;
+  });
+
+  // What the line under the big figure says: the volts measured, or, for a
+  // meter that reports none, the plan it is billed on.
+  const planWord = $derived(
+    liveVoltage != null
+      ? t('energie.now.tension', { value: volts(liveVoltage) })
+      : t('energie.now.plan', { plan: power(s?.live?.max, s?.live?.unit) }),
+  );
 
   // Appliances measured at their plug: shown inside their circuit, or
   // inside what no circuit explains (never added on top).
@@ -54,6 +96,9 @@
   const lights = $derived(appliances.filter((a) => a.estimated && !a.within));
   const inside = (row) =>
     row === '__lights' ? lights : appliances.filter((a) => (a.within ?? '__rest') === row && !(a.estimated && !a.within));
+  // Measured appliances outside any circuit: inside « le reste » when the
+  // house's total tells it, a line of their own when nothing does.
+  const alone = $derived(appliances.filter((a) => !a.within && !a.estimated));
 
   // Who draws power right now: each circuit, then what none explains.
   const draws = $derived.by(() => {
@@ -66,6 +111,8 @@
     if (now != null) {
       const rest = Math.max(0, now - list.reduce((t, c) => t + c.w, 0));
       list.push({ id: '__rest', name: t('energie.reste'), w: rest, rest: true });
+    } else {
+      for (const a of alone) list.push({ id: a.id, name: a.name, w: Math.max(0, livePower(a.power, a.power_w) ?? 0) });
     }
     return list
       .filter((c) => c.w >= 1)
@@ -123,6 +170,8 @@
         cost: r.cost != null ? Math.max(0, r.cost - (litCost ?? 0)) : null,
         rest: true,
       });
+    } else {
+      for (const a of alone) list.push({ id: a.id, name: a.name, ...(period.meters[a.id] ?? { kwh: 0 }) });
     }
     return list
       .filter((p) => p.kwh > 0.01)
@@ -137,14 +186,8 @@
   });
   const partsMax = $derived(Math.max(0.01, ...parts.map((p) => p.kwh)));
   const partsTotal = $derived(parts.reduce((t, p) => t + p.kwh, 0));
-  // This month, the share billed off-peak.
-  const offShare = $derived.by(() => {
-    const grid = (s?.meters ?? []).filter((m) => m.role === 'grid');
-    const of = (re) => grid.filter((m) => re.test(m.id + m.name)).reduce((t, m) => t + (s.month.meters[m.id]?.kwh ?? 0), 0);
-    const off = of(/hc|creuse/i);
-    const all = grid.reduce((t, m) => t + (s.month.meters[m.id]?.kwh ?? 0), 0);
-    return all > 1 ? Math.round((off / all) * 100) : null;
-  });
+  // This month, the share billed off-peak (none with a single price).
+  const offShare = $derived(offPeakShare(s));
 
   // Learned from the last week: off-peak hours, typical day, night floor.
   let tariff = $state(null);
@@ -162,6 +205,24 @@
       /* next round */
     }
   }
+  // This month against the same days a year ago (lib/year-compare.js):
+  // the daily series, read once an hour (only whole days count).
+  let days = $state(null);
+  async function loadDays() {
+    try {
+      const r = await fetch('/api/energy/series?step=day&count=400');
+      days = r.ok ? await r.json() : null;
+    } catch {
+      /* next round */
+    }
+  }
+  const yearBought = $derived(yearOverYear(days, home.now, 'bought'));
+  const monthName = (d) => d.toLocaleDateString(locale(), { month: 'short', year: 'numeric' });
+  onMount(() => {
+    loadDays();
+    const every = setInterval(loadDays, 60 * 60_000);
+    return () => clearInterval(every);
+  });
   onMount(() => {
     // Every 10 minutes: today's hours fill in as they go.
     const timer = setInterval(learn, 10 * 60_000);
@@ -177,8 +238,6 @@
 
   const windows = $derived(offPeak(tariff, home.now));
   const change = $derived(nextChange(windows, home.now));
-  const profile = $derived(typicalDay(week));
-  const todayHours = $derived(todayByHour(week, home.now));
   const base = $derived(baseload(week));
   const price = $derived(prices(s));
 
@@ -218,8 +277,18 @@
       : [],
   );
 
-  let range = $state('hour');
-  let by = $state('devices');
+  // The history: the last 24 hours for a house measured live, the last 30
+  // days for one whose meters report a day late (its last 24 hours are
+  // always empty); 24 h stays a click away. Chosen by hand, kept.
+  let picked = $state(null);
+  const range = $derived(picked ?? (late ? 'day' : 'hour'));
+  let pickedBy = $state('devices');
+  // « Appareils » and « Tarif » say the same thing without circuits, measured
+  // appliances nor more than one billed meter (peak / off-peak): no switch.
+  const splits = $derived(
+    hasCircuits || (s?.meters ?? []).filter((m) => m.role === 'grid' || m.role === 'total').length > 1,
+  );
+  const by = $derived(splits ? pickedBy : 'tariff');
   const RANGES = [
     ['hour', 'energie.range.hour'],
     ['day', 'energie.range.day'],
@@ -240,15 +309,33 @@
     <p class="muted">{energy.missing ? t('energie.aucun_compteur') : t('energie.chargement')}</p>
   {:else}
     <div class="heads">
+      {#if late}
+        {#each [elecDay, gasDay].filter(Boolean) as d (d.energy)}
+          {@const vs = vsUsual(d)}
+          <section class="card">
+            <span class="eyebrow">{t(d.energy === 'gas' ? 'energie.dernier.gaz' : 'energie.dernier.elec')}</span>
+            <strong class="big num">{kwh(d.amount.kwh)} <small>kWh</small></strong>
+            <span class="muted small">{dayText(d.day)}</span>
+            <div class="row">
+              {#if d.amount.cost != null}<b class="num">{euros(d.amount.cost, cur)}</b>{/if}
+              {#if vs != null}
+                <span class="chip {trendTone(vs)}" title={t('energie.dernier.habituel_aide', { n: d.usual_days, kwh: kwh(d.usual.kwh) })}>
+                  {t('energie.dernier.vs_habituel', { n: `${vs > 0 ? '+' : ''}${vs}` })}
+                </span>
+              {/if}
+            </div>
+          </section>
+        {/each}
+      {:else}
       <section class="card now" class:hued={look.hue != null} style:--h={look.hue}>
         <span class="eyebrow">{t('energie.now.titre')}</span>
         {#if s.live}
           <strong class="big num">{power(meterNow, s.live.unit)}</strong>
-          <div class="meter" title={t('energie.abonnement', { power: power(s.live.max, s.live.unit) })}>
+          <div class="meter">
             <i style:width="{Math.min(100, ((meterNow ?? 0) / s.live.max) * 100)}%"></i>
             <b style:left="{(s.live.warn / s.live.max) * 100}%"></b>
           </div>
-          <span class="muted small">{t(now != null ? 'energie.now.detail_fine' : 'energie.now.detail', { level: look.word, plan: power(s.live.max, s.live.unit), fine: watts(now) })}</span>
+          <span class="muted small">{t(now != null ? 'energie.now.detail_fine' : 'energie.now.detail', { level: look.word, detail: planWord, fine: watts(now) })}</span>
         {:else}
           <strong class="big num">{watts(now)}</strong>
         {/if}
@@ -264,12 +351,13 @@
         <div class="row">
           <b class="num">{euros(s.today.total.cost, cur)}</b>
           {#if vsYesterday != null}
-            <span class="chip {vsYesterday > 10 ? 'warm' : vsYesterday < -10 ? 'good' : ''}">
+            <span class="chip {trendTone(vsYesterday)}">
               {t('energie.vs_hier', { n: `${vsYesterday > 0 ? '+' : ''}${vsYesterday}` })}
             </span>
           {/if}
         </div>
       </section>
+      {/if}
 
       <section class="card">
         <span class="eyebrow">{t('energie.mois.titre')}</span>
@@ -284,8 +372,15 @@
               {/if}
             </span>
           {/if}
-          {#if monthDelta != null}<span class="chip {monthDelta > 5 ? 'warm' : monthDelta < -5 ? 'good' : ''}">{t('energie.mois.vs', { n: `${monthDelta > 0 ? '+' : ''}${monthDelta}` })}</span>{/if}
+          {#if monthDelta != null}<span class="chip {trendTone(monthDelta)}">{t('energie.mois.vs', { n: `${monthDelta > 0 ? '+' : ''}${monthDelta}` })}</span>{/if}
+          {#if yearBought}
+            <span
+              class="chip {trendTone(yearBought.pct)}"
+              title={t('energie.mois.vs_an_aide', { jours: yearBought.days, avant: kwh(yearBought.before), maintenant: kwh(yearBought.now) })}
+            >{t('energie.mois.vs_an', { n: `${yearBought.pct > 0 ? '+' : ''}${yearBought.pct}`, mois: monthName(yearBought.month) })}</span>
+          {/if}
           {#if offShare != null}<span class="muted small">{t('energie.mois.creuses', { n: offShare })}</span>{/if}
+          {#if elecDay}<span class="muted small">{t('energie.dernier.jusqu_au', { day: shortDay(elecDay.day) })}</span>{/if}
         </div>
         {#if typeof budget === 'number'}
           <div class="budget" class:over={bill != null && bill > budget}>
@@ -307,12 +402,45 @@
         {/if}
       </section>
 
+      {#if battery}
+        <section class="card battery">
+          <span class="eyebrow">{t('energie.batterie.titre')}</span>
+          <strong class="big num">{battery.soc == null ? '—' : `${Math.round(battery.soc)} %`}</strong>
+          {#if battery.soc != null}
+            <div class="bar {battery.tone}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(battery.soc)} aria-label={t('energie.batterie.charge_pct')}>
+              <span style:width="{battery.soc}%"></span>
+            </div>
+          {/if}
+          <div class="row">
+            {#if battery.state}
+              <span class="state {battery.state} small">{t(`energie.batterie.${battery.state}`, { w: watts(Math.abs(battery.power)) })}</span>
+            {/if}
+            {#if battery.stored != null}
+              <span class="muted small num">{t('energie.batterie.stocke', { kwh: kwh(battery.stored), total: kwh(battery.capacity) })}</span>
+            {/if}
+          </div>
+          {#if battery.charged != null || battery.discharged != null}
+            <span class="muted small num">{t('energie.batterie.aujourdhui', { entre: kwh(battery.charged), sorti: kwh(battery.discharged) })}</span>
+          {/if}
+        </section>
+      {/if}
+
       {#if s.month.gas}
         <section class="card">
           <span class="eyebrow">{t('energie.gaz.titre')}</span>
-          <strong class="big num">{euros(s.month.gas.cost, cur)}</strong>
+          {#if s.month.gas.cost != null}
+            <strong class="big num">{euros(s.month.gas.cost, cur)}</strong>
+          {:else}
+            <strong class="big num">{kwh(s.month.gas.kwh)} <small>kWh</small></strong>
+          {/if}
           <div class="row">
-            <span class="muted num small">{t('energie.gaz.detail', { kwh: kwh(s.month.gas.kwh), today: euros(s.today.gas?.cost, cur) })}</span>
+            {#if gasDay}
+              <span class="muted num small">{t('energie.gaz.detail_mois', { kwh: kwh(s.month.gas.kwh) })}</span>
+              {#if s.gas_projection?.cost != null}<span class="muted num small">{t('energie.mois.fin', { cost: euros(s.gas_projection.cost, cur) })}</span>{/if}
+              <span class="muted small">{t('energie.dernier.jusqu_au', { day: shortDay(gasDay.day) })}</span>
+            {:else}
+              <span class="muted num small">{t('energie.gaz.detail', { kwh: kwh(s.month.gas.kwh), today: euros(s.today.gas?.cost, cur) })}</span>
+            {/if}
           </div>
         </section>
       {/if}
@@ -320,6 +448,19 @@
     </div>
 
     <EnergyFlow />
+
+    <!-- The day hour by hour: used, from the sun, bought, the usual day, and
+         with panels what they made against the forecast (solcast driver). -->
+    {#if week && !(late && !hasCircuits)}
+      <DayEnergy
+        {week}
+        {windows}
+        {base}
+        cost={s.today.total.cost}
+        currency={cur}
+        foot={windows.length ? t('energie.journee.creuses', { windows: windows.map(windowText).join(t('energie.et')) }) : ''}
+      />
+    {/if}
 
     {#if tips.length}
       <section class="card tips">
@@ -338,6 +479,9 @@
       </section>
     {/if}
 
+    <!-- Who draws now and where it went: nothing to say without a live
+         measure nor circuits (the house's meters report a day late). -->
+    {#if !(late && !hasCircuits)}
     <div class="split">
       <section class="card">
         <div class="card-head"><h2><Icon name="flash" size={18} />{t('energie.direct.titre')}</h2></div>
@@ -396,35 +540,30 @@
         {/if}
       </section>
     </div>
-
-    <TariffPie {windows} />
-
-    {#if profile}
-      <section class="card">
-        <div class="card-head"><h2><Icon name="clock" size={18} />{t('energie.journee.titre')}</h2></div>
-        <DayProfile {profile} {windows} {base} today={todayHours} now={home.now} />
-        {#if windows.length}
-          <p class="foot muted">{t('energie.journee.creuses', { windows: windows.map(windowText).join(t('energie.et')) })}</p>
-        {/if}
-      </section>
     {/if}
+
+    <!-- Peak and off-peak only for a house with such a tariff ([energy.tariff]). -->
+    {#if s?.period_point}<TariffPie {windows} />{/if}
 
     <section class="card">
       <div class="card-head">
         <h2><Icon name="tune" size={18} />{t('energie.histo.titre')}</h2>
+        {#if splits}
         <div class="seg" role="group" aria-label={t('energie.histo.empile')}>
-          <button class:on={by === 'devices'} onclick={() => (by = 'devices')}>{t('energie.histo.appareils')}</button>
-          <button class:on={by === 'tariff'} onclick={() => (by = 'tariff')}>{t('energie.histo.tarif')}</button>
+          <button class:on={by === 'devices'} onclick={() => (pickedBy = 'devices')}>{t('energie.histo.appareils')}</button>
+          <button class:on={by === 'tariff'} onclick={() => (pickedBy = 'tariff')}>{t('energie.histo.tarif')}</button>
         </div>
+        {/if}
         <div class="seg" role="group" aria-label={t('energie.periode')}>
           {#each RANGES as [key, label] (key)}
-            <button class:on={range === key} onclick={() => (range = key)}>{t(label)}</button>
+            <button class:on={range === key} onclick={() => (picked = key)}>{t(label)}</button>
           {/each}
         </div>
       </div>
-      <EnergyChart {range} {by} />
+      <EnergyChart {range} {by} stackGas={late} />
       <p class="foot muted">
-        {by === 'devices' ? t('energie.histo.note_appareils') : t('energie.histo.note_tarif')}
+        {!splits ? t('energie.histo.note_compteurs') : by === 'devices' ? t('energie.histo.note_appareils') : t('energie.histo.note_tarif')}
+        {#if late && gasDay}{t('energie.histo.note_gaz')}{/if}
         {t('energie.histo.avant_moli')}
       </p>
     </section>
@@ -600,6 +739,35 @@
 
   .budget.over .bar span {
     background: var(--alert);
+  }
+
+  /* The battery's charge: green, orange under 40 %, red under 20 %. */
+  .battery .bar {
+    margin-bottom: 10px;
+  }
+
+  .battery .bar.mid span {
+    background: var(--warm);
+  }
+
+  .battery .bar.low span {
+    background: var(--alert);
+  }
+
+  .battery .state {
+    font-weight: 650;
+  }
+
+  .battery .state.charge {
+    color: var(--good);
+  }
+
+  .battery .state.decharge {
+    color: var(--warm);
+  }
+
+  .battery .state.repos {
+    color: var(--ink-3);
   }
 
   .budget.over .small.num {

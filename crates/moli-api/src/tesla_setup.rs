@@ -133,8 +133,8 @@ fn command_error_response(error: CommandError) -> Response {
     let code = match &error {
         CommandError::UnknownPoint | CommandError::DriverUnavailable => "driver_not_running",
         CommandError::Busy => "driver_busy",
-        CommandError::Timeout => "timeout",
-        CommandError::Driver(_) => "driver_refused",
+        CommandError::Timeout | CommandError::OutcomeUnknown => "timeout",
+        CommandError::Driver(_) | CommandError::DriverRefused(_) => "driver_refused",
         CommandError::Mirror => "mirror_house",
         CommandError::Invalid(_) | CommandError::ReadOnly | CommandError::NeedsApproval { .. } => {
             "invalid"

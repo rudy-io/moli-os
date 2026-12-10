@@ -8,16 +8,19 @@
 
 pub mod config;
 mod estimate;
+pub mod latest;
 pub mod load;
 pub mod meter;
+pub mod plugs;
 pub mod points;
 mod price;
 pub mod report;
+mod share;
 mod store;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use jiff::tz::TimeZone;
 use moli_core::{Event, PointId, Unit, Value, now_ms};
@@ -27,7 +30,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use config::{Config, MeterConfig, Reset, Role, Tariff};
+pub use config::{Battery, Config, MeterConfig, Reset, Role, Tariff};
 use meter::{Integral, Outcome, Reading, Tracker};
 pub use price::HousePrice;
 use price::HousePrices;
@@ -49,7 +52,12 @@ struct Inner {
     hub: Hub,
     /// The house's price of a kWh, shared with the recorder.
     prices: HousePrices,
+    /// Live power of the meters that share a plug (W, ts), as the
+    /// recorder splits it.
+    shared: Shared,
 }
+
+type Shared = Arc<Mutex<HashMap<String, (f64, u64)>>>;
 
 /// A meter as the surfaces show it, with its live power if known.
 #[derive(Clone, Debug, Serialize)]
@@ -74,6 +82,12 @@ pub struct MeterInfo {
     /// Estimated from the light's model, not measured.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub estimated: bool,
+    /// Reports its hours a day late (Linky, GRDF): nothing for today yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub history: bool,
+    /// Its own price of a kWh (`price` in moli.toml).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<f64>,
 }
 
 /// The supplier's meter right now (`[energy.live]`).
@@ -102,15 +116,22 @@ pub struct Flows {
     /// it sends out (the `total` meter's power, a clamp that sees both ways).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grid_w: Option<f64>,
-    /// What the home uses: bought + made.
+    /// The home battery, signed: positive while it charges, negative while
+    /// it gives back (`[energy.battery] power`, else the `charge` /
+    /// `discharge` meters' powers).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery_w: Option<f64>,
+    /// What the home uses: bought + made, less what the battery takes,
+    /// plus what it gives back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consumption_w: Option<f64>,
 }
 
 impl Flows {
-    /// From the meters' live powers (`None` without a solar power).
+    /// From the meters' live powers and the battery's (`None` without a
+    /// solar power).
     #[must_use]
-    pub fn of(meters: &[MeterInfo]) -> Option<Self> {
+    pub fn of(meters: &[MeterInfo], battery_w: Option<f64>) -> Option<Self> {
         let solar: Vec<f64> = meters
             .iter()
             .filter(|m| m.role == Role::Solar)
@@ -128,9 +149,112 @@ impl Flows {
         Some(Self {
             production_w,
             grid_w,
-            consumption_w: grid_w.map(|g| (g + production_w).max(0.0)),
+            battery_w,
+            consumption_w: grid_w.map(|g| (g + production_w - battery_w.unwrap_or(0.0)).max(0.0)),
         })
     }
+}
+
+/// The home battery right now (`[energy.battery]`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct BatteryInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soc_point: Option<String>,
+    /// State of charge, in %.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soc: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soc_ts: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_point: Option<String>,
+    /// Signed like `Flows::battery_w`: positive while it charges. Without
+    /// `power_point`, from the `charge` / `discharge` meters (their `power`
+    /// in `meters`, which live views read themselves).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_w: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_ts: Option<u64>,
+    /// The power point reads positive while discharging: live views that
+    /// read it themselves flip it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub discharge_positive: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacity_kwh: Option<f64>,
+    /// What the charge holds now (kWh), with a capacity and a charge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stored_kwh: Option<f64>,
+}
+
+impl BatteryInfo {
+    /// From the configuration and the points' current values (value, ts).
+    #[must_use]
+    pub fn of(
+        config: &config::Battery,
+        soc: Option<(f64, u64)>,
+        power: Option<(f64, u64)>,
+    ) -> Self {
+        // A charge outside 0–100 % is a bad reading, not a state.
+        let soc = soc.filter(|(v, _)| v.is_finite() && (0.0..=100.0).contains(v));
+        let power = power
+            .filter(|(w, _)| w.is_finite())
+            .map(|(w, ts)| (if config.discharge_positive { -w } else { w }, ts));
+        Self {
+            soc_point: config.soc.clone(),
+            soc: soc.map(|(v, _)| v),
+            soc_ts: soc.map(|(_, ts)| ts),
+            power_point: config.power.clone(),
+            power_w: power.map(|(w, _)| w),
+            power_ts: power.map(|(_, ts)| ts),
+            discharge_positive: config.discharge_positive,
+            capacity_kwh: config.capacity_kwh,
+            stored_kwh: config
+                .capacity_kwh
+                .zip(soc)
+                .map(|(c, (v, _))| (c * v).round() / 100.0),
+        }
+    }
+
+    /// Without a `power` point, the power from the `charge` / `discharge`
+    /// meters' own power points instead ([`meters_battery_power`]).
+    #[must_use]
+    pub fn or_meters(mut self, meters: &[MeterInfo]) -> Self {
+        if self.power_point.is_none()
+            && let Some((w, ts)) = meters_battery_power(meters)
+        {
+            self.power_w = Some(w);
+            self.power_ts = Some(ts);
+        }
+        self
+    }
+}
+
+/// The battery's power from the `charge` / `discharge` meters' power
+/// points, like `solar` gives the production: what goes in less what comes
+/// out (W, positive while charging). For a battery that says both as
+/// positive powers (a Jackery's `charge_power` and `discharge_power`, its
+/// meters integrated). Each point once (two indexes may share one); `None`
+/// when none of them reads.
+#[must_use]
+pub fn meters_battery_power(meters: &[MeterInfo]) -> Option<(f64, u64)> {
+    let mut seen = HashSet::new();
+    let mut out: Option<(f64, u64)> = None;
+    for m in meters {
+        let sign = match m.role {
+            Role::Charge => 1.0,
+            Role::Discharge => -1.0,
+            _ => continue,
+        };
+        let (Some(point), Some(w)) = (&m.power, m.power_w) else {
+            continue;
+        };
+        if !w.is_finite() || !seen.insert(point.as_str()) {
+            continue;
+        }
+        // A battery at rest may read a few negative watts: nothing moves.
+        let (sum, ts) = out.unwrap_or((0.0, 0));
+        out = Some((sum + sign * w.max(0.0), ts.max(m.power_ts.unwrap_or(0))));
+    }
+    out
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -154,6 +278,9 @@ pub struct Summary {
     /// Where the power goes right now, with solar meters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flows: Option<Flows>,
+    /// The home battery right now, with `[energy.battery]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery: Option<BatteryInfo>,
     pub today: Period,
     pub yesterday: Period,
     pub month: Period,
@@ -161,6 +288,13 @@ pub struct Summary {
     /// This month at the pace so far.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub month_projection: Option<Amount>,
+    /// The gas this month at the pace so far.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gas_projection: Option<Amount>,
+    /// For each energy read a day late, its last day known: what a house
+    /// without a live measure looks at instead of « today ».
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub last_days: Vec<latest::LastDay>,
     /// The subscription per month, for an estimated bill.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monthly_fee: Option<f64>,
@@ -196,16 +330,43 @@ impl Energy {
         config: Config,
         cancel: CancellationToken,
     ) -> Result<(Self, JoinHandle<()>), EnergyError> {
+        Self::start_with_history(hub, path, config, cancel, None)
+    }
+
+    /// Like `start`, with the history: a plug shared with a printer that was
+    /// already printing when Moli started finds « before » there.
+    pub fn start_with_history(
+        hub: &Hub,
+        path: &Path,
+        config: Config,
+        cancel: CancellationToken,
+        history: Option<moli_history::History>,
+    ) -> Result<(Self, JoinHandle<()>), EnergyError> {
         config.check().map_err(EnergyError::Invalid)?;
         let tz =
             TimeZone::get(&config.timezone).map_err(|e| EnergyError::Invalid(e.to_string()))?;
         let store = Arc::new(Store::open(path)?);
         // Subscribe before reading anything: no reading falls in between.
         let events = hub.subscribe();
+        let sources: Vec<(String, String)> = config
+            .meters
+            .iter()
+            .map(|m| (m.id.clone(), m.point.clone()))
+            .collect();
+        for meter in store.follow_sources(&sources)? {
+            tracing::warn!(
+                meter,
+                "energy meter reads another point: starting from its first reading, nothing counted"
+            );
+        }
         let last = store.last_readings()?;
+        let suspects = store.suspects()?;
         let prices = HousePrices::new(store.house_prices()?);
+        let shared = Shared::default();
         let recorder = Recorder::new(hub.clone(), config.clone(), last, Arc::clone(&store))
-            .with_prices(prices.clone());
+            .with_suspects(&suspects)
+            .with_prices(prices.clone())
+            .with_shares(Arc::clone(&shared), history);
         let task = tokio::spawn(recorder.run(events, cancel));
         let energy = Self {
             inner: Arc::new(Inner {
@@ -214,6 +375,7 @@ impl Energy {
                 tz,
                 hub: hub.clone(),
                 prices,
+                shared,
             }),
         };
         Ok((energy, task))
@@ -238,6 +400,55 @@ impl Energy {
         Ok(before)
     }
 
+    /// Every price of the house at once, as edited from the dashboard (a
+    /// past price corrected, one added with its date, one removed). The hours
+    /// already filed from the first change on take the new prices, for the
+    /// meters the house's price prices (see [`Self::house_priced`]).
+    /// Returns how many hours were priced again.
+    pub async fn set_house_prices(&self, prices: Vec<HousePrice>) -> Result<usize, EnergyError> {
+        if prices.is_empty() {
+            return Err(EnergyError::Invalid(
+                "keep at least one price: without any, every hour would lose its cost".into(),
+            ));
+        }
+        let mut new = prices;
+        new.sort_by_key(|p| p.since);
+        for p in &new {
+            config::check_price(p.price).map_err(EnergyError::Invalid)?;
+        }
+        if new.windows(2).any(|w| w[0].since == w[1].since) {
+            return Err(EnergyError::Invalid(
+                "two prices begin at the same moment".into(),
+            ));
+        }
+        let old = self.inner.prices.all();
+        let Some(from) = price::first_change(&old, &new) else {
+            return Ok(0);
+        };
+        let meters = self.house_priced();
+        let store = Arc::clone(&self.inner.store);
+        let kept = new.clone();
+        let repriced = blocking(move || store.replace_house_prices(&kept, &meters, from)).await?;
+        self.inner.prices.replace(new);
+        Ok(repriced)
+    }
+
+    /// The meters priced by the house's price: they consume, have no price
+    /// of their own, and the house has no tariff periods (whose prices come
+    /// first, and whose past periods are not kept).
+    fn house_priced(&self) -> Vec<String> {
+        let config = &self.inner.config;
+        if config.tariff.is_some() {
+            return Vec::new();
+        }
+        config
+            .meters
+            .iter()
+            .filter(|m| m.role.consumes() && m.price.is_none() && m.price_point.is_none())
+            .map(|m| m.id.clone())
+            .collect()
+    }
+
     #[must_use]
     pub fn config(&self) -> &Config {
         &self.inner.config
@@ -245,12 +456,23 @@ impl Energy {
 
     fn meters(&self) -> Vec<MeterInfo> {
         let hub = &self.inner.hub;
-        self.inner
-            .config
+        let config = &self.inner.config;
+        let shared = self
+            .inner
+            .shared
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default();
+        config
             .meters
             .iter()
             .map(|m| {
-                let power = if m.estimate {
+                // A plug feeding two things: its power is theirs together,
+                // only the split says each one's.
+                let split = config.shares_a_plug(m);
+                let power = if split {
+                    shared.get(&m.id).copied()
+                } else if m.estimate {
                     device_of(&m.point)
                         .and_then(|d| current_estimate(hub, &d))
                         .map(|w| (w, now_ms()))
@@ -264,12 +486,14 @@ impl Energy {
                     name: m.name.clone(),
                     role: m.role,
                     point: m.point.clone(),
-                    power: m.power_point().map(str::to_owned),
+                    power: m.power_point().filter(|_| !split).map(str::to_owned),
                     power_w: power.map(|(w, _)| w),
                     power_ts: power.map(|(_, ts)| ts),
                     within: m.within.clone(),
                     feeds: m.feeds.clone(),
                     estimated: m.estimate,
+                    history: m.history,
+                    price: m.price,
                 }
             })
             .collect()
@@ -294,6 +518,30 @@ impl Energy {
             value: state.map(|(v, _)| v),
             ts: state.map(|(_, ts)| ts),
         })
+    }
+
+    /// With `[energy.battery]`, or `charge` / `discharge` meters that say
+    /// their power (then without a charge nor a capacity).
+    fn battery(&self, meters: &[MeterInfo]) -> Option<BatteryInfo> {
+        let by_meters = config::Battery::default();
+        let battery = match &self.inner.config.battery {
+            Some(battery) => battery,
+            None if meters
+                .iter()
+                .any(|m| matches!(m.role, Role::Charge | Role::Discharge) && m.power.is_some()) =>
+            {
+                &by_meters
+            }
+            None => return None,
+        };
+        let hub = &self.inner.hub;
+        let read = |point: &Option<String>| {
+            point
+                .as_ref()
+                .and_then(|p| hub.current_state(&PointId::from(p.clone())))
+                .and_then(|s| s.value.as_f64().map(|v| (v, s.ts)))
+        };
+        Some(BatteryInfo::of(battery, read(&battery.soc), read(&battery.power)).or_meters(meters))
     }
 
     fn period_now(&self) -> Option<String> {
@@ -325,6 +573,7 @@ impl Energy {
         let month_period = Period::of(config, &rows, month, month_end);
         let period = self.period_now();
         let meters = self.meters();
+        let battery = self.battery(&meters);
         Ok(Summary {
             currency: config.currency.clone(),
             timezone: config.timezone.clone(),
@@ -335,16 +584,27 @@ impl Energy {
                 .or_else(|| self.inner.prices.at(now)),
             period_point: config.tariff.as_ref().map(|t| t.period.clone()),
             period,
-            flows: Flows::of(&meters),
+            flows: Flows::of(&meters, battery.as_ref().and_then(|b| b.power_w)),
+            battery,
             meters,
             live: self.live(),
             today: Period::of(config, &rows, today, tomorrow),
             yesterday: Period::of(config, &rows, yesterday, today),
             month_projection: report::projection(
-                &month_period,
-                pace_until(config, &rows, month, now),
+                &month_period.total,
+                month,
+                latest::reach(config, &rows, month, now, latest::Energy::Electricity),
                 month_end,
             ),
+            gas_projection: month_period.gas.as_ref().and_then(|gas| {
+                report::projection(
+                    gas,
+                    month,
+                    latest::reach(config, &rows, month, now, latest::Energy::Gas),
+                    month_end,
+                )
+            }),
+            last_days: latest::last_days(config, &rows, tz)?,
             month: month_period,
             last_month: Period::of(config, &rows, last_month, month),
             monthly_fee: config.monthly_fee,
@@ -371,6 +631,22 @@ impl Energy {
     }
 
     pub async fn report(&self, from: u64, to: u64, step: Step) -> Result<Report, EnergyError> {
+        self.report_with_precision(from, to, step, false).await
+    }
+
+    /// Recorded hourly amounts for analysis: retain precision until the final
+    /// sum, and retain an absent tariff per hour instead of folding it into a day.
+    pub async fn recorded_hours(&self, from: u64, to: u64) -> Result<Report, EnergyError> {
+        self.report_with_precision(from, to, Step::Hour, true).await
+    }
+
+    async fn report_with_precision(
+        &self,
+        from: u64,
+        to: u64,
+        step: Step,
+        exact: bool,
+    ) -> Result<Report, EnergyError> {
         if to <= from {
             return Err(EnergyError::Invalid("`to` must be after `from`".into()));
         }
@@ -384,8 +660,21 @@ impl Energy {
             currency: config.currency.clone(),
             timezone: config.timezone.clone(),
             meters: self.meters(),
-            buckets: report::buckets(&rows, from, to, step, &self.inner.tz)?,
+            buckets: if exact {
+                report::exact_buckets(&rows, from, to, step, &self.inner.tz)?
+            } else {
+                report::buckets(&rows, from, to, step, &self.inner.tz)?
+            },
         })
+    }
+}
+
+/// A `while` point saying « at work » (a printer's `printing`, a state).
+fn working(value: &Value) -> bool {
+    match value {
+        Value::Bool(b) => *b,
+        Value::Text(s) => matches!(s.to_lowercase().as_str(), "on" | "true" | "printing"),
+        other => other.as_f64().is_some_and(|v| v > 0.0),
     }
 }
 
@@ -559,30 +848,59 @@ fn price_rows(
     (priced, invalid)
 }
 
-/// How far the month's figures reach. Meters that report a day late have nothing
-/// yet for the last hours: counted as empty, they would make the pace too low.
-fn pace_until(config: &Config, rows: &[HourRow], month: u64, now: u64) -> u64 {
-    let mut main = config
-        .meters
-        .iter()
-        .filter(|m| matches!(m.role, Role::Grid | Role::Total))
-        .peekable();
-    if main.peek().is_none() || !main.clone().all(|m| m.history) {
-        return now;
-    }
-    rows.iter()
-        .filter(|r| r.hour >= month && main.clone().any(|m| m.id == r.meter))
-        .map(|r| r.hour + meter::HOUR_MS)
-        .max()
-        .unwrap_or(month)
-}
-
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, EnergyError> + Send + 'static,
 ) -> Result<T, EnergyError> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| EnergyError::Internal(e.to_string()))?
+}
+
+/// One entry of a `history` point: an hour, or a whole day (from its start
+/// to the next day's, 23 to 25 hours) when the service gives only the day.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Reported {
+    Hour { hour: u64, kwh: f64 },
+    Day { day: u64, to: u64, kwh: f64 },
+}
+
+/// The hours to file: those reported, and each whole day spread evenly over
+/// its hours when the store has none of them for this meter.
+fn reported_rows(
+    store: &Store,
+    meter: &str,
+    reported: Vec<Reported>,
+) -> Result<Vec<ImportRow>, EnergyError> {
+    let mut rows = Vec::new();
+    for entry in reported {
+        match entry {
+            Reported::Hour { hour, kwh } => rows.push(ImportRow {
+                meter: meter.to_owned(),
+                hour,
+                kwh,
+            }),
+            Reported::Day { day, to, kwh } => {
+                let hours = to.saturating_sub(day) / meter::HOUR_MS;
+                let whole =
+                    to > day && (to - day) % meter::HOUR_MS == 0 && (23..=25).contains(&hours);
+                if !whole || !kwh.is_finite() || kwh < 0.0 {
+                    continue;
+                }
+                if store.hours(day, to)?.iter().any(|r| r.meter == meter) {
+                    continue;
+                }
+                #[allow(clippy::cast_precision_loss)] // 23 to 25
+                let share = kwh / hours as f64;
+                rows.extend((0..hours).map(|i| ImportRow {
+                    meter: meter.to_owned(),
+                    hour: day + i * meter::HOUR_MS,
+                    kwh: share,
+                }));
+            }
+        }
+    }
+    Ok(rows)
 }
 
 /// Tariff periods seen, in time order: what each hour was billed as.
@@ -637,8 +955,16 @@ struct Recorder {
     hub: Hub,
     config: Config,
     store: Arc<Store>,
-    /// Meter index by point id.
-    by_point: HashMap<String, usize>,
+    /// Meter indexes by point id (two when they share a plug).
+    by_point: HashMap<String, Vec<usize>>,
+    /// Plugs feeding two things, by the id of the meter that takes the
+    /// second thing's part (`share`).
+    splits: HashMap<String, share::Split>,
+    /// The `while` points of the shares: which share they start and stop.
+    starts: HashMap<String, String>,
+    shared: Shared,
+    /// Where « before » is found when Moli started after a job did.
+    past: Option<moli_history::History>,
     trackers: HashMap<String, Tracker>,
     /// kWh per unit of each meter's point, once its device is known (kW per
     /// unit for an integrated meter).
@@ -662,18 +988,31 @@ const HOLD_TICK: std::time::Duration = std::time::Duration::from_secs(300);
 
 impl Recorder {
     fn new(hub: Hub, config: Config, last: HashMap<String, Reading>, store: Arc<Store>) -> Self {
-        let by_point = config
+        let mut by_point: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, m) in config
             .meters
             .iter()
             .enumerate()
             .filter(|(_, m)| !m.estimate)
-            .map(|(i, m)| (m.point.clone(), i))
-            .collect();
+        {
+            by_point.entry(m.point.clone()).or_default().push(i);
+        }
+        let sharing = config
+            .meters
+            .iter()
+            .filter_map(|m| m.share.as_ref().map(|s| (m.id.clone(), s.when.clone())));
+        let (splits, starts) = sharing
+            .map(|(id, when)| ((id.clone(), share::Split::default()), (when, id)))
+            .unzip();
         Self {
             hub,
             config,
             store,
             by_point,
+            splits,
+            starts,
+            shared: Shared::default(),
+            past: None,
             trackers: last
                 .into_iter()
                 .map(|(k, r)| (k, Tracker::new(r)))
@@ -687,8 +1026,26 @@ impl Recorder {
         }
     }
 
+    /// Suspect readings kept from before a restart.
+    fn with_suspects(mut self, suspects: &HashMap<String, (Reading, u32)>) -> Self {
+        for (meter, tracker) in &mut self.trackers {
+            if let Some(&suspect) = suspects.get(meter) {
+                *tracker = Tracker::resumed(tracker.last, Some(suspect));
+            }
+        }
+        self
+    }
+
     fn with_prices(mut self, prices: HousePrices) -> Self {
         self.prices = prices;
+        self
+    }
+
+    /// Where the split of shared plugs is shown, and the history that
+    /// finds « before » when a job began before Moli.
+    fn with_shares(mut self, shared: Shared, past: Option<moli_history::History>) -> Self {
+        self.shared = shared;
+        self.past = past;
         self
     }
 
@@ -768,8 +1125,10 @@ impl Recorder {
     /// once the tariff is first known).
     async fn read_present(&mut self) {
         let tariff = self.config.tariff.as_ref().map(|t| t.period.clone());
+        // Whether a shared plug's second thing works, before its readings.
         let points: Vec<String> = tariff
             .into_iter()
+            .chain(self.starts.keys().cloned())
             .chain(self.config.meters.iter().map(|m| m.point.clone()))
             .collect();
         for point in points {
@@ -832,7 +1191,84 @@ impl Recorder {
             }
             return;
         }
+        if let Some(id) = self.starts.get(point).cloned() {
+            self.on_share_start(&id, value, ts).await;
+        }
         self.on_meter(point, value, ts).await;
+    }
+
+    /// A shared plug's second thing starts or stops: the plug's power so
+    /// far is filed as it was split, then split the new way.
+    async fn on_share_start(&mut self, id: &str, value: &Value, ts: u64) {
+        let on = working(value);
+        let Some(split) = self.splits.get_mut(id) else {
+            return;
+        };
+        if split.active() == on {
+            return;
+        }
+        split.set_active(on, ts);
+        let Some(meter) = self.config.meters.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let point = meter.point.clone();
+        // The history knows when the job really began; memory may not.
+        if on
+            && let Some(when) = meter.share.as_ref().map(|s| s.when.clone())
+            && let Some(base) = self.base_from_history(&when, &point, ts).await
+        {
+            tracing::info!(
+                meter = id,
+                base,
+                "shared plug: « before » found in the history"
+            );
+            if let Some(split) = self.splits.get_mut(id) {
+                split.resume(base);
+            }
+        }
+        if let Some(sample) = self.hub.state(&PointId::from(point.clone())) {
+            self.on_meter(&point, &sample.value, ts.max(sample.ts))
+                .await;
+        }
+    }
+
+    /// What the plug drew in the minutes before the job began (Moli was
+    /// not running then, or had just started): when `when` last turned on,
+    /// then the plug's average over the window before.
+    async fn base_from_history(&self, when: &str, plug: &str, now: u64) -> Option<f64> {
+        let history = self.past.as_ref()?;
+        let changes = history
+            .series(
+                when,
+                now.saturating_sub(48 * meter::HOUR_MS),
+                now + 1,
+                5_000,
+            )
+            .await
+            .ok()?;
+        let mut began = changes
+            .before
+            .as_ref()
+            .filter(|(_, v)| working(v))
+            .map(|(t, _)| *t);
+        for (t, v) in &changes.raw {
+            match (working(v), began) {
+                (true, None) => began = Some(*t),
+                (false, _) => began = None,
+                _ => {}
+            }
+        }
+        let began = began?;
+        let plug = history
+            .series(plug, began.saturating_sub(share::WINDOW_MS), began, 1_000)
+            .await
+            .ok()?;
+        let values: Vec<f64> = if plug.raw.is_empty() {
+            plug.before.iter().filter_map(|(_, v)| v.as_f64()).collect()
+        } else {
+            plug.raw.iter().filter_map(|(_, v)| v.as_f64()).collect()
+        };
+        share::median(values)
     }
 
     async fn read_meters(&mut self) {
@@ -845,16 +1281,42 @@ impl Recorder {
     }
 
     async fn on_meter(&mut self, point: &str, value: &Value, ts: u64) {
-        let Some(&index) = self.by_point.get(point) else {
+        let Some(indexes) = self.by_point.get(point).cloned() else {
             return;
         };
-        if self.config.meters[index].history {
+        if let Some(&index) = indexes.iter().find(|&&i| self.config.meters[i].history) {
             self.on_history(index, value).await;
             return;
         }
         let Some(raw) = value.as_f64() else {
             return; // unavailable: nothing to count
         };
+        // A plug feeding two things: each meter its part, split once.
+        let sharer = indexes
+            .iter()
+            .find(|&&i| self.config.meters[i].share.is_some())
+            .map(|&i| self.config.meters[i].id.clone());
+        let parts = sharer.and_then(|id| {
+            let (first, second) = self.splits.get_mut(&id)?.reading(ts, raw);
+            if let Ok(mut live) = self.shared.lock() {
+                for m in indexes.iter().map(|&i| &self.config.meters[i]) {
+                    let w = if m.share.is_some() { second } else { first };
+                    live.insert(m.id.clone(), (w, ts));
+                }
+            }
+            Some((first, second))
+        });
+        for index in indexes {
+            let raw = match parts {
+                Some((_, second)) if self.config.meters[index].share.is_some() => second,
+                Some((first, _)) => first,
+                None => raw,
+            };
+            self.on_meter_reading(index, raw, ts).await;
+        }
+    }
+
+    async fn on_meter_reading(&mut self, index: usize, raw: f64, ts: u64) {
         let Some(factor) = self.factor(index) else {
             return;
         };
@@ -884,11 +1346,6 @@ impl Recorder {
     /// Hours a service reported late, filed as they are. The same hours can
     /// come back (a restart, the next report): what is filed stays.
     async fn on_history(&mut self, index: usize, value: &Value) {
-        #[derive(Deserialize)]
-        struct Reported {
-            hour: u64,
-            kwh: f64,
-        }
         let Value::Text(text) = value else {
             return; // unavailable: nothing to file
         };
@@ -897,14 +1354,19 @@ impl Recorder {
             tracing::warn!(meter = meter.id, "energy history unreadable");
             return;
         };
-        let rows: Vec<ImportRow> = reported
-            .into_iter()
-            .map(|r| ImportRow {
-                meter: meter.id.clone(),
-                hour: r.hour,
-                kwh: r.kwh,
-            })
-            .collect();
+        let id = meter.id.clone();
+        let store = Arc::clone(&self.store);
+        // A whole day (a service that gave only the day's total) is spread
+        // over its hours only when none of them is filed yet: hours a curve
+        // gave, even in part, are never topped up.
+        let rows = blocking(move || reported_rows(&store, &id, reported)).await;
+        let rows = match rows {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::warn!(error = %error, "energy history not read");
+                return;
+            }
+        };
         let Ok(tz) = TimeZone::get(&self.config.timezone) else {
             return; // refused when the recorder started
         };
@@ -967,7 +1429,15 @@ impl Recorder {
         let mut tracker = tracker;
         match tracker.observe(next, meter.reset, self.config.max_power_kw) {
             Outcome::Hold => {
-                // Remember a suspect reading (memory only).
+                // A new suspect reading, or one more behind it, is kept on
+                // disk too: a restart must not forget a jump already seen.
+                let suspect = tracker.suspect();
+                if suspect != self.trackers.get(&meter.id).and_then(Tracker::suspect) {
+                    let (store, id) = (Arc::clone(&self.store), meter.id.clone());
+                    if let Err(e) = blocking(move || store.hold(&id, suspect)).await {
+                        tracing::warn!(error = %e, meter = meter.id, "suspect energy reading not kept");
+                    }
+                }
                 self.trackers.insert(meter.id.clone(), tracker);
             }
             Outcome::Rebase => {
@@ -1075,6 +1545,137 @@ impl Recorder {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_battery_takes_its_share_of_the_live_power() {
+        let meter = |role: Role, power_w: Option<f64>| MeterInfo {
+            id: format!("{role:?}"),
+            name: String::new(),
+            role,
+            point: "a:b/c".into(),
+            power: None,
+            power_w,
+            power_ts: None,
+            within: None,
+            feeds: Vec::new(),
+            estimated: false,
+            history: false,
+            price: None,
+        };
+        let meters = [
+            meter(Role::Solar, Some(3000.0)),
+            meter(Role::Total, Some(-200.0)),
+        ];
+        // 3 kW made, 200 W sent out, 1 kW into the battery: 1.8 kW used.
+        let f = Flows::of(&meters, Some(1000.0)).unwrap();
+        assert_eq!(f.battery_w, Some(1000.0));
+        assert_eq!(f.consumption_w, Some(1800.0));
+        // At night it gives back: 500 W bought + 700 W from the battery.
+        let night = [
+            meter(Role::Solar, Some(0.0)),
+            meter(Role::Total, Some(500.0)),
+        ];
+        assert_eq!(
+            Flows::of(&night, Some(-700.0)).unwrap().consumption_w,
+            Some(1200.0)
+        );
+        assert_eq!(Flows::of(&night, None).unwrap().consumption_w, Some(500.0));
+
+        let config = Battery {
+            soc: Some("bms:b/soc".into()),
+            power: Some("bms:b/power".into()),
+            discharge_positive: false,
+            capacity_kwh: Some(10.0),
+        };
+        let b = BatteryInfo::of(&config, Some((45.0, 1)), Some((-300.0, 2)));
+        assert_eq!(
+            (b.soc, b.power_w, b.stored_kwh),
+            (Some(45.0), Some(-300.0), Some(4.5))
+        );
+        // An inverter that counts what it gives the home: flipped.
+        let flipped = Battery {
+            discharge_positive: true,
+            ..config.clone()
+        };
+        assert_eq!(
+            BatteryInfo::of(&flipped, None, Some((300.0, 2))).power_w,
+            Some(-300.0)
+        );
+        // A charge outside 0–100 % is a bad reading.
+        let bad = BatteryInfo::of(&config, Some((140.0, 1)), None);
+        assert_eq!((bad.soc, bad.stored_kwh), (None, None));
+    }
+
+    #[test]
+    fn the_battery_power_comes_from_its_meters_without_a_power_point() {
+        let meter = |id: &str, role: Role, power: Option<(&str, f64, u64)>| MeterInfo {
+            id: id.into(),
+            name: String::new(),
+            role,
+            point: "a:b/c".into(),
+            power: power.map(|(p, _, _)| p.into()),
+            power_w: power.map(|(_, w, _)| w),
+            power_ts: power.map(|(_, _, ts)| ts),
+            within: None,
+            feeds: Vec::new(),
+            estimated: false,
+            history: false,
+            price: None,
+        };
+        // Two positive powers (integrated meters): 1.2 kW in, nothing out.
+        let meters = [
+            meter("pv", Role::Solar, Some(("inv:i/power", 2000.0, 5))),
+            meter(
+                "bat-in",
+                Role::Charge,
+                Some(("jk:b/charge_power", 1200.0, 7)),
+            ),
+            meter(
+                "bat-out",
+                Role::Discharge,
+                Some(("jk:b/discharge_power", 0.0, 6)),
+            ),
+        ];
+        assert_eq!(meters_battery_power(&meters), Some((1200.0, 7)));
+        let b = BatteryInfo::of(&Battery::default(), None, None).or_meters(&meters);
+        assert_eq!((b.power_w, b.power_ts), (Some(1200.0), Some(7)));
+        // At night it gives back 700 W; a few negative watts at rest are none.
+        let night = [
+            meter("bat-in", Role::Charge, Some(("jk:b/charge_power", -3.0, 9))),
+            meter(
+                "bat-out",
+                Role::Discharge,
+                Some(("jk:b/discharge_power", 700.0, 9)),
+            ),
+        ];
+        assert_eq!(meters_battery_power(&night), Some((-700.0, 9)));
+        // Two indexes on one power point count it once.
+        let shared = [
+            meter("in-a", Role::Charge, Some(("bms:b/in", 500.0, 1))),
+            meter("in-b", Role::Charge, Some(("bms:b/in", 500.0, 1))),
+            meter("out", Role::Discharge, Some(("bms:b/out", 0.0, 1))),
+        ];
+        assert_eq!(meters_battery_power(&shared), Some((500.0, 1)));
+        // Nothing reads yet, or only indexes: no power.
+        let silent = [
+            meter("bat-in", Role::Charge, None),
+            meter("bat-out", Role::Discharge, None),
+        ];
+        assert_eq!(meters_battery_power(&silent), None);
+        // A `power` point of its own wins, even when it does not read.
+        let config = Battery {
+            power: Some("bms:b/power".into()),
+            ..Battery::default()
+        };
+        let own = BatteryInfo::of(&config, None, Some((-300.0, 2))).or_meters(&meters);
+        assert_eq!(own.power_w, Some(-300.0));
+        assert_eq!(
+            BatteryInfo::of(&config, None, None)
+                .or_meters(&meters)
+                .power_w,
+            None
+        );
+    }
+
     const H: u64 = meter::HOUR_MS;
 
     #[test]
@@ -1122,7 +1723,8 @@ mod tests {
     }
 
     #[test]
-    fn a_late_meter_paces_the_month_on_what_it_has_reported() {
+    fn a_late_meter_paces_the_month_on_the_hours_it_has_told() {
+        const E: latest::Energy = latest::Energy::Electricity;
         let row = |meter: &str, hour| HourRow {
             meter: meter.to_owned(),
             hour,
@@ -1141,20 +1743,73 @@ mod tests {
             row("linky", 130 * H),
             row("old", 90 * H),
         ];
-        assert_eq!(pace_until(&late, &rows, 100 * H, 150 * H), 131 * H);
+        assert_eq!(latest::reach(&late, &rows, 100 * H, 150 * H, E), 102 * H);
         // Nothing reported this month: no pace at all, not a pace of zero.
-        assert_eq!(pace_until(&late, &rows[2..], 100 * H, 150 * H), 100 * H);
+        assert_eq!(
+            latest::reach(&late, &rows[2..], 100 * H, 150 * H, E),
+            100 * H
+        );
         // A meter read live says the present.
         let live = config(format!(
             "{}{}",
             meter("linky", "grid", true),
             meter("em", "total", false)
         ));
-        assert_eq!(pace_until(&live, &rows, 100 * H, 150 * H), 150 * H);
+        assert_eq!(latest::reach(&live, &rows, 100 * H, 150 * H, E), 150 * H);
         assert_eq!(
-            pace_until(&config(String::new()), &rows, 100 * H, 150 * H),
+            latest::reach(&config(String::new()), &rows, 100 * H, 150 * H, E),
             150 * H
         );
+    }
+
+    #[tokio::test]
+    async fn a_whole_day_fills_only_a_day_without_any_hour() {
+        let config: Config = toml::from_str(
+            "[[meter]]\nid = \"linky\"\nname = \"Linky\"\npoint = \"enedis:linky/hours\"\nrole = \"grid\"\nhistory = true\nprice = 0.5\n",
+        )
+        .unwrap();
+        let hub = Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let store = Arc::new(Store::memory());
+        let mut recorder = Recorder::new(hub, config, HashMap::new(), Arc::clone(&store));
+        let point = "enedis:linky/hours";
+        let text = |json: String| Value::Text(json.into());
+        // The curve gave two hours of the first day, then stopped.
+        let curve = format!(
+            r#"[{{"hour":{},"kwh":1.0}},{{"hour":{},"kwh":1.0}}]"#,
+            24 * H,
+            25 * H
+        );
+        recorder.on_meter(point, &text(curve), 30 * H).await;
+        // Then the daily totals: that day (left as it is), the next one (spread),
+        // one of 22 hours (refused), and a negative one (refused).
+        let days = format!(
+            r#"[{{"day":{},"to":{},"kwh":48.0}},{{"day":{},"to":{},"kwh":12.0}},{{"day":{},"to":{},"kwh":5.0}},{{"day":{},"to":{},"kwh":-1.0}}]"#,
+            24 * H,
+            48 * H,
+            48 * H,
+            72 * H,
+            72 * H,
+            94 * H,
+            96 * H,
+            120 * H
+        );
+        recorder.on_meter(point, &text(days.clone()), 80 * H).await;
+        // The same again: nothing counts twice.
+        recorder.on_meter(point, &text(days), 81 * H).await;
+        let rows = store.hours(0, 200 * H).unwrap();
+        let first: f64 = rows.iter().filter(|r| r.hour < 48 * H).map(|r| r.kwh).sum();
+        let second: Vec<_> = rows
+            .iter()
+            .filter(|r| (48 * H..72 * H).contains(&r.hour))
+            .collect();
+        assert!((first - 2.0).abs() < 1e-9, "{first}");
+        assert_eq!(second.len(), 24);
+        assert!(
+            second
+                .iter()
+                .all(|r| (r.kwh - 0.5).abs() < 1e-9 && r.cost == Some(0.25))
+        );
+        assert!(rows.iter().all(|r| r.hour < 72 * H));
     }
 
     #[tokio::test]
@@ -1195,6 +1850,35 @@ mod tests {
                 (12 * H, 4.0, Some(2.0)),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn late_gas_hours_are_filed_with_their_own_price_only() {
+        let config: Config = toml::from_str(
+            "[[meter]]\nid = \"linky\"\nname = \"Linky\"\npoint = \"enedis:linky/hours\"\nrole = \"grid\"\nhistory = true\nprice = 0.5\n\
+             [[meter]]\nid = \"gaz\"\nname = \"Gaz\"\npoint = \"grdf:gazpar/hours\"\nrole = \"gas\"\nhistory = true\nprice = 0.1\n\
+             [[meter]]\nid = \"gaz2\"\nname = \"Gaz sans prix\"\npoint = \"grdf2:gazpar/hours\"\nrole = \"gas\"\nhistory = true\n",
+        )
+        .unwrap();
+        let hub = Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let store = Arc::new(Store::memory());
+        let mut recorder = Recorder::new(hub, config, HashMap::new(), Arc::clone(&store));
+        let text = |json: String| Value::Text(json.into());
+        let hour = |kwh: f64| format!(r#"[{{"hour":{},"kwh":{kwh}}}]"#, 10 * H);
+        recorder
+            .on_meter("enedis:linky/hours", &text(hour(1.0)), 30 * H)
+            .await;
+        recorder
+            .on_meter("grdf:gazpar/hours", &text(hour(4.0)), 30 * H)
+            .await;
+        recorder
+            .on_meter("grdf2:gazpar/hours", &text(hour(2.0)), 30 * H)
+            .await;
+        let rows = store.hours(0, 100 * H).unwrap();
+        let cost = |id: &str| rows.iter().find(|r| r.meter == id).map(|r| (r.kwh, r.cost));
+        assert_eq!(cost("gaz"), Some((4.0, Some(0.4))));
+        // Never the electricity's price.
+        assert_eq!(cost("gaz2"), Some((2.0, None)));
     }
 
     #[tokio::test]

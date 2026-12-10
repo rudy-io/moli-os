@@ -6,12 +6,20 @@
   /** A device's live video, played by this browser (WebRTC): Moli only
    *  passes the offer and the answer (/api/devices/{id}/live); the video
    *  comes straight from the device. So it plays at home, where the
-   *  browser reaches the device; elsewhere it says so. */
-  let { id } = $props();
+   *  browser reaches the device; elsewhere it says so, or tells `onfail`
+   *  (the page then shows the device's images instead). `onsize(w, h)`:
+   *  the video's proportions, once known and when they change. */
+  let { id, onfail = null, onsize = null } = $props();
 
   let video = $state(null);
   let status = $state('connecting'); // connecting | playing | failed
   let reason = $state('');
+  // The first image actually shown: connected is not seen yet (a camera
+  // sends a picture a browser can start from only every few seconds).
+  let shown = $state(false);
+  // While it connects, the device's last image, blurred, behind the loader
+  // (none for a device without images: the loader alone).
+  let poster = $state(true);
   let pc = null;
   let giveUp = null;
 
@@ -33,18 +41,25 @@
     stop();
     status = 'connecting';
     reason = '';
+    shown = false;
     try {
       const peer = new RTCPeerConnection();
       pc = peer;
       peer.addTransceiver('video', { direction: 'recvonly' });
       peer.ontrack = (e) => {
-        if (video) video.srcObject = e.streams[0] ?? new MediaStream([e.track]);
+        if (video) {
+          video.srcObject = e.streams[0] ?? new MediaStream([e.track]);
+          // Without a click first (a page opened as is, a wall tablet), the
+          // browser plays by itself only a video it knows is silent: say it
+          // (the attribute alone is not always read in time), then play.
+          video.muted = true;
+          video.play().catch(() => {});
+        }
       };
       const unreachable = () => {
         if (pc !== peer || status === 'playing') return;
         stop();
-        status = 'failed';
-        reason = t('salon.impression.camera_injoignable');
+        failed(t('salon.impression.camera_injoignable'));
       };
       peer.onconnectionstatechange = () => {
         if (peer.connectionState === 'connected') {
@@ -67,9 +82,15 @@
       if (pc !== peer) return; // stopped meanwhile
       await peer.setRemoteDescription({ type: 'answer', sdp: body.sdp });
     } catch (e) {
-      status = 'failed';
-      reason = e.message;
+      stop();
+      failed(e.message);
     }
+  }
+
+  function failed(why) {
+    status = 'failed';
+    reason = why;
+    onfail?.(why);
   }
 
   function stop() {
@@ -95,12 +116,19 @@
 
 <div class="live" data-status={status}>
   <!-- svelte-ignore a11y_media_has_caption -->
-  <video bind:this={video} autoplay muted playsinline></video>
-  {#if status === 'connecting'}
-    <span class="badge">{t('salon.impression.camera_connexion')}</span>
-  {:else if status === 'playing'}
+  <video bind:this={video} autoplay muted playsinline onresize={() => onsize?.(video.videoWidth, video.videoHeight)} onloadeddata={() => (shown = true)} onplaying={() => (shown = true)}></video>
+  {#if status !== 'failed'}
+    <div class="loading" class:gone={shown} aria-hidden={shown}>
+      {#if poster}<img class="poster" src="/api/devices/{encodeURIComponent(id)}/snapshot" alt="" onerror={() => (poster = false)} />{/if}
+      <div class="wait" role="status">
+        <span class="ring" aria-hidden="true"></span>
+        <span>{t('salon.impression.camera_connexion')}</span>
+      </div>
+    </div>
+  {/if}
+  {#if shown && status === 'playing'}
     <span class="badge on"><i></i>{t('salon.impression.camera_direct')}</span>
-  {:else}
+  {:else if status === 'failed'}
     <div class="failed">
       <Icon name="camera" size={22} />
       <span>{t('salon.impression.camera_indisponible')}</span>
@@ -139,6 +167,74 @@
     color: #fff;
     font-size: 12px;
     font-weight: 650;
+  }
+
+  /* Waiting for the first image: the last one, blurred, and a ring in the
+     middle; it fades out once the video shows. */
+  .loading {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: #000;
+    transition: opacity 0.4s var(--ease, ease);
+  }
+
+  .loading.gone {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .poster {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: blur(8px) brightness(0.55) saturate(0.8);
+    transform: scale(1.08);
+  }
+
+  .wait {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    padding: 14px 18px;
+    border-radius: 16px;
+    background: rgb(0 0 0 / 0.35);
+    backdrop-filter: blur(4px);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
+  }
+
+  .ring {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 3px solid rgb(255 255 255 / 0.25);
+    border-top-color: #fff;
+    animation: turn 0.9s linear infinite;
+  }
+
+  @keyframes turn {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
+  @keyframes breathe {
+    50% {
+      opacity: 0.35;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ring {
+      animation: breathe 1.6s ease-in-out infinite;
+    }
   }
 
   .badge.on i {

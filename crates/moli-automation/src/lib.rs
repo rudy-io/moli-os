@@ -20,7 +20,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Instant;
 
-use moli_core::{AutomationChange, Notice, Origin};
+use moli_core::{AutomationChange, Notice, Origin, PointId};
 use moli_i18n::tr;
 use moli_runtime::{BoxFuture, Hub};
 use serde::Deserialize;
@@ -29,10 +29,10 @@ use tokio_util::sync::CancellationToken;
 
 pub use check::{Abilities, Check, Level, Problem, check, describe};
 pub use model::{
-    Author, Automation, Channel, DayNight, Edge, Graph, Mode, Node, Op, Rule, Step, SunEvent,
-    Version, minutes_of,
+    Author, Automation, Channel, DayNight, Edge, FromPoint, Graph, Mode, Node, Op, Rule,
+    SPOKEN_KEYS, Step, SunEvent, Version, known_value, minutes_of, templated,
 };
-pub use run::{Live, Run, RunStatus, StepLog, StepStatus};
+pub use run::{Live, Run, RunStatus, StepLog, StepStatus, resolve};
 
 /// `[automations]` in moli.toml.
 #[derive(Clone, Debug, Deserialize)]
@@ -77,6 +77,10 @@ pub trait Writer: std::fmt::Debug + Send + Sync + 'static {
 pub struct Actor {
     /// A person in a dashboard human session (PIN).
     pub human: bool,
+    /// The owner's administration agent (an admin key on MCP): it may
+    /// approve and switch on like a person, but it never typed the house's
+    /// code, so what wants the code stays a person's.
+    pub admin: bool,
     pub author: Author,
 }
 
@@ -84,6 +88,10 @@ impl Actor {
     /// Where the change came from, for the hub's journal.
     #[must_use]
     pub fn origin(self) -> Origin {
+        // The admin key is only ever presented on MCP.
+        if self.admin && !self.human {
+            return Origin::Mcp;
+        }
         match (self.human, self.author) {
             (true, _) | (false, Author::Human) => Origin::Ui,
             (false, Author::Assistant) => Origin::Assistant,
@@ -95,6 +103,9 @@ impl Actor {
     /// Who, in words a person reads in the journal or a notice.
     #[must_use]
     pub fn who(self) -> String {
+        if self.admin && !self.human {
+            return tr!("moteur.qui.agent_admin");
+        }
         match (self.human, self.author) {
             (true, _) | (false, Author::Human) => tr!("moteur.qui.personne"),
             (false, Author::Assistant) => tr!("moteur.qui.moli"),
@@ -118,6 +129,15 @@ pub enum AutomationError {
     /// The automation changed since the person looked at it.
     #[error("this automation changed since you looked at it")]
     Conflict,
+    /// One of its orders wants the house's code each time (`[guard]
+    /// code_each_time`): approving it, or switching it on, wants it typed now.
+    #[error("the house's code is needed to approve this automation")]
+    CodeNeeded,
+    /// One of its orders goes to what opens the way into the house (a
+    /// lock, a garage door, a gate): an admin agent may not approve it
+    /// unless the house allows it (`[mcp.admin] openings`).
+    #[error("{}", tr!("moteur.refus.ouverture"))]
+    OpeningNeedsPerson,
     #[error("cannot save: {0}")]
     Io(String),
 }
@@ -319,6 +339,11 @@ impl Automations {
         self.0.hub.writable_points("push")
     }
 
+    /// The same phones, notified so that the app opens (`push_alert`).
+    pub(crate) fn phones_alert(&self) -> Vec<moli_core::PointId> {
+        self.0.hub.writable_points("push_alert")
+    }
+
     /// Every point that sends a written message (Telegram `notify`).
     pub(crate) fn messengers(&self) -> Vec<moli_core::PointId> {
         self.0.hub.writable_points("notify")
@@ -335,6 +360,35 @@ impl Automations {
     /// `check` with abilities computed once (a list checks every automation).
     pub fn check_with(&self, graph: &Graph, can: Abilities) -> Check {
         let mut c = check(graph, &self.0.hub, can);
+        // A value the model never reads (a phone's position) is not copied
+        // elsewhere either, where it could read it.
+        if let Some(writer) = self.writer() {
+            for node in &graph.nodes {
+                let (set, rules) = match &node.step {
+                    Step::Set { value, .. } => (Some(value), &[][..]),
+                    Step::If { rules, .. } => (None, &rules[..]),
+                    Step::WaitFor { rule, .. } => (None, std::slice::from_ref(rule)),
+                    _ => continue,
+                };
+                let private = set
+                    .into_iter()
+                    .chain(rules.iter().filter_map(|r| match r {
+                        Rule::State { value, .. } => Some(value),
+                        _ => None,
+                    }))
+                    .filter_map(FromPoint::of)
+                    .any(|from| {
+                        writer.withholds(from.point.rsplit('/').next().unwrap_or_default())
+                    });
+                if private {
+                    c.problems.push(Problem {
+                        node: Some(node.id.clone()),
+                        level: Level::Error,
+                        message: tr!("moteur.verif.source_privee"),
+                    });
+                }
+            }
+        }
         let uses_sun = graph.nodes.iter().any(|n| {
             matches!(n.step, Step::AtSun { .. })
                 || matches!(&n.step, Step::If { rules, .. } if rules.iter().any(|r| matches!(r, Rule::Sun { .. })))
@@ -428,6 +482,7 @@ impl Automations {
                 a.author = old.author;
                 a.approved.clone_from(&old.approved);
                 a.approved_version.clone_from(&old.approved_version);
+                a.approved_with_code = old.approved_with_code;
                 a.enabled = if by.human {
                     old.enabled
                 } else {
@@ -449,6 +504,7 @@ impl Automations {
                 a.author = by.author;
                 a.approved = None;
                 a.approved_version = None;
+                a.approved_with_code = false;
                 a.enabled = false;
                 list.push(a.clone());
                 lock(&self.0.fingerprints).remove(&a.id);
@@ -495,9 +551,14 @@ impl Automations {
 
     /// The audit trail: every change, who made it, which version.
     fn journal(&self, a: &Automation, change: AutomationChange, by: Actor) {
+        self.journal_as(a, change, by, by.who());
+    }
+
+    /// [`Automations::journal`], under a name of its own (an admin agent's).
+    fn journal_as(&self, a: &Automation, change: AutomationChange, by: Actor, who: String) {
         self.0.hub.record_automation(
             by.origin(),
-            Some(by.who()),
+            Some(who),
             &a.id,
             &a.name,
             change,
@@ -519,18 +580,84 @@ impl Automations {
 
     /// A person approves the version they saw (`fingerprint`) and switches
     /// it on. Another version in between: refused, they must look again.
+    /// The code not typed for it: see [`Automations::approve_with_code`].
     pub async fn approve(
         &self,
         id: &str,
         fingerprint: &str,
         by: Actor,
     ) -> Result<Automation, AutomationError> {
-        if !by.human {
+        self.approve_with_code(id, fingerprint, by, false).await
+    }
+
+    /// [`Automations::approve`], `code_typed` saying whether the person typed
+    /// the house's code for this very gesture (checked by the caller). An
+    /// approved automation runs its orders without the code, so one that
+    /// carries an order wanting it each time (disarming the alarm) is
+    /// approved with the code, never with a session alone.
+    pub async fn approve_with_code(
+        &self,
+        id: &str,
+        fingerprint: &str,
+        by: Actor,
+        code_typed: bool,
+    ) -> Result<Automation, AutomationError> {
+        self.approve_as(id, fingerprint, by, code_typed, by.who())
+            .await
+    }
+
+    /// The owner's administration agent `name` approves the version
+    /// `fingerprint` and switches it on: journaled under its name (« name
+    /// (admin) »), and the house hears it. Never with the code: an
+    /// automation with an order that wants it each time is refused
+    /// ([`AutomationError::CodeNeeded`]), a person approves it.
+    ///
+    /// Nor, unless `openings` (`[mcp.admin] openings = true`), one with an
+    /// order to what opens the way into the house: an approved automation
+    /// passes the guard, so it would open what the admin key may not
+    /// ([`AutomationError::OpeningNeedsPerson`]).
+    pub async fn approve_as_admin(
+        &self,
+        id: &str,
+        fingerprint: &str,
+        name: &str,
+        openings: bool,
+    ) -> Result<Automation, AutomationError> {
+        if !openings
+            && let Some(current) = self.get(id)
+            && current.fingerprint() == fingerprint
+            && self.reaches_an_opening(&current.graph)
+        {
+            return Err(AutomationError::OpeningNeedsPerson);
+        }
+        let by = Actor {
+            human: false,
+            admin: true,
+            author: Author::Agent,
+        };
+        let who = tr!("moteur.qui.admin_nomme", nom = name);
+        self.approve_as(id, fingerprint, by, false, who).await
+    }
+
+    async fn approve_as(
+        &self,
+        id: &str,
+        fingerprint: &str,
+        by: Actor,
+        code_typed: bool,
+        who: String,
+    ) -> Result<Automation, AutomationError> {
+        if !by.human && !by.admin {
             return Err(AutomationError::NeedsHuman);
         }
+        // Never typed by an agent, whatever the caller says.
+        let code_typed = code_typed && by.human;
         let current = self.get(id).ok_or(AutomationError::Unknown)?;
         if current.fingerprint() != fingerprint {
             return Err(AutomationError::Conflict);
+        }
+        if !code_typed && self.wants_code(&current.graph) {
+            return Err(AutomationError::CodeNeeded);
         }
         if !self.check(&current.graph).ok() {
             return Err(AutomationError::Invalid("fix the problems first".into()));
@@ -542,6 +669,7 @@ impl Automations {
                     mode: a.mode,
                     graph: a.graph.clone(),
                 });
+                a.approved_with_code = code_typed;
                 a.enabled = true;
                 a.note = None;
             }
@@ -553,8 +681,69 @@ impl Automations {
         self.stop_holds(id);
         self.persist().await?;
         self.changed(id);
-        self.journal(&a, AutomationChange::Approved, by);
+        self.journal_as(&a, AutomationChange::Approved, by, who.clone());
+        if !by.human {
+            self.tell(
+                &a,
+                tr!("moteur.notice.valide_admin_titre", nom = a.name, qui = who),
+                tr!("moteur.notice.valide_admin"),
+            );
+        }
         Ok(a)
+    }
+
+    /// Whether one of its orders (`set`, whatever its value, or `toggle`)
+    /// goes to a lock, a garage door or a gate (the guard's own reading of
+    /// a device: its points, its names).
+    #[must_use]
+    pub fn reaches_an_opening(&self, graph: &Graph) -> bool {
+        let hub = &self.0.hub;
+        graph.nodes.iter().any(|node| {
+            let (Step::Set { point, .. } | Step::Toggle { point }) = &node.step else {
+                return false;
+            };
+            let Some((device, _)) = PointId::from(point.as_str()).split() else {
+                return false;
+            };
+            hub.describe(&device).is_some_and(|(found, label)| {
+                let names: Vec<&str> = std::iter::once(&*found.native_name)
+                    .chain(label.name.as_deref())
+                    .collect();
+                moli_runtime::opener(&names, &found.points) != moli_runtime::Opener::None
+            })
+        })
+    }
+
+    /// Whether one of its orders wants the house's code each time: a `set`
+    /// on such a value, a `toggle` on such a point (it may turn into one).
+    #[must_use]
+    pub fn wants_code(&self, graph: &Graph) -> bool {
+        let hub = &self.0.hub;
+        graph.nodes.iter().any(|node| match &node.step {
+            // Unknown until it runs (read from a point, built from `{{…}}`):
+            // the code if the point wants it for any value.
+            Step::Set { point, value } => hub.wants_code(
+                &PointId::from(point.as_str()),
+                known_value(point, value)
+                    .map(moli_core::Value::from_json)
+                    .as_ref(),
+            ),
+            Step::Toggle { point } => hub.wants_code(&PointId::from(point.as_str()), None),
+            _ => false,
+        })
+    }
+
+    /// Running automations with an order that wants the code each time
+    /// (`[[guard.code_each_time]]`), approved without it: approved before
+    /// the rule was written. They still run; said at start, by name, so a
+    /// person approves them again with the code.
+    #[must_use]
+    pub fn approved_before_the_code(&self) -> Vec<String> {
+        self.list()
+            .into_iter()
+            .filter(|a| a.is_live() && !a.approved_with_code && self.wants_code(&a.graph))
+            .map(|a| a.name)
+            .collect()
     }
 
     /// Off: anyone, any time. On: a person approving what they saw.
@@ -565,10 +754,26 @@ impl Automations {
         fingerprint: Option<&str>,
         by: Actor,
     ) -> Result<Automation, AutomationError> {
+        self.set_enabled_with_code(id, on, fingerprint, by, false)
+            .await
+    }
+
+    /// [`Automations::set_enabled`]; switching on is approving, with the
+    /// code when one of its orders wants it ([`Automations::approve_with_code`]).
+    pub async fn set_enabled_with_code(
+        &self,
+        id: &str,
+        on: bool,
+        fingerprint: Option<&str>,
+        by: Actor,
+        code_typed: bool,
+    ) -> Result<Automation, AutomationError> {
         if on {
             let fingerprint =
                 fingerprint.ok_or_else(|| AutomationError::Invalid("which version?".into()))?;
-            return self.approve(id, fingerprint, by).await;
+            return self
+                .approve_with_code(id, fingerprint, by, code_typed)
+                .await;
         }
         let a = self.update(id, |a| a.enabled = false)?;
         self.stop(id);
@@ -864,6 +1069,7 @@ mod tests {
             author: Author::Human,
             approved: None,
             approved_version: None,
+            approved_with_code: false,
             note: None,
             created: 0,
             updated: 0,

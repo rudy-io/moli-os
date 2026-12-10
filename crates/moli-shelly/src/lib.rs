@@ -7,8 +7,13 @@
 //! is followed by its MAC when the box gives it another address (the reason
 //! for this driver's first home: a box restarted, both Shellys moved, and
 //! Home Assistant lost them for four days).
+//!
+//! A Shelly on battery sleeps and is never there to answer: it is heard on
+//! the MQTT broker it publishes to instead (`mqtt` in the options, see
+//! [`mqtt`]).
 
 mod model;
+mod mqtt;
 mod rpc;
 
 use std::net::Ipv4Addr;
@@ -23,6 +28,7 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 pub use model::{Layout, Part};
+pub use mqtt::{MQTT_PASSWORD, Mqtt};
 use rpc::{AuthNeeded, Rpc};
 
 /// The device's password (digest authentication), if it has one.
@@ -35,6 +41,8 @@ const SILENT: Duration = Duration::from_secs(150);
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// The device's address (websocket). Empty with `mqtt`.
+    #[serde(default)]
     pub host: String,
     #[serde(default = "default_port")]
     pub port: u16,
@@ -42,6 +50,9 @@ pub struct Config {
     /// before Moli learned it (Moli learns it once the device answered).
     #[serde(default)]
     pub mac: Option<String>,
+    /// A Shelly that sleeps (on battery): heard on this broker, never asked.
+    #[serde(default)]
+    pub mqtt: Option<Mqtt>,
 }
 
 fn default_port() -> u16 {
@@ -56,12 +67,25 @@ pub struct Shelly {
 }
 
 impl Shelly {
-    #[must_use]
-    pub fn new(config: Config) -> Self {
-        Self {
+    /// Either the device's address (`host`) or the broker it publishes to
+    /// (`mqtt`), never both.
+    pub fn new(config: Config) -> anyhow::Result<Self> {
+        let host = !config.host.trim().is_empty();
+        match &config.mqtt {
+            None => anyhow::ensure!(host, moli_i18n::tr!("pilotes.shelly.ni_hote_ni_mqtt")),
+            Some(mqtt) => {
+                anyhow::ensure!(!host, moli_i18n::tr!("pilotes.shelly.hote_et_mqtt"));
+                anyhow::ensure!(
+                    !mqtt.topic_prefix.trim_matches('/').is_empty()
+                        && !mqtt.topic_prefix.contains(['+', '#']),
+                    moli_i18n::tr!("pilotes.shelly.prefixe_invalide")
+                );
+            }
+        }
+        Ok(Self {
             config,
             pace: Mutex::new(Pace::default()),
-        }
+        })
     }
 }
 
@@ -269,6 +293,9 @@ async fn apply(rpc: &mut Rpc, layout: &Layout, command: &CommandRequest) -> anyh
 
 async fn run(shelly: &Shelly, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     let config = &shelly.config;
+    if let Some(broker) = &config.mqtt {
+        return mqtt::run(broker, ctx).await;
+    }
     let password = ctx.secret(PASSWORD);
     let configured = config.host.clone();
     let follow = configured
@@ -354,4 +381,27 @@ async fn run(shelly: &Shelly, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     }
     // The supervisor opens it again (and looks for it elsewhere if needed).
     Err(ended.context(moli_i18n::tr!("pilotes.shelly.connexion_perdue")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(options: Json) -> anyhow::Result<Shelly> {
+        Shelly::new(serde_json::from_value(options)?)
+    }
+
+    #[test]
+    fn a_shelly_is_reached_at_its_address_or_heard_on_a_broker() {
+        assert!(config(json!({ "host": "192.0.2.10" })).is_ok());
+        let broker = json!({ "host": "192.0.2.58", "topic_prefix": "shellyfloodg4-aabbccddee03" });
+        assert!(config(json!({ "mqtt": broker })).is_ok());
+        // Neither, both, or a prefix that would hear other devices.
+        assert!(config(json!({})).is_err());
+        assert!(config(json!({ "host": "192.0.2.10", "mqtt": broker })).is_err());
+        for prefix in ["", "/", "shellies/#", "shelly+"] {
+            let broker = json!({ "host": "192.0.2.58", "topic_prefix": prefix });
+            assert!(config(json!({ "mqtt": broker })).is_err(), "{prefix}");
+        }
+    }
 }

@@ -1,0 +1,26 @@
+[integration]
+id = "matter"
+name = "Matter (IP)"
+brands = ["Matter"]
+models = []
+transport = "native"
+driver = "matter"
+crate = "moli-matter"
+[discovery]
+mdns = []
+ssdp = []
+ports = []
+[needs]
+secrets = ["pairing_code", "controller_snapshot", "thread_dataset"]
+vars = []
+options = ["paa_roots", "cd_roots", "udp_port", "otbr"]
+# Ajout depuis l'interface : un appareil Thread neuf par le Bluetooth du navigateur ou de l'appli
+# Android est vérifié sur matériel (IKEA GRILLPLATS). « Déjà dans une autre application » (partage par le réseau)
+# n'a pas encore abouti sur du vrai matériel : tests seulement. Voir thread.md.
+[origin]
+reused = "matter-controller (Apache-2.0), native Rust IP controller"
+author = "agent"
+
+# Replayed by moli-matter catalogue_descriptor_replay.
+[[fixture]]
+file = "fixtures/descriptor.csv"

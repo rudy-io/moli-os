@@ -14,7 +14,13 @@ async function put(url, payload, accepts, fetcher) {
     return { ok: false, error: 'network' };
   }
   const { status } = response;
-  if (!response.ok) return { ok: false, error: status === 403 ? 'auth' : 'server', status };
+  if (status === 403) {
+    // The server's own words, when it gives some (a demo house: « reserved
+    // to the demo »), so a refusal after the code is not a mere « failed ».
+    const message = await response.json().then((d) => (typeof d?.error === 'string' && d.error) || '', () => '');
+    return message ? { ok: false, error: 'auth', status, message } : { ok: false, error: 'auth', status };
+  }
+  if (!response.ok) return { ok: false, error: 'server', status };
   try {
     const data = await response.json();
     if (status === 200 && accepts(data)) return { ok: true, data };
@@ -35,4 +41,10 @@ export async function setDeviceHidden(id, hidden, fetcher = globalThis.fetch) {
   if (!validId(id) || typeof hidden !== 'boolean') return { ok: false, error: 'invalid' };
   return put(`/api/devices/${encodeURIComponent(id)}/visibility`, { hidden },
     (data) => object(data) && data.hidden === hidden, fetcher);
+}
+
+/** Switches a brick of the dashboard on or off for the whole house. */
+export async function setBrick(id, on, fetcher = globalThis.fetch) {
+  if (typeof id !== 'string' || !/^[a-z0-9_-]{1,32}$/.test(id) || typeof on !== 'boolean') return { ok: false, error: 'invalid' };
+  return put(`/api/bricks/${id}`, { on }, (data) => object(data) && data.on === on, fetcher);
 }

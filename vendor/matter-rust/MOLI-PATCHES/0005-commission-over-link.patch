@@ -1,0 +1,419 @@
+From 5d33c2d48a2a1989122a7e3449e22b173a202e96 Mon Sep 17 00:00:00 2001
+From: series <series@local>
+Date: Sat, 5 Dec 2026 22:36:25 +0000
+Subject: [PATCH] feat(controller): commission over a caller-supplied
+ message link
+
+`MatterController::commission_over_link(code, network, link, label)` runs the
+BLE commissioning flow (`driver::commission_ble`: PASE and pre-operational
+stages over the link, Thread/Wi-Fi provisioning, then CASE over IP) where the
+link is a `MessageLink` of whole Matter messages instead of a local btleplug
+central. The caller drives the BTP session and relays it however it likes
+(here, the phone or browser showing the interface), so the host needs no
+Bluetooth adapter. The spawn path mirrors `spawn_commission_ble` and reports
+through the same `CommissionCompletion`.
+---
+ crates/matter-controller/src/actor.rs         | 112 +++++++++++
+ crates/matter-controller/src/controller.rs    |  44 +++++
+ crates/matter-controller/src/lib.rs           |   2 +
+ .../matter-controller/src/link_commission.rs  | 176 ++++++++++++++++++
+ 4 files changed, 334 insertions(+)
+ create mode 100644 crates/matter-controller/src/link_commission.rs
+
+diff --git a/crates/matter-controller/src/actor.rs b/crates/matter-controller/src/actor.rs
+index aa6c5d2..8d823b9 100644
+--- a/crates/matter-controller/src/actor.rs
++++ b/crates/matter-controller/src/actor.rs
+@@ -1218,6 +1218,18 @@ pub(crate) enum Command {
+         label: Option<String>,
+         reply: oneshot::Sender<Result<crate::NodeInfo, Error>>,
+     },
++    /// Commission a device over a caller-supplied [`crate::MessageLink`]
++    /// (Moli adaptation): the BLE flow of [`Command::CommissionBle`] where the
++    /// link, not a local Bluetooth adapter, carries PASE and every
++    /// pre-operational stage. Runs on its own spawned task like
++    /// [`Command::Commission`].
++    CommissionLink {
++        setup_payload: matter_commissioning::SetupPayload,
++        network: matter_commissioning::NetworkCredentials,
++        link: crate::MessageLink,
++        label: Option<String>,
++        reply: oneshot::Sender<Result<crate::NodeInfo, Error>>,
++    },
+     /// Persist `vendor_id`/`product_id` (from a post-commission `BasicInformation`
+     /// read) onto the commissioned device `node_id`'s entry. Best-effort: a
+     /// missing device is a no-op success. Used only by the commission
+@@ -2857,6 +2869,17 @@ impl<T: AsyncDatagram, D: Discovery> Actor<T, D> {
+                 // sessions' MRP/liveness.
+                 self.spawn_commission(setup_payload, label, target, reply);
+             }
++            Command::CommissionLink {
++                setup_payload,
++                network,
++                link,
++                label,
++                reply,
++            } => {
++                // Same off-loop pattern as `Command::Commission`; the spawned
++                // task runs the BLE flow over the caller's link.
++                self.spawn_commission_link(setup_payload, network, link, label, reply);
++            }
+             #[cfg(feature = "ble")]
+             Command::CommissionBle {
+                 setup_payload,
+@@ -3283,6 +3306,95 @@ impl<T: AsyncDatagram, D: Discovery> Actor<T, D> {
+         });
+     }
+ 
++    /// Spawn a commission over a caller-supplied link on its own task (Moli
++    /// adaptation), mirroring [`Self::spawn_commission`]: snapshot the same
++    /// fabric inputs, then `tokio::spawn`
++    /// [`crate::link_commission::run_commission_link_task`]. The completion is
++    /// reported over the same [`CommissionCompletion`] channel, so persistence
++    /// and reply resolution reuse [`Self::handle_commission_completion`].
++    fn spawn_commission_link(
++        &mut self,
++        setup_payload: matter_commissioning::SetupPayload,
++        network: matter_commissioning::NetworkCredentials,
++        link: crate::MessageLink,
++        label: Option<String>,
++        reply: oneshot::Sender<Result<crate::NodeInfo, Error>>,
++    ) {
++        let Some(trust) = self.trust.clone() else {
++            let _ = reply.send(Err(Error::NoTrust));
++            return;
++        };
++        let admin_vendor_id = self.admin_vendor_id;
++        let snapshot = match self.sole_fabric() {
++            Ok(fabric) => match fabric.to_fabric_record() {
++                Ok(fabric_record) => Ok((
++                    fabric_record,
++                    fabric.fabric_id,
++                    fabric.commissioner.node_id,
++                    fabric.ipk,
++                    fabric.commissioner.noc.clone(),
++                    fabric.commissioner.operational_pkcs8.clone(),
++                    crate::commission::next_device_node_id(fabric),
++                )),
++                Err(e) => Err(e),
++            },
++            Err(e) => Err(e),
++        };
++        let (
++            fabric_record,
++            fabric_id,
++            commissioner_node_id,
++            ipk_epoch_key,
++            commissioner_noc,
++            commissioner_pkcs8,
++            assigned_node_id,
++        ) = match snapshot {
++            Ok(s) => s,
++            Err(e) => {
++                let _ = reply.send(Err(e));
++                return;
++            }
++        };
++        let now = match current_matter_time() {
++            Ok(n) => n,
++            Err(e) => {
++                let _ = reply.send(Err(e));
++                return;
++            }
++        };
++        let rng = self.rng.clone();
++        let tx = self.commission_tx.clone();
++        let multicast_if = self.multicast_if;
++
++        tokio::spawn(async move {
++            let result = crate::link_commission::run_commission_link_task(
++                link,
++                setup_payload,
++                trust,
++                fabric_record,
++                commissioner_node_id,
++                ipk_epoch_key,
++                commissioner_noc,
++                commissioner_pkcs8,
++                assigned_node_id,
++                admin_vendor_id,
++                now,
++                rng,
++                network,
++                multicast_if,
++            )
++            .await;
++            let _ = tx
++                .send(CommissionCompletion {
++                    fabric_id,
++                    result,
++                    label,
++                    reply,
++                })
++                .await;
++        });
++    }
++
+     /// Spawn a BLE/BTP commission on its own task (feature `ble`), mirroring
+     /// [`Self::spawn_commission`]: snapshot the same fabric inputs, then
+     /// `tokio::spawn` [`crate::ble_commission::run_commission_ble_task`] (which
+diff --git a/crates/matter-controller/src/controller.rs b/crates/matter-controller/src/controller.rs
+index c9d093b..eb82f56 100644
+--- a/crates/matter-controller/src/controller.rs
++++ b/crates/matter-controller/src/controller.rs
+@@ -681,6 +681,50 @@ impl MatterController {
+         Ok(info)
+     }
+ 
++    /// Commission a device over a caller-supplied [`MessageLink`](crate::MessageLink)
++    /// (Moli adaptation of [`Self::commission_ble`]): PASE and every
++    /// pre-operational stage (attestation, NOC install, network provisioning)
++    /// run over the link, then the operational CASE session runs over IP once
++    /// the device has joined its network. The link carries whole Matter
++    /// messages and is reliable (a BTP session relayed by the phone or browser
++    /// showing the interface); this controller needs no Bluetooth adapter.
++    ///
++    /// `network` is the network the device must join:
++    /// [`NetworkCredentials::Thread`](matter_commissioning::NetworkCredentials::Thread)
++    /// for a Thread device. Persists the device and returns its [`NodeInfo`]
++    /// exactly as [`Self::commission`] does.
++    ///
++    /// # Errors
++    ///
++    /// [`Error::NoTrust`] if no attestation trust was configured,
++    /// [`Error::SetupCode`] if the code is invalid, [`Error::ControllerStopped`]
++    /// if the task stopped, [`Error::Operational`] if the operational socket
++    /// cannot be bound, or any driver/commissioning error (a link that closes
++    /// mid-way included).
++    pub async fn commission_over_link(
++        &self,
++        setup_code: &str,
++        network: matter_commissioning::NetworkCredentials,
++        link: crate::MessageLink,
++        label: Option<String>,
++    ) -> Result<NodeInfo, Error> {
++        let setup_payload = parse_setup_code(setup_code)?;
++        let (reply, rx) = oneshot::channel();
++        self.tx
++            .send(Command::CommissionLink {
++                setup_payload,
++                network,
++                link,
++                label,
++                reply,
++            })
++            .await
++            .map_err(|_| Error::ControllerStopped)?;
++        let mut info = rx.await.map_err(|_| Error::ControllerStopped)??;
++        self.capture_basic_info(&mut info).await;
++        Ok(info)
++    }
++
+     /// Best-effort: read `VendorID`/`ProductID` from the device's
+     /// `BasicInformation` cluster (endpoint 0) and persist them onto the node's
+     /// stored entry, filling `info.vendor_id`/`info.product_id`.
+diff --git a/crates/matter-controller/src/lib.rs b/crates/matter-controller/src/lib.rs
+index 66f6b7d..059524d 100644
+--- a/crates/matter-controller/src/lib.rs
++++ b/crates/matter-controller/src/lib.rs
+@@ -142,6 +142,7 @@ pub(crate) mod handshake_socket;
+ pub(crate) mod icd;
+ pub(crate) mod icd_listener;
+ pub(crate) mod instance_name;
++pub(crate) mod link_commission;
+ pub mod node;
+ pub(crate) mod node_info;
+ pub(crate) mod opcreds;
+@@ -168,6 +169,7 @@ pub use group::{GroupKeyMapEntry, GroupKeySet};
+ pub use icd::{IcdClientType, IcdRegistration};
+ pub use icd_listener::CheckIn;
+ pub use instance_name::{operational_instance_name, parse_operational_instance_name};
++pub use link_commission::MessageLink;
+ pub use matter_cert::MatterTime;
+ pub use matter_codec::Value;
+ /// Network (Wi-Fi/Thread) credentials for `MatterController::commission_ble`
+diff --git a/crates/matter-controller/src/link_commission.rs b/crates/matter-controller/src/link_commission.rs
+new file mode 100644
+index 0000000..113c530
+--- /dev/null
++++ b/crates/matter-controller/src/link_commission.rs
+@@ -0,0 +1,176 @@
++//! Commissioning over a caller-supplied message link (Moli adaptation).
++//!
++//! [`crate::MatterController::commission_over_link`] runs the same BLE
++//! commissioning flow as the upstream `ble` feature — PASE and every
++//! pre-operational stage over the link, network provisioning, then CASE over
++//! IP once the device has joined its network — but the link is not a local
++//! Bluetooth adapter: it is whatever carries **whole Matter messages** to the
++//! device and back. In Moli that is a BTP session whose GATT writes and
++//! indications are relayed by the phone or browser showing the interface.
++//!
++//! Reliability is the link's job (BTP acknowledges every fragment), exactly as
++//! on the upstream BLE path, so the driver runs with
++//! `TransportReliability::TransportProvides` through `commission_ble`.
++
++use std::io;
++use std::net::SocketAddr;
++use std::sync::Arc;
++
++use tokio::sync::{mpsc, Mutex};
++
++use matter_commissioning::driver::{commission_ble, AsyncDatagram, BleDriverConfig, STREAM_PEER};
++use matter_commissioning::NetworkCredentials;
++
++use crate::error::Error;
++
++/// The controller's end of a link carrying whole Matter messages to a device
++/// being commissioned: what the controller sends goes out on `outbound`, what
++/// the device answers arrives on `inbound`.
++///
++/// Closing either side (dropping the peer's sender or receiver) ends the link:
++/// the commission in progress then fails and rolls back like a dropped BLE
++/// connection.
++#[derive(Debug)]
++pub struct MessageLink {
++    outbound: mpsc::Sender<Vec<u8>>,
++    inbound: Mutex<mpsc::Receiver<Vec<u8>>>,
++}
++
++impl MessageLink {
++    /// A link that sends whole messages on `outbound` and receives them on
++    /// `inbound`.
++    #[must_use]
++    pub fn new(outbound: mpsc::Sender<Vec<u8>>, inbound: mpsc::Receiver<Vec<u8>>) -> Self {
++        Self {
++            outbound,
++            inbound: Mutex::new(inbound),
++        }
++    }
++}
++
++impl AsyncDatagram for MessageLink {
++    /// `peer` is ignored: the link is already bound to its device. A closed
++    /// link maps to [`io::ErrorKind::BrokenPipe`], the driver's
++    /// transport-failure rollback trigger.
++    async fn send_to(&self, buf: &[u8], _peer: SocketAddr) -> io::Result<()> {
++        self.outbound
++            .send(buf.to_vec())
++            .await
++            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "link closed"))
++    }
++
++    /// The next whole message from the device, reported from the sentinel
++    /// [`STREAM_PEER`] like the upstream BTP channel.
++    async fn recv_from(&self) -> io::Result<(Vec<u8>, SocketAddr)> {
++        let mut inbound = self.inbound.lock().await;
++        let message = inbound
++            .recv()
++            .await
++            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "link closed"))?;
++        Ok((message, STREAM_PEER))
++    }
++}
++
++/// Run a full commission over `link`, off the actor loop (mirrors the upstream
++/// `run_commission_ble_task` without the Bluetooth central). Takes only owned
++/// inputs so the future is `'static` + `Send` and can be `tokio::spawn`ed.
++///
++/// # Errors
++///
++/// [`Error::Operational`] if the operational socket or mDNS cannot be bound;
++/// [`Error::Driver`] for any commissioning-protocol failure, including a link
++/// that closes mid-way.
++#[allow(clippy::too_many_arguments)]
++pub(crate) async fn run_commission_link_task(
++    link: MessageLink,
++    setup_payload: matter_commissioning::SetupPayload,
++    trust: Arc<crate::trust::AttestationTrust>,
++    fabric_record: matter_commissioning::FabricRecord,
++    commissioner_node_id: u64,
++    ipk_epoch_key: [u8; 16],
++    commissioner_noc: matter_cert::MatterCertificate,
++    commissioner_pkcs8: Vec<u8>,
++    assigned_node_id: u64,
++    admin_vendor_id: u16,
++    now: matter_cert::MatterTime,
++    rng: Arc<dyn matter_commissioning::NocRng>,
++    network: NetworkCredentials,
++    multicast_if: Option<u32>,
++) -> Result<matter_commissioning::CommissionedFabric, Error> {
++    use matter_commissioning::CommissionerConfig;
++
++    // CASE and post-CASE traffic run over UDP, and mDNS resolves the
++    // just-provisioned device's operational address (through the Thread
++    // border router for a Thread device).
++    let udp = matter_transport::TokioUdpTransport::bind_with_multicast_if(0, multicast_if)
++        .await
++        .map_err(|e| Error::Operational(format!("commission bind: {e}")))?;
++    let mut discovery = matter_transport::MdnsSdDiscovery::new()
++        .map_err(|e| Error::Operational(format!("commission mdns: {e}")))?;
++
++    let commissioner = CommissionerConfig {
++        pase_attestation_challenge: [0u8; 16], // commission_ble overwrites from live PASE
++        fabric: &fabric_record,
++        setup_payload: &setup_payload,
++        paa_trust_store: &trust.paa,
++        cd_signing_roots: &trust.cd,
++        commissioner_node_id,
++        assigned_node_id,
++        ipk_epoch_key,
++        case_admin_subject: commissioner_node_id,
++        admin_vendor_id,
++        now,
++        rng,
++        network,
++    };
++    let config = BleDriverConfig {
++        commissioner,
++        passcode: setup_payload.passcode.as_u32(),
++        commissioner_noc: &commissioner_noc,
++        commissioner_signer_pkcs8: &commissioner_pkcs8,
++    };
++    // The link stays open until the driver returns, so a rollback over PASE
++    // (on a CASE failure) still reaches the device; it closes when dropped.
++    commission_ble(&link, &udp, &mut discovery, config)
++        .await
++        .map_err(Error::from)
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used)] // Test code: unwrap/expect are allowed in tests (CONTRIBUTING.md).
++mod tests {
++    use super::*;
++
++    #[tokio::test]
++    async fn messages_cross_the_link_whole() {
++        let (out_tx, mut out_rx) = mpsc::channel(4);
++        let (in_tx, in_rx) = mpsc::channel(4);
++        let link = MessageLink::new(out_tx, in_rx);
++
++        link.send_to(b"to-device", STREAM_PEER).await.unwrap();
++        assert_eq!(out_rx.recv().await.unwrap(), b"to-device");
++
++        in_tx.send(b"from-device".to_vec()).await.unwrap();
++        let (message, peer) = link.recv_from().await.unwrap();
++        assert_eq!(message, b"from-device");
++        assert_eq!(peer, STREAM_PEER);
++    }
++
++    #[tokio::test]
++    async fn a_closed_link_is_a_broken_pipe() {
++        let (out_tx, out_rx) = mpsc::channel(4);
++        let (in_tx, in_rx) = mpsc::channel(4);
++        let link = MessageLink::new(out_tx, in_rx);
++
++        drop(in_tx);
++        assert_eq!(
++            link.recv_from().await.unwrap_err().kind(),
++            io::ErrorKind::BrokenPipe
++        );
++        drop(out_rx);
++        assert_eq!(
++            link.send_to(b"x", STREAM_PEER).await.unwrap_err().kind(),
++            io::ErrorKind::BrokenPipe
++        );
++    }
++}
+-- 
+2.43.0
+

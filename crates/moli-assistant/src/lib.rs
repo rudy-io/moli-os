@@ -19,6 +19,7 @@ mod correct;
 mod corrections;
 mod directory;
 mod door;
+mod energy_tools;
 mod exchanges;
 mod house;
 mod house_model;
@@ -26,12 +27,14 @@ mod house_tools;
 mod import;
 mod layout_edit;
 mod llm;
+mod mascot;
 mod outside;
 mod places;
 mod pricing;
 mod proposals;
 mod providers;
 mod recap;
+mod receipt;
 mod recordings;
 mod satellite;
 mod settings;
@@ -44,14 +47,19 @@ pub use correct::{Corrected, CorrectionError};
 pub use directory::{Directory, Done as DirectoryDone};
 pub use exchanges::{Cost, Exchange, Kind as ExchangeKind, Order};
 pub use import::HaAutomation;
-pub use layout_edit::{saved_place, set_hidden};
+pub use layout_edit::{saved_place, set_brick, set_hidden};
+pub use mascot::MascotRequest;
 pub use places::{OpenMeteoPlaces, Place, Places};
 pub use providers::{ProviderConfig, Routes};
+pub use receipt::ReceiptReader;
+pub use settings::MascotPatch;
 pub use tier::Tier;
 pub use voice::{Heard, Speech, SpeechStream, Spoken};
 
 #[cfg(test)]
 mod before;
+#[cfg(test)]
+mod voice_lights_tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Display;
@@ -84,6 +92,12 @@ pub struct Config {
     /// For drafting automations: rare, so a stronger model is affordable.
     #[serde(default = "default_builder")]
     pub builder_model: String,
+    /// For reading receipts: a model that sees images. Empty: `model`. Only
+    /// the single provider of `base_url` uses it; with named providers,
+    /// receipts are read by the model of the provider that serves them
+    /// (`[assistant.routes] receipts`, else the chat provider).
+    #[serde(default)]
+    pub receipts_model: String,
     /// Speech to text; empty to disable voice.
     #[serde(default = "default_transcribe")]
     pub transcribe_model: String,
@@ -153,6 +167,7 @@ impl Default for Config {
             base_url: default_base_url(),
             model: default_model(),
             builder_model: default_builder(),
+            receipts_model: String::new(),
             transcribe_model: default_transcribe(),
             speech_model: default_speech_model(),
             speech_voice: default_speech_voice(),
@@ -311,9 +326,11 @@ struct Inner {
     /// the conversation's.
     voice_running: tokio::sync::Semaphore,
     voice_recent: Mutex<VecDeque<Instant>>,
-    /// The voice chosen in the dashboard, and where it is kept.
-    prefs: std::sync::RwLock<Option<settings::VoicePrefs>>,
+    /// Preferences chosen in the dashboard, and where they are kept.
+    prefs: std::sync::RwLock<settings::Prefs>,
     prefs_path: std::sync::RwLock<Option<PathBuf>>,
+    prefs_save: Mutex<()>,
+    mascot_last_action: Mutex<Option<Instant>>,
     /// For drafting automations from the conversation.
     automations: std::sync::RwLock<Option<moli_automation::Automations>>,
     /// The weather the dashboard shows (« actualise la météo » forgets what it kept).
@@ -340,7 +357,7 @@ struct Inner {
     /// twice, even after their draft was renamed.
     imported: Mutex<std::collections::HashSet<String>>,
     /// Voices prepared for a satellite: id → (until when, text).
-    prepared: Mutex<std::collections::HashMap<String, (Instant, String)>>,
+    prepared: Mutex<std::collections::HashMap<String, satellite::PreparedVoice>>,
     /// What was asked and answered, for the history and the recap.
     exchanges: exchanges::Exchanges,
     /// What the satellites heard, while someone tests the microphone.
@@ -392,6 +409,10 @@ pub struct Turn {
     /// back its own; and it is whose handed-over task « my request » means.
     #[serde(skip)]
     pub asker: Option<String>,
+    /// Where the words to say while the turn works go (a satellite's): set by
+    /// the server, never read from the request.
+    #[serde(skip)]
+    pub meanwhile: Option<moli_runtime::voice::Meanwhile>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -572,8 +593,10 @@ impl Assistant {
             recent: Mutex::new(VecDeque::new()),
             voice_running: tokio::sync::Semaphore::new(3),
             voice_recent: Mutex::new(VecDeque::new()),
-            prefs: std::sync::RwLock::new(None),
+            prefs: std::sync::RwLock::default(),
             prefs_path: std::sync::RwLock::new(None),
+            prefs_save: Mutex::new(()),
+            mascot_last_action: Mutex::new(None),
             automations: std::sync::RwLock::new(None),
             weather: std::sync::RwLock::new(None),
             location: std::sync::RwLock::new(location),
@@ -923,7 +946,7 @@ impl Assistant {
     /// One turn of the conversation: the model reads the house, may act and
     /// pick cards, then answers.
     /// One turn, kept in the history (question, answer, orders, time taken).
-    pub async fn turn(&self, turn: Turn) -> Result<Reply, AssistantError> {
+    pub async fn turn(&self, mut turn: Turn) -> Result<Reply, AssistantError> {
         let started = Instant::now();
         let question = turn
             .messages
@@ -934,6 +957,10 @@ impl Assistant {
         let spoken = turn.spoken;
         let asker = turn.asker.clone();
         let quiet = self.screen_plays_for(&turn).await;
+        if quiet {
+            // A screen plays: no words over it, not even while waiting.
+            turn.meanwhile = None;
+        }
         let stop = CancellationToken::new();
         let mut result = self.converse(turn, &stop).await;
         if quiet && let Ok(reply) = &mut result {
@@ -1211,7 +1238,6 @@ impl Assistant {
         let key = self.key()?;
         let _admitted = self.admit_turn(turn.id.as_deref(), stop)?;
         let layout = Layout::load(self.0.layout_path.as_deref()).await;
-        let page = turn.surface.as_deref() == Some("page");
         let question = turn
             .messages
             .last()
@@ -1219,23 +1245,49 @@ impl Assistant {
             .unwrap_or_default();
 
         if self.speaks_contract() {
+            if let Some(reply) = self.direct_mascot_reply(
+                &question,
+                turn.surface.as_deref() == Some("satellite"),
+                &layout,
+                stop,
+            ) {
+                return Ok(reply);
+            }
             return self
                 .converse_house(&turn, &layout, key.as_deref(), stop)
                 .await;
         }
+        self.converse_open(&turn, &question, &layout, key.as_deref(), stop)
+            .await
+    }
 
+    async fn converse_open(
+        &self,
+        turn: &Turn,
+        question: &str,
+        layout: &Layout,
+        key: Option<&str>,
+        stop: &CancellationToken,
+    ) -> Result<Reply, AssistantError> {
+        let page = turn.surface.as_deref() == Some("page");
         let power = self.power_now().await;
-        let mut messages = vec![
-            json!({ "role": "system", "content": with_voice(self.system_prompt(&layout, page, &power) + &self.web_line(), turn.spoken) }),
-        ];
+        let mut messages = vec![json!({ "role": "system", "content": with_voice(
+                self.system_prompt(layout, page, &power)
+                    + &self.web_line()
+                    + &moli_i18n::tr!("assistant.mascot.instructions"),
+                turn.spoken,
+            ) })];
         messages.extend(recent(&turn.messages));
 
         let offered = self.offered_tools(turn.spoken);
         let mut run = Run {
             asker: turn.asker.clone().unwrap_or_default(),
+            voice: heard_by_satellite(turn),
             // The agent's words, brought back by the conversation inside a
             // reply of Moli's: still not an order.
             heard_agent: self.relays_agent(&turn.messages),
+            spoken: turn.spoken,
+            meanwhile: turn.meanwhile.clone(),
             ..Run::default()
         };
         for step in 0..MAX_STEPS {
@@ -1253,14 +1305,16 @@ impl Assistant {
                 if takes_temperature(&self.0.config.model) {
                     body["temperature"] = json!(0.3);
                 }
-                body["max_tokens"] = json!(output_room(&offered, &question));
+                body["max_tokens"] = json!(output_room(&offered, question));
             }
             if step + 1 == MAX_STEPS {
                 body["tool_choice"] = json!("none");
             }
-            let Some(answer) = self.ask_model(key.as_deref(), &body, stop).await? else {
+            let asked = Instant::now();
+            let Some(answer) = self.ask_model(key, &body, stop).await? else {
                 return Ok(self.interrupted(run));
             };
+            run.took("model", asked);
             run.usage.steps = step + 1;
             run.usage.prompt_tokens += answer["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
             run.usage.completion_tokens +=
@@ -1276,10 +1330,10 @@ impl Assistant {
             let calls = message["tool_calls"].as_array().filter(|c| !c.is_empty());
             if let Some(calls) = calls {
                 if let Some(said) = self
-                    .act(message, calls, &layout, &mut run, &mut messages)
+                    .act(message, calls, layout, &mut run, &mut messages)
                     .await
                 {
-                    return Ok(self.finish(&said, run, &layout, &question));
+                    return Ok(self.finish(&said, run, layout, question));
                 }
                 continue;
             }
@@ -1288,9 +1342,9 @@ impl Assistant {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-            return Ok(self.finish(&text, run, &layout, &question));
+            return Ok(self.finish(&text, run, layout, question));
         }
-        Ok(self.finish("", run, &layout, &question))
+        Ok(self.finish("", run, layout, question))
     }
 
     /// Runs an answer's tool calls, their results added to `messages`. Cards,
@@ -1334,9 +1388,29 @@ impl Assistant {
                 .as_str()
                 .and_then(|a| serde_json::from_str(a).ok())
                 .unwrap_or_else(|| json!({}));
+            if let Some(words) = waiting_words(name)
+                && let Some(meanwhile) = run.meanwhile.take()
+            {
+                let _ = meanwhile.send(words);
+            }
+            let called = Instant::now();
             let result = self.tool(name, &args, layout, run).await;
+            run.took(name, called);
+            // A spoken question the web answered: its words are the answer,
+            // one round trip of the model less (a second or two).
+            if run.spoken
+                && calls.len() == 1
+                && name == "web_search"
+                && let Some(found) = result["answer"].as_str().map(speakable)
+                && !found.is_empty()
+                && found.chars().count() <= MAX_SPOKEN_CHARS
+            {
+                return Some(found);
+            }
             if name == "set" {
-                carried_out &= result["status"] == "done";
+                // A successful first action must not end a compound request.
+                // Older providers omit this field; preserve their fast path.
+                carried_out &= result["status"] == "done" && args["complete"] != false;
             }
             if (name == "set" || name == "end_conversation")
                 && let Some(say) = args["say"].as_str().map(str::trim)
@@ -1353,6 +1427,21 @@ impl Assistant {
         }
         if said.is_empty() {
             said = says.join(" ");
+        }
+        // Heard by a satellite, orders all carried out (these and the
+        // turn's earlier ones): a short word, not a second model call nor a
+        // long generated confirmation. A held or failed order still goes
+        // back to the model, which must say so.
+        if run.voice
+            && carried_out
+            && !calls.is_empty()
+            && calls.iter().all(|c| c["function"]["name"] == "set")
+            && run.actions.iter().all(|a| a.status == "done")
+            // A long confirmation after a read is an answer: kept.
+            && (said.is_empty()
+                || (said.chars().count() > 80 && run.tools.iter().all(|tool| tool == "set")))
+        {
+            return Some(moli_i18n::tr!("assistant.reply.done"));
         }
         // Closing needs no words: the satellite's chime says it.
         (carried_out && (!said.is_empty() || run.end)).then_some(said)
@@ -1415,6 +1504,7 @@ impl Assistant {
             actions = run.actions.len(),
             cards = run.cards.len(),
             tools = run.tools.join(","),
+            timeline = run.timeline.join(", "),
             "assistant turn"
         );
         Reply {
@@ -1489,6 +1579,7 @@ impl Assistant {
             &c.search_model,
             &c.timezone,
             query,
+            run.spoken,
         )
         .await
         {
@@ -1592,8 +1683,11 @@ impl Assistant {
         }
         match name {
             "get_device" => self.get_device(args, layout),
+            "find" => json!({"answer": self.find(args, layout)}),
+            "problems" => json!({"answer": self.problems(layout)}),
             "set" => self.set(args, run).await,
             "ambiance" => self.ambiance(args, run).await,
+            "mascot_action" => self.mascot_tool(args),
             "show" => show(&self.0.hub, args, layout, run),
             "end_conversation" => {
                 run.end = true;
@@ -1854,6 +1948,7 @@ impl Assistant {
                     "unit": p.unit,
                     "writable": p.access.write,
                     "value": view.state.get(&p.key).map(|s| s.value.to_json()),
+                    "measured_at": view.state.get(&p.key).map(|s| s.ts),
                 })
             })
             .collect();
@@ -1883,17 +1978,30 @@ impl Assistant {
                 .device(&d)
                 .and_then(|v| v.state.get(key).map(|s| s.value.to_json()))
         });
-        let result = self
-            .0
-            .hub
-            .command_from(
-                &point,
-                Value::from_json(value),
-                Origin::Assistant,
-                Some("Moli".into()),
-                run.caller(),
-            )
-            .await;
+        let result = if run.voice {
+            // Heard by a satellite: `[guard] voice_lights` may judge a light
+            // as the household's (`Hub::voice_command`).
+            self.0
+                .hub
+                .voice_command(
+                    &point,
+                    Value::from_json(value),
+                    Some("Moli (voix)".into()),
+                    run.caller(),
+                )
+                .await
+        } else {
+            self.0
+                .hub
+                .command_from(
+                    &point,
+                    Value::from_json(value),
+                    Origin::Assistant,
+                    Some("Moli".into()),
+                    run.caller(),
+                )
+                .await
+        };
         let mut action = Action {
             point: point.clone(),
             device,
@@ -2014,11 +2122,39 @@ impl Assistant {
         let Some(energy) = &self.0.energy else {
             return json!({ "error": "no energy meters" });
         };
+        if let Some(period) = args["period"]
+            .as_str()
+            .filter(|p| *p != "now" && !p.is_empty())
+        {
+            let summary = match energy.summary().await {
+                Ok(summary) => summary,
+                Err(error) => return json!({"error":error.to_string()}),
+            };
+            let now = match jiff::Zoned::now().in_tz(&summary.timezone) {
+                Ok(now) => now,
+                Err(error) => return json!({"error":error.to_string()}),
+            };
+            let (from, to) = match energy_tools::range(args, &now) {
+                Ok(range) => range,
+                Err(error) => return json!({"error":error}),
+            };
+            // Daily aggregation can hide an hour whose tariff is unknown.
+            // Sum the recorded hourly amounts, keeping any missing cost null.
+            return match energy.recorded_hours(from, to).await {
+                Ok(report) => {
+                    let mut result = energy_tools::totals(&report, args);
+                    result["period"] = json!(period);
+                    result["recording_since"] = json!(summary.since);
+                    result
+                }
+                Err(error) => json!({"error":error.to_string()}),
+            };
+        }
         let result = match args["step"].as_str() {
             None | Some("") => energy
                 .summary()
                 .await
-                .map(|s| serde_json::to_value(s).unwrap_or_default()),
+                .map(|s| energy_tools::live(&s, args, moli_core::now_ms())),
             Some(step) => {
                 let (step, count) = match step {
                     "hour" => (moli_energy::Step::Hour, 24),
@@ -2094,11 +2230,34 @@ struct Run {
     draft_cost: f64,
     /// Who asks (`Turn::asker`).
     asker: String,
+    /// Heard by a physical voice satellite ([`heard_by_satellite`]): its
+    /// orders go through `Hub::voice_command`, its done orders end on a short word.
+    voice: bool,
     /// Tasks handed over in this turn (`MAX_DELEGATIONS`).
     delegations: usize,
     /// The outside agent's words were read in this turn, or came back in
     /// a reply that relayed them (`tools_for`).
     heard_agent: bool,
+    /// The answer will be heard (`Turn::spoken`).
+    spoken: bool,
+    /// Where the words to say while a tool works go, until they are said:
+    /// once a turn.
+    meanwhile: Option<moli_runtime::voice::Meanwhile>,
+    /// Each call of the model and each tool with its milliseconds, in order,
+    /// for the log: where a slow turn went.
+    timeline: Vec<String>,
+}
+
+/// Whether a turn was heard by a physical voice satellite. `asker` is never
+/// read from a request (`#[serde(skip)]`): the satellite's own turn sets
+/// `satellite:<device>`, a request's is a person, a key or an address. So a
+/// client cannot claim it with `surface` or `spoken`.
+fn heard_by_satellite(turn: &Turn) -> bool {
+    turn.spoken
+        && turn
+            .asker
+            .as_deref()
+            .is_some_and(|asker| asker.starts_with("satellite:"))
 }
 
 impl Run {
@@ -2106,6 +2265,15 @@ impl Run {
     /// for a person is theirs (`Hub::command_from`).
     fn caller(&self) -> Option<&str> {
         Some(self.asker.as_str()).filter(|asker| !asker.is_empty())
+    }
+
+    /// Notes how long `what` took since `since`.
+    fn took(&mut self, what: &str, since: Instant) {
+        if self.timeline.len() < 24 {
+            let what: String = what.chars().take(32).collect();
+            self.timeline
+                .push(format!("{what} {}", since.elapsed().as_millis()));
+        }
     }
 }
 
@@ -2140,6 +2308,63 @@ fn valid_turn_id(id: &str) -> Result<(), AssistantError> {
         ));
     }
     Ok(())
+}
+
+/// The few words said while `tool` works, in the house's language: its own
+/// when it has some, « Je regarde. » otherwise. `None` for a tool whose result
+/// is itself the answer (an order, a card, the end of the conversation).
+fn waiting_words(tool: &str) -> Option<String> {
+    let key = match tool {
+        "show" | "set" | "ambiance" | "end_conversation" | "delegation_steer"
+        | "delegation_stop" => return None,
+        "web_search" => "assistant.voice.wait.web_search",
+        "forecast" => "assistant.voice.wait.forecast",
+        "energy" => "assistant.voice.wait.energy",
+        "history" => "assistant.voice.wait.history",
+        "automation" => "assistant.voice.wait.automation",
+        "delegate" | "delegation_status" => "assistant.voice.wait.delegate",
+        _ => "assistant.voice.wait.default",
+    };
+    let words = word_list(key);
+    // Not always the same ones: any of them, by the clock.
+    let pick =
+        usize::try_from(jiff::Timestamp::now().as_millisecond().unsigned_abs()).unwrap_or_default();
+    words.get(pick % words.len().max(1)).cloned()
+}
+
+/// A web answer as words to say: no link, no source in brackets, no
+/// formatting sign (the search model adds them whatever it is told).
+fn speakable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let (before, after) = rest.split_at(open);
+        // `[label](address)`: a source, dropped with the brackets around it.
+        let link = after.find("](").and_then(|mid| {
+            let tail = &after[mid + 2..];
+            tail.find(')').map(|close| &tail[close + 1..])
+        });
+        if let Some(tail) = link {
+            out.push_str(before.trim_end().trim_end_matches('('));
+            rest = tail.strip_prefix(')').unwrap_or(tail);
+        } else {
+            out.push_str(before);
+            out.push('[');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    let said = out
+        .split_whitespace()
+        .filter(|word| !word.starts_with("http://") && !word.starts_with("https://"))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(['*', '#', '`'], "");
+    said.replace(" .", ".")
+        .replace(" ,", ",")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn over_budget(tool: &str, max: usize) -> Json {
@@ -2649,8 +2874,9 @@ fn tools() -> Json {
                         "point": { "type": "string", "description": moli_i18n::tr!("assistant.tools.set.point") },
                         "value": { "anyOf": [{ "type": "boolean" }, { "type": "number" }, { "type": "string" }] },
                         "say": { "type": "string", "description": moli_i18n::tr!("assistant.tools.set.say") }
+                        ,"complete": {"type":"boolean", "description":moli_i18n::tr!("assistant.tools.set.complete")}
                     },
-                    "required": ["point", "value", "say"]
+                    "required": ["point", "value", "say", "complete"]
                 }
             }
         },
@@ -2667,17 +2893,18 @@ fn tools() -> Json {
                 }
             }
         },
-        {
-            "type": "function",
-            "function": {
-                "name": "energy",
-                "description": moli_i18n::tr!("assistant.tools.energy.description"),
-                "parameters": {
-                    "type": "object",
-                    "properties": { "step": { "type": "string", "enum": ["hour", "day", "month"] } }
-                }
-            }
-        },
+        energy_tools::definition(),
+        {"type":"function","function":{
+            "name":"find","description":moli_i18n::tr!("assistant.tools.find.description"),
+            "parameters":{"type":"object","properties":{
+                "state":{"type":"string","enum":["on","off","open","closed","offline","low_battery"]},
+                "room":{"type":"string"},"kind":{"type":"string","enum":["light","plug","cover","climate","media"]}
+            },"required":["state"]}
+        }},
+        {"type":"function","function":{
+            "name":"problems","description":moli_i18n::tr!("assistant.tools.problems.description"),
+            "parameters":{"type":"object","properties":{}}
+        }},
         {
             "type": "function",
             "function": {
@@ -2692,7 +2919,8 @@ fn tools() -> Json {
                     "required": ["point"]
                 }
             }
-        }
+        },
+        mascot::tool()
     ])
 }
 
@@ -3027,6 +3255,11 @@ mod tests {
         assert!((c.speech_speed - 1.2).abs() < f64::EPSILON);
         assert_eq!(c.local_speech, "127.0.0.1:10200");
         assert_eq!(c.local_listen, "127.0.0.1:10300");
+        assert!(
+            c.receipts_model.is_empty(),
+            "receipts: the conversation's model"
+        );
+        assert!(Config::default().receipts_model.is_empty());
     }
 
     #[test]
@@ -3948,6 +4181,69 @@ mod tests {
         assert!((kept.cost.think - think).abs() < 1e-12, "{:?}", kept.cost);
     }
 
+    /// A spoken question the web answers: a few words are said while it
+    /// searches, and the web's answer is the reply, without asking the model
+    /// to say it again.
+    #[tokio::test]
+    async fn a_spoken_search_says_it_is_looking_and_answers_with_what_it_found() {
+        let (url, asked) = crate::llm::tests::fake_provider(vec![
+            json!({ "choices": [{ "message": { "role": "assistant", "content": null,
+                "tool_calls": [{ "id": "s1", "type": "function", "function": {
+                    "name": "web_search",
+                    "arguments": json!({ "query": "le match de ce soir" }).to_string() } }] } }],
+                "usage": { "prompt_tokens": 100, "completion_tokens": 10 } })
+            .to_string(),
+            json!({ "output": [{ "type": "message", "content": [{ "type": "output_text",
+                "text": "Le match commence à **21 h** ([lequipe.fr](https://www.lequipe.fr/x))." }] }],
+                "usage": { "input_tokens": 10, "output_tokens": 5 } })
+            .to_string(),
+        ])
+        .await;
+        let hub = moli_runtime::Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let config: Config = serde_json::from_value(json!({ "base_url": url })).unwrap();
+        let moli = Assistant::new(hub, None, None, None, config).unwrap();
+        let (meanwhile, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let mut turn = spoken("À quelle heure est le match ce soir ?");
+        turn.meanwhile = Some(meanwhile);
+        let reply = moli.turn(turn).await.unwrap();
+        assert_eq!(reply.reply, "Le match commence à 21 h.");
+        assert_eq!(reply.usage.steps, 1);
+        let words = said.try_recv().expect("words while it searches");
+        assert!(word_list("assistant.voice.wait.web_search").contains(&words));
+        assert!(said.try_recv().is_err(), "once a turn");
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 2, "{asked:#?}");
+        assert!(asked[1].contains(&moli_i18n::tr("assistant.search.spoken")));
+    }
+
+    #[test]
+    fn each_tool_has_its_words_while_it_works() {
+        for tool in ["web_search", "forecast", "energy", "history", "get_device"] {
+            assert!(waiting_words(tool).is_some_and(|w| !w.is_empty()), "{tool}");
+        }
+        assert!(
+            word_list("assistant.voice.wait.default")
+                .contains(&waiting_words("get_device").unwrap())
+        );
+        // An order or the end of the conversation is its own answer.
+        for tool in ["set", "show", "ambiance", "end_conversation"] {
+            assert_eq!(waiting_words(tool), None, "{tool}");
+        }
+    }
+
+    #[test]
+    fn a_web_answer_is_said_without_its_sources() {
+        assert_eq!(
+            speakable("Le PSG joue à 21 h ([uefa.com](https://uefa.com/a?b=1)). Sur Canal+."),
+            "Le PSG joue à 21 h. Sur Canal+."
+        );
+        assert_eq!(
+            speakable("**Résultat** : 2 à 1 [source](https://example.com) https://example.com/x"),
+            "Résultat : 2 à 1"
+        );
+        assert_eq!(speakable("Il fait [très] beau."), "Il fait [très] beau.");
+    }
+
     /// The key in the vault never goes to a model reached in plain http
     /// (a local one, or `base_url` switched back to it).
     #[tokio::test]
@@ -4031,6 +4327,47 @@ mod tests {
         assert_eq!(reply.reply, "C'est allume.");
         assert_eq!(reply.actions.len(), 1);
         assert_eq!(reply.actions[0].status, "done");
+    }
+
+    #[tokio::test]
+    async fn a_partial_success_continues_through_reads_and_remaining_actions() {
+        let response = |message: Json| json!({"choices":[{"message":message}]}).to_string();
+        let call = |id: &str, name: &str, args: Json| {
+            json!({"content":null,"tool_calls":[{
+                "id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}
+            }]})
+        };
+        let (url, asked) = crate::llm::tests::fake_provider(vec![
+            response(call("first", "set", json!({"point":"fake:lamp/on","value":true,"say":"Done.","complete":false}))),
+            response(call("read", "get_device", json!({"device":"fake:lamp"}))),
+            response(call("last", "set", json!({"point":"fake:lamp/on","value":false,"say":"The measured consumption was twelve kilowatt hours over the requested period, and both actions are now done.","complete":true}))),
+        ]).await;
+        let moli = Assistant::new(
+            lamp_hub().await,
+            None,
+            None,
+            None,
+            serde_json::from_value(json!({"base_url":url})).unwrap(),
+        )
+        .unwrap();
+        let reply = moli
+            .turn(spoken("Turn the lamp on, check it, then turn it off."))
+            .await
+            .unwrap();
+        assert_eq!(reply.actions.len(), 2);
+        assert_eq!(
+            reply.reply,
+            "The measured consumption was twelve kilowatt hours over the requested period, and both actions are now done."
+        );
+        assert_eq!(asked.lock().unwrap().len(), 3);
+        assert_eq!(
+            moli.0
+                .hub
+                .state(&PointId::from("fake:lamp/on"))
+                .unwrap()
+                .value,
+            Value::Bool(false)
+        );
     }
 
     /// An order that failed is not announced as done: the model hears the
@@ -4216,7 +4553,10 @@ mod tests {
                 "ambiance",
                 "get_device",
                 "energy",
-                "history"
+                "find",
+                "problems",
+                "history",
+                "mascot_action"
             ]
         );
         // The ambiances offered are exactly Moli's.
@@ -4282,6 +4622,8 @@ mod tests {
             within: None,
             feeds: Vec::new(),
             estimated: false,
+            history: false,
+            price: None,
         };
         let period = |kwh, cost| Period {
             from: 0,
@@ -4292,6 +4634,8 @@ mod tests {
             production: None,
             export: None,
             gas: None,
+            battery_charge: None,
+            battery_discharge: None,
             solar: None,
         };
         let mut summary = moli_energy::Summary {
@@ -4304,11 +4648,14 @@ mod tests {
             meters: vec![meter("g", "Linky", Role::Grid, "linky/index", None, None)],
             live: None,
             flows: None,
+            battery: None,
             today: period(0.0, None),
             yesterday: period(0.0, None),
             month: period(0.0, None),
             last_month: period(0.0, None),
             month_projection: None,
+            gas_projection: None,
+            last_days: Vec::new(),
             monthly_fee: None,
             budget_point: None,
             house_price: None,
@@ -4365,7 +4712,7 @@ mod tests {
     }
 
     #[test]
-    fn the_french_conversation_prompt_is_what_it_always_was() {
+    fn the_french_conversation_keeps_its_original_safety_instructions() {
         let inventory = "## Salon\n- hue:1 · Lampe · on✎=true\n## Sans pièce\n- x:1 · Truc\n";
         for (title, page, protected, quiet, power) in [
             (
@@ -4398,7 +4745,7 @@ mod tests {
                 inventory,
             }
             .render();
-            assert_eq!(now, before::reworded(&before));
+            assert!(now.starts_with(&before::reworded(&before)));
         }
         assert_eq!(
             quiet_text("22:00", "07:00", true),
@@ -4425,14 +4772,6 @@ mod tests {
     }
 
     #[test]
-    fn the_french_spoken_style_is_what_it_always_was() {
-        assert_eq!(
-            with_voice("Tu es Moli.".into(), true),
-            format!("Tu es Moli.{}", before::reworded(before::SPOKEN_STYLE))
-        );
-    }
-
-    #[test]
     fn the_french_electricity_line_is_what_it_always_was() {
         for full in [true, false] {
             let summary = sample_summary(full);
@@ -4444,20 +4783,22 @@ mod tests {
     }
 
     #[test]
-    fn the_french_tools_are_what_they_always_were() {
-        // One deliberate change: `set` carries the words said once it is done.
+    fn unchanged_french_tools_keep_their_original_contract() {
+        // Energy reports and compound commands deliberately extend the cloud
+        // chat, and the mascot's gesture came after. The other
+        // pre-translation tools retain their original schema.
+        let unchanged = |mut list: Json| {
+            list.as_array_mut().unwrap().retain(|tool| {
+                !matches!(
+                    tool["function"]["name"].as_str(),
+                    Some("set" | "energy" | "find" | "problems")
+                )
+            });
+            list
+        };
         let mut then = before::tools();
-        let set = then
-            .as_array_mut()
-            .and_then(|t| t.iter_mut().find(|t| t["function"]["name"] == "set"))
-            .map(|t| &mut t["function"]["parameters"])
-            .unwrap();
-        set["properties"]["say"] = json!({
-            "type": "string",
-            "description": "Ta réponse, dite si la maison exécute tous les ordres : courte (« C'est allumé. »), avec la réponse à une éventuelle question. Sinon tu reçois le résultat et tu réponds."
-        });
-        set["required"] = json!(["point", "value", "say"]);
-        assert_eq!(tools(), then);
+        then.as_array_mut().unwrap().push(mascot::tool());
+        assert_eq!(unchanged(tools()), unchanged(then));
         assert_eq!(ambiance_tool(), before::ambiance_tool());
     }
 

@@ -3,8 +3,9 @@
   import Icon from '../ui/Icon.svelte';
   import Canvas from './Canvas.svelte';
   import Inspector from './Inspector.svelte';
+  import Summary from './Summary.svelte';
   import Palette from './Palette.svelte';
-  import Orb from '../moli/Orb.svelte';
+  import Mascot from '../moli/Mascot.svelte';
   import { home, note, relative, clock } from '../lib/home.svelte.js';
   import { api, asHuman, layout, needsLayout, newNode, isTrigger, liveRuns, pending, renamedIn, NODE_W } from '../lib/auto.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
@@ -168,9 +169,9 @@
     }
     const imported = !!fromHa;
     try {
-      await asHuman(t('automatismes.editeur.valider_label', { nom: a.name }), async () => {
+      await asHuman(t('automatismes.editeur.valider_label', { nom: a.name }), async (pin) => {
         const fingerprint = dirty || !a.id ? (await save()).fingerprint : meta.fingerprint;
-        const v = await api.approve(a.id, fingerprint);
+        const v = await api.approve(a.id, fingerprint, pin);
         meta = metaOf(v);
         a.enabled = true;
         note(imported ? t('automatismes.editeur.parti_import') : t('automatismes.parti'));
@@ -368,7 +369,7 @@
     </header>
 
     <section class="sentence" class:bad={errors.length}>
-      <p>{check.summary || '…'}</p>
+      <div class="said"><Summary text={check.summary || '…'} folded={meta.approved && !dirty} /></div>
       {#if check.protected?.length}
         <p class="warn"><Icon name="lock" size={16} />{t('automatismes.editeur.protegee', { pieces: check.protected.join(', ') })}</p>
       {/if}
@@ -413,7 +414,7 @@
             onclose={() => (selected = null)} />
         {:else}
           <form class="card moli" onsubmit={askMoli}>
-            <div class="moli-head"><Orb size={30} state={thinking ? 'thinking' : 'idle'} /><b>{a.graph.nodes.length ? t('automatismes.editeur.moli_modifier') : t('automatismes.editeur.moli_decrire')}</b></div>
+            <div class="moli-head"><Mascot size={30} state={thinking ? 'thinking' : 'idle'} /><b>{a.graph.nodes.length ? t('automatismes.editeur.moli_modifier') : t('automatismes.editeur.moli_decrire')}</b></div>
             <textarea
               rows="3"
               bind:value={ask}
@@ -622,13 +623,15 @@
     box-shadow: var(--shadow);
   }
 
-  .sentence > p:first-child {
+  .sentence > .said {
+    display: grid;
+    gap: 2px;
     font-size: 17px;
     font-weight: 600;
     line-height: 1.45;
   }
 
-  .sentence.bad > p:first-child {
+  .sentence.bad > .said {
     color: var(--ink-2);
   }
 
@@ -864,7 +867,7 @@
     border-radius: 999px;
     padding: 8px 14px;
     background: var(--alert);
-    color: #fff;
+    color: var(--on-alert);
     font-weight: 700;
   }
 

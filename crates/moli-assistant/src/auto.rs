@@ -39,6 +39,23 @@ fn any_value() -> Json {
     json!({ "type": ["string", "number", "boolean", "null"] })
 }
 
+/// What a `set` writes or a `state` rule compares to: a constant, or a value
+/// read from another point when it runs (`add: null` is stripped).
+fn wanted_value() -> Json {
+    json!({ "anyOf": [
+        any_value(),
+        {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "add"],
+            "properties": {
+                "from": { "type": "string" },
+                "add": nullable("number")
+            }
+        }
+    ] })
+}
+
 fn rule_schema() -> Json {
     json!({
         "type": "object",
@@ -48,7 +65,7 @@ fn rule_schema() -> Json {
             "kind": { "type": "string", "enum": ["state", "time", "sun", "stale"] },
             "point": nullable("string"),
             "op": { "type": ["string", "null"], "enum": ["eq", "ne", "gt", "ge", "lt", "le", null] },
-            "value": any_value(),
+            "value": wanted_value(),
             "after": nullable("string"),
             "before": nullable("string"),
             "days": { "type": ["array", "null"], "items": { "type": "integer" } },
@@ -103,7 +120,7 @@ fn schema() -> Json {
                         "if", "set", "toggle", "wait", "wait_for", "notify", "write"
                     ] },
                     "point": nullable("string"),
-                    "value": any_value(),
+                    "value": wanted_value(),
                     "to": any_value(),
                     "from": any_value(),
                     "for_s": nullable("integer"),
@@ -446,6 +463,8 @@ fn meters_text(s: &moli_energy::Summary) -> String {
             moli_energy::Role::Solar => moli_i18n::tr!("assistant.auto.role_solar"),
             moli_energy::Role::Export => moli_i18n::tr!("assistant.auto.role_export"),
             moli_energy::Role::Gas => moli_i18n::tr!("assistant.auto.role_gas"),
+            moli_energy::Role::Charge => moli_i18n::tr!("assistant.auto.role_charge"),
+            moli_energy::Role::Discharge => moli_i18n::tr!("assistant.auto.role_discharge"),
         };
         let line = match &m.power {
             Some(power) => moli_i18n::tr!(
@@ -530,12 +549,14 @@ impl Assistant {
             author: moli_automation::Author::Assistant,
             approved: None,
             approved_version: None,
+            approved_with_code: false,
             note: draft.note.clone(),
             created: 0,
             updated: 0,
         };
         let by = moli_automation::Actor {
             human: false,
+            admin: false,
             author: moli_automation::Author::Assistant,
         };
         match autos.save(a, by).await {

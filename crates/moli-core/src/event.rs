@@ -31,6 +31,25 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pulse: bool,
     },
+    /// The same value, read again: only the reading's time moved (#230). At
+    /// most every five minutes per point; nothing changed, so nothing to
+    /// record nor to react to. A surface updates the point's age.
+    Seen {
+        point: PointId,
+        ts: u64,
+    },
+    /// An impulse that left (#430): a relay with no state of its own (a
+    /// gate, a garage door) was pulsed, its driver said so. Every one is an
+    /// event, as a button press is: automations wait for it (`when_state …
+    /// to: "cycle"`), the history keeps it. Never for an order held, refused,
+    /// late or failed. `origin`: who gave the order.
+    Pulsed {
+        point: PointId,
+        ts: u64,
+        origin: Origin,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
+    },
     Availability {
         device: DeviceId,
         online: bool,
@@ -73,6 +92,78 @@ pub enum Event {
     Notice {
         notice: Notice,
     },
+    /// Something changed in the pantry (« Le Cellier »): the list, a product,
+    /// a price, a basket… The dashboards re-read it; who did what stays in
+    /// the pantry's own rows.
+    PantryChanged,
+    /// Shared appearance of the assistant's mascot.
+    MascotAppearance {
+        #[serde(flatten)]
+        appearance: MascotAppearance,
+    },
+    /// A live gesture on a screen. The id only identifies this event.
+    MascotAction {
+        id: String,
+        action: MascotAction,
+        ts: u64,
+    },
+    /// Ephemeral, quantised output-audio energy. Never persisted or replayed.
+    /// `clip` is unrelated to media URLs and confers no access to a recording.
+    VoiceVisual {
+        device: DeviceId,
+        clip: String,
+        phase: VoicePhase,
+        ts: u64,
+        offset_ms: u32,
+        step_ms: u32,
+        levels: Vec<u8>,
+        complete: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MascotOutfit {
+    #[default]
+    Classic,
+    Christmas,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MascotAccent {
+    #[default]
+    Amber,
+    Blue,
+    Mint,
+    Rose,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MascotAppearance {
+    pub outfit: MascotOutfit,
+    pub accent: MascotAccent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MascotAction {
+    Flip,
+    Wave,
+    Dance,
+}
+
+impl MascotAction {
+    pub const ALL: [Self; 3] = [Self::Flip, Self::Wave, Self::Dance];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoicePhase {
+    Audio,
+    Playing,
+    Stopped,
 }
 
 /// A message shown in the dashboard.
@@ -111,6 +202,10 @@ pub struct ApprovalRequest {
     /// cannot change: shown beside the label on approval cards.
     pub native_name: String,
     pub rooms: Vec<String>,
+    /// Approving it wants the house's code typed for it, not only an open
+    /// session (`[guard] code_each_time`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub code: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,4 +351,25 @@ pub struct JournalEntry {
     pub action: Action,
     pub outcome: Outcome,
     pub duration_ms: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_read_again_is_its_own_event_for_the_surfaces() {
+        // A point and a time, nothing else (#230): clients that do not know
+        // it ignore it, those that read `state` never mistake it for one.
+        let seen = Event::Seen {
+            point: PointId::from("z2m:sonde/temperature"),
+            ts: 1_800_000_000_000,
+        };
+        let json = serde_json::to_value(&seen).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "type": "seen", "point": "z2m:sonde/temperature", "ts": 1_800_000_000_000_u64 })
+        );
+        assert_eq!(serde_json::from_value::<Event>(json).unwrap(), seen);
+    }
 }

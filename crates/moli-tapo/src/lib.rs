@@ -347,6 +347,15 @@ fn device(ctx: &DriverCtx, id: &DeviceId, info: &Json) -> Device {
             Some(Unit::Percent),
             Semantic::infer("saturation", None),
         ));
+        // The same colour as « #rrggbb », what pages, scenes and fixtures
+        // speak; empty while the bulb is in white.
+        points.push(spec(
+            "color",
+            &moli_i18n::tr!("pilotes.tapo.couleur"),
+            Kind::Text,
+            None,
+            Semantic::Color,
+        ));
     }
     Device {
         id: id.clone(),
@@ -384,9 +393,34 @@ fn values(info: &Json) -> Vec<(&'static str, Value)> {
     if let Some(on) = info["device_on"].as_bool() {
         out.push(("on", Value::Bool(on)));
     }
-    for key in ["brightness", "color_temp", "hue", "saturation"] {
+    for key in ["brightness", "hue", "saturation"] {
         if let Some(v) = info[key].as_i64() {
             out.push((key, Value::Int(v)));
+        }
+    }
+    // A colour temperature of 0 means the bulb shows a colour: not
+    // published then (`color_temp` keeps the last white, as `lifx` does),
+    // and the colour is its hue and saturation.
+    if let Some(kelvin) = info["color_temp"].as_i64() {
+        let white = kelvin > 0;
+        if white {
+            out.push(("color_temp", Value::Int(kelvin)));
+        }
+        if info.get("hue").is_some() {
+            let colour = (!white)
+                .then(|| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let (hue, saturation) = (
+                        info["hue"].as_i64()? as f64,
+                        info["saturation"].as_i64()? as f64 / 100.0,
+                    );
+                    moli_core::color::hs_to_hex(hue, saturation)
+                })
+                .flatten();
+            out.push((
+                "color",
+                colour.map_or(Value::Null, |c| Value::Text(c.into())),
+            ));
         }
     }
     out
@@ -405,6 +439,13 @@ async fn apply(bulb: &mut Bulb, command: &CommandRequest) -> anyhow::Result<()> 
                 params["color_temp"] = json!(0);
             }
             params
+        }
+        ("color", Value::Text(hex)) => {
+            let (hue, saturation) = moli_core::color::hex_to_hs(hex)
+                .with_context(|| moli_i18n::tr!("pilotes.tapo.couleur_invalide", value = hex))?;
+            #[allow(clippy::cast_possible_truncation)]
+            let (hue, saturation) = (hue.round() as i64, (saturation * 100.0).round() as i64);
+            json!({ "hue": hue, "saturation": saturation, "color_temp": 0 })
         }
         (key, _) => bail!(moli_i18n::tr!("pilotes.tapo.ne_se_regle_pas", point = key)),
     };
@@ -748,6 +789,12 @@ mod tests {
         let v: std::collections::HashMap<_, _> = values(&info).into_iter().collect();
         assert_eq!(v["on"], Value::Bool(true));
         assert_eq!(v["brightness"], Value::Int(40));
+        assert_eq!(v["color_temp"], Value::Int(2700));
+        assert_eq!(v["color"], Value::Null);
+        let colour = json!({"device_on": true, "color_temp": 0, "hue": 240, "saturation": 100});
+        let v: std::collections::HashMap<_, _> = values(&colour).into_iter().collect();
+        assert!(!v.contains_key("color_temp"));
+        assert_eq!(v["color"], Value::Text("#0000ff".into()));
         assert_eq!(base64_decode("VG9pbGV0dGVz").unwrap(), b"Toilettes");
     }
 }

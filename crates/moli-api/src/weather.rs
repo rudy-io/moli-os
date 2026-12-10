@@ -6,6 +6,9 @@
 //!   it stands on.
 //! - `GET /api/weather/land/{z}/{x}/{y}`: one of those tiles (Terrarium PNG:
 //!   elevations), only the house's area, kept forever by the browser.
+//! - `GET /api/weather/planes`: the planes over that map right now.
+//! - `GET /api/weather/planes/{call}/route`: where a flight comes from and
+//!   goes to (null when unknown).
 
 use axum::extract::Path;
 use axum::http::{StatusCode, header};
@@ -24,6 +27,8 @@ pub(crate) fn routes(weather: Option<Weather>) -> Router<Hub> {
         .route("/api/weather/forecast", get(forecast))
         .route("/api/weather/map", get(map))
         .route("/api/weather/land/{z}/{x}/{y}", get(land))
+        .route("/api/weather/planes", get(planes))
+        .route("/api/weather/planes/{call}/route", get(route))
         .layer(Extension(Sky(weather)))
 }
 
@@ -58,6 +63,34 @@ pub(crate) async fn map(Extension(Sky(weather)): Extension<Sky>) -> Response {
         Ok(m) => axum::Json(m).into_response(),
         // Not placed yet (a position chosen later places it, no restart needed).
         Err(e) if e.is::<moli_weather::Unplaced>() => unplaced(),
+        Err(e) => error(StatusCode::BAD_GATEWAY, &format!("{e:#}")),
+    }
+}
+
+pub(crate) async fn planes(Extension(Sky(weather)): Extension<Sky>) -> Response {
+    let Some(weather) = weather else {
+        return unplaced();
+    };
+    match weather.planes().await {
+        Ok(p) => axum::Json(p).into_response(),
+        Err(e) if e.is::<moli_weather::Unplaced>() => unplaced(),
+        Err(e) => error(StatusCode::BAD_GATEWAY, &format!("{e:#}")),
+    }
+}
+
+pub(crate) async fn route(
+    Extension(Sky(weather)): Extension<Sky>,
+    Path(call): Path<String>,
+) -> Response {
+    let call = call.trim();
+    if !(2..=8).contains(&call.len()) || !call.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return error(StatusCode::BAD_REQUEST, "not a call sign");
+    }
+    let Some(weather) = weather else {
+        return unplaced();
+    };
+    match weather.flight_route(call).await {
+        Ok(r) => axum::Json(r).into_response(),
         Err(e) => error(StatusCode::BAD_GATEWAY, &format!("{e:#}")),
     }
 }
