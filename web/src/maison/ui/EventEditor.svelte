@@ -24,6 +24,12 @@
   // Reading a photo: null, 'reading', or the events found.
   let found = $state(null);
   let picker;
+  // The Moli Maison app shows the dashboard in a WebView: iOS closes an app
+  // that opens the camera without declaring it, so the photo is taken
+  // straight away only in a plain browser, or once the app says it can
+  // (`MoliNative.camera`); before, the phone's own choice (library, files).
+  const native = typeof window !== 'undefined' ? window.MoliNative : undefined;
+  const camera = !native || native.camera === true;
 
   const colorOf = (name) => persons.find((p) => p.name === name)?.color ?? 'var(--ink-3)';
   const tint = $derived(draft.people.length === 1 ? colorOf(draft.people[0]) : 'var(--ink-3)');
@@ -113,7 +119,7 @@
 <button class="scrim" aria-label={t('calendrier.fermer')} onclick={onclose}></button>
 {/if}
 <div class:hidden={!!home.held} class="sheet" role="dialog" aria-modal="true" aria-label={t('famille.evenement.nouveau')} style:--c={tint}>
-  <input bind:this={picker} type="file" accept="image/*" capture="environment" multiple hidden onchange={read} />
+  <input bind:this={picker} type="file" accept="image/*" capture={camera ? 'environment' : undefined} multiple hidden onchange={read} />
 
   {#if found === 'reading'}
     <div class="reading"><span class="spin" aria-hidden="true"></span>{t('famille.evenement.lecture')}</div>
