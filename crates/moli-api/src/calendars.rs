@@ -86,8 +86,10 @@ pub(crate) async fn agenda(
 ) -> Response {
     let from = match look.from.as_deref().map(str::parse::<jiff::civil::Date>) {
         None => None,
-        Some(Ok(day)) => Some(day),
-        Some(Err(_)) => {
+        // Within reason: a year of the far past or future is no agenda,
+        // and the holidays' arithmetic is only meant for real years.
+        Some(Ok(day)) if (1900..=2200).contains(&day.year()) => Some(day),
+        Some(_) => {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "error": "from: AAAA-MM-JJ" })),
@@ -164,7 +166,7 @@ pub(crate) async fn set_online(
         );
     };
     let url = moli_calendar::online::normalized(&address.url);
-    if url.len() > 2048 || moli_calendar::online::check(&url).is_err() {
+    if url.len() > 2048 || moli_calendar::online::check_public(&url).is_err() {
         return refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
             moli_i18n::tr!("serveur.calendrier.adresse_invalide"),

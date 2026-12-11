@@ -84,7 +84,9 @@ export function homeFromQuery(search) {
   if (query.has('sonnette')) out.door = devicePath((query.get('sonnette') ?? '').trim()) ?? '';
   if (query.has('photos')) {
     const u = (query.get('photos') ?? '').trim();
-    out.photos = /^https?:\/\/[\w.-]+(:\d{1,5})?$/.test(u) ? u : '';
+    // Only a photo server of the house itself (the screen's own, or one on
+    // the home network): a link can't make the wall show someone else's.
+    out.photos = /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(:\d{1,5})?$/.test(u) ? u : '';
   }
   if (query.has('salut')) out.greet = pointList(query.get('salut')).split(',')[0];
   return Object.keys(out).length ? out : null;

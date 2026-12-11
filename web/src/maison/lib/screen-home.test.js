@@ -68,3 +68,10 @@ test('the address may make the screen sleep when nobody is there', () => {
   assert.equal(sleepDue({ ...base, sleep: 0 }), false, 'never');
   assert.equal(sleepDue({ ...base, busy: true }), false, 'something open');
 });
+
+test('the photos come only from a server of the house', () => {
+  assert.deepEqual(homeFromQuery('?photos=http://localhost:8091'), { photos: 'http://localhost:8091' });
+  assert.deepEqual(homeFromQuery('?photos=http://192.168.0.20:8091'), { photos: 'http://192.168.0.20:8091' });
+  assert.deepEqual(homeFromQuery('?photos=https://example.com'), { photos: '' });
+  assert.deepEqual(homeFromQuery('?photos=http://192.168.0.20.example.com'), { photos: '' });
+});

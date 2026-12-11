@@ -23,10 +23,30 @@ const DATABASES: [&str; 3] = ["history.db", "energy.db", "pantry.db"];
 type NameCheck = fn(&str) -> bool;
 /// Folders of images, each with the check its file names pass: only those
 /// are copied, and a manifest naming anything else is refused.
-const FOLDERS: [(&str, NameCheck); 2] = [
+const FOLDERS: [(&str, NameCheck); 5] = [
     ("plan", moli_api::plan_image_name_ok),
     ("receipts", moli_pantry::receipt_photo_name_ok),
+    // The people's photos, and those of the calendar's people without an
+    // account (a child): one file per person, named by them.
+    ("photos", plain_name_ok),
+    ("photos-famille", plain_name_ok),
+    // The calendars kept in the data folder (`calendars/<id>.ics`).
+    ("calendars", calendar_name_ok),
 ];
+
+/// A plain file name (`alex`, `p-1a2b`): letters, digits, `-` and `_`, no
+/// dot, no slash.
+fn plain_name_ok(name: &str) -> bool {
+    (1..=80).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// A calendar file: a plain name and `.ics`.
+fn calendar_name_ok(name: &str) -> bool {
+    name.strip_suffix(".ics").is_some_and(plain_name_ok)
+}
 /// The house's configuration, what an agent or a person sets (as opposed to
 /// what the house records): a restore point copies these before an agent's
 /// first write (`moli_runtime::changes`), and `moli-os restore` puts such a
@@ -46,7 +66,7 @@ pub const CONFIG_FILES: [&str; 11] = [
 ];
 
 /// Everything else worth keeping (missing ones are skipped).
-const FILES: [&str; 23] = [
+const FILES: [&str; 24] = [
     "moli.toml",
     crate::managed_airzone::FILE,
     crate::managed_devices::FILE,
@@ -54,6 +74,8 @@ const FILES: [&str; 23] = [
     "phones.json",
     "vehicles.json",
     "former-emails.json",
+    // Chores, rewards, meals of the family's page (#410).
+    "famille.json",
     "secrets.enc",
     "private-state.enc",
     "labels.toml",
@@ -236,6 +258,18 @@ fn known_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn photo_and_calendar_names_are_plain() {
+        assert!(plain_name_ok("alex"));
+        assert!(plain_name_ok("p-1a2b_c"));
+        for wrong in ["", "..", "a/b", "a.jpg", r"x\y"] {
+            assert!(!plain_name_ok(wrong), "{wrong}");
+        }
+        assert!(calendar_name_ok("sam-perso.ics"));
+        assert!(!calendar_name_ok("../x.ics"));
+        assert!(!calendar_name_ok("x.txt"));
+    }
 
     #[test]
     fn a_backup_restores_into_an_empty_home() {

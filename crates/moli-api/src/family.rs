@@ -265,6 +265,29 @@ pub(crate) struct Family {
     /// `photos-famille/<who>` beside the book.
     photos: Option<PathBuf>,
     book: tokio::sync::Mutex<Book>,
+    /// `famille.json` did not read and could not be set aside: nothing is
+    /// written over it.
+    stuck: bool,
+}
+
+/// The book in `path`; none yet: an empty one. One that does not read is
+/// set aside (`famille.json.illisible-<ms>`), never written over: the next
+/// change would otherwise lose it, and a person can mend it.
+/// The second value: the file is there, unread and not set aside, and no
+/// change may be written.
+fn read_book(path: &Path) -> (Book, bool) {
+    let Ok(raw) = std::fs::read(path) else {
+        return (Book::default(), false);
+    };
+    match serde_json::from_slice(&raw) {
+        Ok(book) => (book, false),
+        Err(e) => {
+            let aside = path.with_extension(format!("json.illisible-{}", moli_core::now_ms()));
+            let kept = std::fs::rename(path, &aside);
+            tracing::error!(error = %e, aside = %aside.display(), kept = kept.is_ok(), "famille.json unreadable: set aside, starting empty");
+            (Book::default(), kept.is_err())
+        }
+    }
 }
 
 static IDS: AtomicU64 = AtomicU64::new(0);
@@ -279,22 +302,13 @@ impl Family {
     pub(crate) fn open(data_dir: Option<&Path>) -> Self {
         let path = data_dir.map(|d| d.join(FILE));
         let photos = data_dir.map(|d| d.join("photos-famille"));
-        let book = path
-            .as_deref()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|raw| match serde_json::from_slice(&raw) {
-                Ok(book) => Some(book),
-                Err(e) => {
-                    tracing::warn!(error = %e, "famille.json does not read: starting empty");
-                    None
-                }
-            })
-            .unwrap_or_default();
+        let (book, stuck) = path.as_deref().map(read_book).unwrap_or_default();
         Self {
             path,
             holidays: tokio::sync::Mutex::new(None),
             photos,
             book: tokio::sync::Mutex::new(book),
+            stuck,
         }
     }
 
@@ -302,6 +316,11 @@ impl Family {
         let Some(path) = &self.path else {
             return Ok(());
         };
+        if self.stuck {
+            return Err(std::io::Error::other(
+                "famille.json unreadable, kept as it is",
+            ));
+        }
         let bytes = serde_json::to_vec_pretty(book).map_err(std::io::Error::other)?;
         let part = path.with_extension("json.part");
         tokio::fs::write(&part, bytes).await?;
@@ -412,6 +431,23 @@ fn day(text: &str) -> Result<String, Refused> {
         .parse::<jiff::civil::Date>()
         .map(|d| d.to_string())
         .map_err(|_| invalid("serveur.famille.jour"))
+}
+
+/// A day at most `back` days before today and `ahead` days after: the book
+/// keeps no tick of a far year, nor a meal planned for one.
+fn day_near(text: &str, back: i64, ahead: i64) -> Result<String, Refused> {
+    let on = day(text)?;
+    let today = today();
+    let first = today
+        .checked_sub(jiff::Span::new().days(back))
+        .unwrap_or(today);
+    let last = today
+        .checked_add(jiff::Span::new().days(ahead))
+        .unwrap_or(today);
+    if on.as_str() < first.to_string().as_str() || on.as_str() > last.to_string().as_str() {
+        return Err(invalid("serveur.famille.jour"));
+    }
+    Ok(on)
 }
 
 fn hour(text: Option<&str>) -> Result<Option<String>, Refused> {
@@ -725,7 +761,8 @@ async fn tick_chore(
     if let Err(r) = may_write(&caller) {
         return r.into_response();
     }
-    let on = match day(&body.day) {
+    // A tick is for a day gone by or today, within what the book keeps.
+    let on = match day_near(&body.day, KEEP_DAYS, 0) {
         Ok(d) => d,
         Err(r) => return r.into_response(),
     };
@@ -761,7 +798,8 @@ async fn tick_step(
     if let Err(r) = may_write(&caller) {
         return r.into_response();
     }
-    let on = match day(&body.day) {
+    // A tick is for a day gone by or today, within what the book keeps.
+    let on = match day_near(&body.day, KEEP_DAYS, 0) {
         Ok(d) => d,
         Err(r) => return r.into_response(),
     };
@@ -846,7 +884,8 @@ async fn put_meal(
     if let Err(r) = may_write(&caller) {
         return r.into_response();
     }
-    let on = match day(&on) {
+    // Meals are planned ahead, a year at most.
+    let on = match day_near(&on, KEEP_DAYS, 366) {
         Ok(d) => d,
         Err(r) => return r.into_response(),
     };
@@ -1253,6 +1292,33 @@ pub(crate) fn routes(family: Arc<Family>, humans: &Arc<Sessions>) -> Router<Hub>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An unreadable book is set aside, never written over (it would be
+    /// lost at the next change).
+    #[test]
+    fn an_unreadable_book_is_set_aside() {
+        let dir = std::env::temp_dir().join(format!("moli-famille-{}", moli_core::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(FILE);
+        std::fs::write(&file, "pas du json").unwrap();
+        let family = Family::open(Some(&dir));
+        assert!(!family.stuck);
+        assert!(!file.exists());
+        let aside: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains("illisible"))
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(aside[0].path()).unwrap(),
+            "pas du json"
+        );
+        let (book, stuck) = read_book(&dir.join("absent.json"));
+        assert!(!stuck);
+        assert!(book.chores.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn school_holidays_are_read_from_the_calendar() {

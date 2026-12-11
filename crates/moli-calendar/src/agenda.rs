@@ -417,7 +417,8 @@ impl Draft {
                 end = z
                     .to_timestamp(dt)
                     .ok()
-                    .map(|at| Moment::At(at + SignedDuration::from_hours(1)));
+                    .and_then(|at| at.checked_add(SignedDuration::from_hours(1)).ok())
+                    .map(Moment::At);
                 start = Start::At(dt, z);
             } else {
                 start = Start::Day(day);

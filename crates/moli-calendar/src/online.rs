@@ -114,6 +114,47 @@ pub fn check(url: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What a person may give as an online calendar from the dashboard: an
+/// encrypted address on the internet, never one of the house's own network
+/// (the box, another server) nor this machine.
+pub fn check_public(url: &str) -> anyhow::Result<()> {
+    let url = moli_net::WebUrl::parse(&normalized(url))?;
+    anyhow::ensure!(url.tls, "not encrypted");
+    let host = url
+        .host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    anyhow::ensure!(
+        !host.is_empty()
+            && host != "localhost"
+            && !host.ends_with(".localhost")
+            && host
+                .rsplit_once('.')
+                .is_none_or(|(_, last)| last != "local"),
+        "a local name"
+    );
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        let local = match ip.to_canonical() {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_private()
+                    || v4.is_loopback()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_unique_local()
+                    || v6.is_unicast_link_local()
+            }
+        };
+        anyhow::ensure!(!local, "an address of the local network");
+    }
+    Ok(())
+}
+
 /// Where a redirection goes: an address, or a path on the same host.
 fn redirected(from: &moli_net::WebUrl, location: &str) -> anyhow::Result<moli_net::WebUrl> {
     let location = location.trim();
@@ -207,6 +248,22 @@ mod tests {
         );
         assert!(check("webcal://example.org/a.ics").is_ok());
         assert!(check("ftp://example.org/a.ics").is_err());
+    }
+
+    #[test]
+    fn the_dashboard_gives_only_public_encrypted_addresses() {
+        assert!(check_public("webcal://p42-caldav.icloud.com/published/2/abc").is_ok());
+        for wrong in [
+            "http://example.org/a.ics",
+            "https://localhost/a.ics",
+            "https://127.0.0.1/a.ics",
+            "https://192.168.0.1/a.ics",
+            "https://10.0.0.2:8443/a.ics",
+            "https://[::1]/a.ics",
+            "https://box.local/a.ics",
+        ] {
+            assert!(check_public(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
