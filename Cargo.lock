@@ -1674,6 +1674,7 @@ dependencies = [
  "moli-overkiz",
  "moli-pantry",
  "moli-phones",
+ "moli-profile",
  "moli-runtime",
  "moli-vehicles",
  "moli-weather",

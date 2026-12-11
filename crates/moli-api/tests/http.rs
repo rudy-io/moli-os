@@ -3513,7 +3513,7 @@ async fn airzone_fresh_code_attempts_share_the_session_lockout() {
 
 /// The tools that only read (scope `lire`), and those that write, without
 /// the pantry's (absent from a house without `[pantry]`).
-const MCP_READS: [&str; 13] = [
+const MCP_READS: [&str; 16] = [
     "system_status",
     "list_devices",
     "get_device",
@@ -3527,6 +3527,9 @@ const MCP_READS: [&str; 13] = [
     "history_sql",
     "list_rooms",
     "list_ambiances",
+    "list_people",
+    "list_catalogue",
+    "check_profile",
 ];
 const MCP_WRITES: [&str; 7] = [
     "send_command",
@@ -4125,4 +4128,85 @@ async fn mcp_renames_a_room_but_never_takes_a_device_out_of_a_protected_one() {
         let (answer, error) = mcp_call(&addr, "rename_room", wrong.clone()).await;
         assert!(error, "{wrong}: {answer}");
     }
+}
+
+/// The people, by name and role: nothing of where they are, nothing of how
+/// they sign in.
+#[tokio::test]
+async fn mcp_lists_the_people_without_their_whereabouts_nor_their_logins() {
+    let dir = std::env::temp_dir().join(format!("moli-http-mcp-people-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let hub = lamp_hub().await;
+    let options = moli_api::Options {
+        ui_pin: Some(moli_api::UiPin::new("482915")),
+        home_path: Some(dir.join("home.json")),
+        ..moli_api::Options::default()
+    };
+    let addr = serve(&hub, &options).await;
+    let pin = pin_session(&addr, "482915").await;
+    let sam = json!({ "name": "Sam", "role": "member", "emails": ["sam@example.com"] });
+    let (status, body) = request_with(&addr, "POST", "/api/people", Some(&sam), &pin).await;
+    assert_eq!(status, 201, "{body}");
+    let (answer, error) = mcp_call(&addr, "list_people", json!({})).await;
+    assert!(!error, "{answer}");
+    let people = answer["people"].as_array().unwrap();
+    let sam = people.iter().find(|p| p["name"] == "Sam").unwrap();
+    assert_eq!(sam["role"], json!("member"), "{answer}");
+    let text = answer.to_string();
+    for private in ["example.com", "emails", "macs", "zones", "password"] {
+        assert!(!text.contains(private), "{private}: {text}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The catalogue's profiles, and a profile an agent wrote checked like
+/// `moli-os profile check` would, without a request on the network.
+#[tokio::test]
+async fn mcp_reads_the_catalogue_and_checks_a_profile() {
+    let (addr, _hub) = server().await;
+    let (answer, error) = mcp_call(&addr, "list_catalogue", json!({})).await;
+    assert!(!error, "{answer}");
+    let profiles = answer["profiles"].as_array().unwrap();
+    let plug = profiles
+        .iter()
+        .find(|p| p["id"] == "meross-mss310")
+        .unwrap_or_else(|| panic!("{answer}"));
+    assert!(
+        plug["recognize"].as_array().is_some_and(|r| !r.is_empty()),
+        "{plug}"
+    );
+
+    let good = moli_profile::builtin("tempo").unwrap();
+    let (answer, error) = mcp_call(&addr, "check_profile", json!({ "profile": good })).await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(answer["id"], json!("tempo"), "{answer}");
+    assert!(
+        answer["points"].as_array().is_some_and(|p| !p.is_empty()),
+        "{answer}"
+    );
+
+    let (answer, error) = mcp_call(
+        &addr,
+        "check_profile",
+        json!({ "profile": "[profile]
+id = \"essai\"
+name = \"Essai\"
+" }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["ok"], json!(false), "{answer}");
+    assert!(
+        answer["error"].as_str().unwrap().contains("request"),
+        "{answer}"
+    );
+
+    let (answer, error) = mcp_call(
+        &addr,
+        "check_profile",
+        json!({ "profile": "x".repeat(70_000) }),
+    )
+    .await;
+    assert!(error, "{answer}");
 }

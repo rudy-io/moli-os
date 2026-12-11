@@ -538,11 +538,14 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .route("/api/automations/{id}/test", post(automations::test))
         .route("/api/automations/{id}/restore", post(automations::restore))
         .route("/api/events", get(sse::events))
-        .nest_service("/mcp", mcp::service(&hub, options, mcp::Route::Full))
+        .nest_service(
+            "/mcp",
+            mcp::service(&hub, options, &persons, mcp::Route::Full),
+        )
         // Reads only: what an agent plugged in to look cannot change.
         .nest_service(
             "/mcp/readonly",
-            mcp::service(&hub, options, mcp::Route::ReadOnly),
+            mcp::service(&hub, options, &persons, mcp::Route::ReadOnly),
         )
         .fallback(assets::serve)
         .layer(Extension(shutdown))
