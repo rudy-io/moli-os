@@ -41,7 +41,7 @@ pub enum Scope {
 
 /// Every tool and its scope. A tool missing here fails a test: a new tool
 /// is placed on purpose, never by default.
-const SCOPES: [(&str, Scope); 30] = [
+const SCOPES: [(&str, Scope); 33] = [
     ("system_status", Scope::Read),
     ("list_devices", Scope::Read),
     ("get_device", Scope::Read),
@@ -55,6 +55,9 @@ const SCOPES: [(&str, Scope); 30] = [
     ("history_sql", Scope::Read),
     ("list_rooms", Scope::Read),
     ("list_ambiances", Scope::Read),
+    ("list_people", Scope::Read),
+    ("list_catalogue", Scope::Read),
+    ("check_profile", Scope::Read),
     ("pantry_overview", Scope::Read),
     ("pantry_purchases", Scope::Read),
     ("send_command", Scope::Control),
@@ -116,6 +119,7 @@ pub fn tool_names() -> Vec<String> {
 pub(crate) fn service(
     hub: &Hub,
     options: &crate::Options,
+    people: &Arc<crate::people::People>,
     route: Route,
 ) -> StreamableHttpService<MoliMcp, LocalSessionManager> {
     // Switched off = hidden from tools/list and refused by tools/call.
@@ -136,6 +140,7 @@ pub(crate) fn service(
         }
     }
     let hub = hub.clone();
+    let people = people.clone();
     let history = options.history.clone();
     let bench = options.bench_path.clone();
     let energy = options.energy.clone();
@@ -152,6 +157,7 @@ pub(crate) fn service(
         move || {
             Ok(MoliMcp {
                 hub: hub.clone(),
+                people: people.clone(),
                 history: history.clone(),
                 bench: bench.clone(),
                 energy: energy.clone(),
@@ -170,6 +176,8 @@ pub(crate) fn service(
 #[derive(Clone, Debug)]
 pub(crate) struct MoliMcp {
     hub: Hub,
+    /// The house's people: names and roles only ever leave through MCP.
+    people: Arc<crate::people::People>,
     history: Option<History>,
     bench: Option<std::path::PathBuf>,
     energy: Option<moli_energy::Energy>,
@@ -525,6 +533,15 @@ struct RenameRoomArgs {
     actor: Option<String>,
 }
 
+/// The longest profile `check_profile` reads (the catalogue's are a few KiB).
+const MAX_PROFILE: usize = 64 * 1024;
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ProfileArgs {
+    /// The whole `profile.toml`, as text (see docs/components/profils.md).
+    profile: String,
+}
+
 #[tool_router]
 impl MoliMcp {
     #[tool(
@@ -867,6 +884,79 @@ impl MoliMcp {
             )));
         }
         ok(&answer)
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "The people of the house: id, name and role (owner, member, guest). Nothing of where they are nor of how they sign in."
+    )]
+    async fn list_people(&self) -> Result<CallToolResult, McpError> {
+        let now = moli_core::now_ms();
+        let people: Vec<Json> = self
+            .people
+            .book()
+            .people
+            .iter()
+            // A guest whose stay is over is no longer of the house.
+            .filter(|p| p.expires.is_none_or(|e| e > now))
+            .map(|p| {
+                // Neither the id nor a name drawn from an e-mail (an owner of
+                // `[server.access]` is first named after it): nothing of how
+                // a person signs in.
+                let from_email = p.emails.iter().any(|e| {
+                    let local: String =
+                        e.split('@').next().unwrap_or("").chars().take(30).collect();
+                    !local.is_empty() && p.name.to_lowercase() == local.to_lowercase()
+                });
+                json!({ "name": (!from_email).then_some(&p.name), "role": p.role })
+            })
+            .collect();
+        ok(&json!({ "people": people }))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "The declarative device profiles shipped with Moli OS (integrations/<id>/profile.toml): id, name, maker and model, the models a device found on the home network is recognized by, and its points (writable or not). Rust drivers (Zigbee, Hue, Sonos...) are not listed. A profile that recognizes devices is added by a person from the dashboard when one is found; the others are set in moli.toml by a person."
+    )]
+    async fn list_catalogue(&self) -> Result<CallToolResult, McpError> {
+        let profiles: Vec<Json> = moli_profile::BUILTIN
+            .iter()
+            .filter_map(|(id, text)| {
+                let compiled = moli_profile::Profile::parse(text)
+                    .and_then(|p| p.compile(moli_profile::Source::Builtin))
+                    .ok()?;
+                let mut entry = summary_of(&compiled);
+                // The package's id (`integrations/<id>/`), what a person picks.
+                entry["id"] = json!(id);
+                Some(entry)
+            })
+            .collect();
+        ok(&json!({ "profiles": profiles }))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "Check a declarative device profile you wrote (the text of a profile.toml, rules in docs/components/profils.md), as `moli-os profile check` does, without any request on the network. Answers {ok: true, ...what it declares} or {ok: false, error}. Nothing is saved or loaded: a profile file runs only once a person trusted it on the machine (`moli-os profile trust`)."
+    )]
+    async fn check_profile(
+        &self,
+        Parameters(args): Parameters<ProfileArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if args.profile.len() > MAX_PROFILE {
+            return ok(
+                &json!({ "ok": false, "error": format!("a profile is at most {MAX_PROFILE} bytes") }),
+            );
+        }
+        match moli_profile::Profile::parse(&args.profile)
+            .and_then(|p| p.compile(moli_profile::Source::File))
+        {
+            Ok(compiled) => {
+                let mut answer = summary_of(&compiled);
+                answer["ok"] = json!(true);
+                ok(&answer)
+            }
+            Err(e) => ok(&json!({ "ok": false, "error": e.to_string() })),
+        }
     }
 
     #[tool(
@@ -1537,6 +1627,34 @@ fn room_of(view: &DeviceView) -> Option<&str> {
         .room
         .as_deref()
         .or(view.device.native_room.as_deref())
+}
+
+/// What a compiled profile declares, for an agent: never a secret's value
+/// (a profile only names its secret).
+fn summary_of(compiled: &moli_profile::Compiled) -> Json {
+    let meta = &compiled.meta;
+    let points: Vec<Json> = compiled
+        .points
+        .iter()
+        .map(|p| {
+            json!({
+                "key": p.spec.key,
+                "writable": compiled.writes.iter().any(|w| w.key == p.spec.key),
+            })
+        })
+        .collect();
+    json!({
+        "id": meta.id,
+        "name": meta.name,
+        "manufacturer": meta.manufacturer,
+        "model": meta.model,
+        "recognize": meta.recognize,
+        "host": meta.host,
+        "https": meta.https,
+        "secret": meta.secret,
+        "requests": compiled.requests.iter().map(|r| json!({ "id": r.id, "path": r.path })).collect::<Vec<_>>(),
+        "points": points,
+    })
 }
 
 /// One device, condensed for a model's context window.

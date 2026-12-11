@@ -23,6 +23,7 @@ moli-overkiz.workspace = true
 moli-calendar.workspace = true
 moli-weather.workspace = true
 moli-pantry.workspace = true
+moli-profile.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true

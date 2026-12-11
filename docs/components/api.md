@@ -952,7 +952,7 @@ destructiveHint: true, openWorldHint: true` sur `send_command` (il agit sur le m
 physique). Elles aident le client à décider quand demander confirmation ; **elles ne
 gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1.5).
 
-### 4.2 Les 30 outils
+### 4.2 Les 33 outils
 
 | Outil | Paramètres | Renvoie | Notes |
 |---|---|---|---|
@@ -966,6 +966,9 @@ gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1
 | `rename_room` | `from`, `to`, `actor?` | `{room, moved:[id], refused:[{device, reason}]}` ; rien de déplacé : erreur (`nothing moved…`) | chaque appareil de la pièce reçoit la nouvelle pièce comme par `set_label` : un appareil d'une pièce protégée, d'une pièce à heures calmes propres ou sans pièce (avec `protect_unassigned`) n'est **pas** déplacé (`refused`) ; `to` vide refusé ; pièce sans appareil : `no device in room …` ; refusé en maison démo |
 | `list_ambiances` | aucun | `{ambiances:[{id, name, icon, colors, white, brightness, effect?}]}` | les ambiances intégrées, nom dans la langue de la maison |
 | `apply_ambiance` | `lights?` (ids, un groupe vaut ses membres) **ou** `room?` ; `ambiance?` **ou** `color?` (`#rrggbb`) **ou** `white?` (1500 à 10000 K) ; `actor?` | le rapport `{done, held:[{device, point, approval, reason}], failed, skipped}` ; avec des lampes retenues, `status:"awaiting_human_approval"` et un `message` | comme `POST /api/ambiance` : 1 à 32 lumières (une pièce : ses lampes seulement ; aucune : `no light in that room`), chaque ordre passe par la garde (origine `mcp`), une prise ou une télé est `skipped` ; `lights` et `room` ensemble refusés |
+| `list_people` | aucun | `{people:[{name, role}]}` | ni identifiant, ni e-mail, ni adresse d'appareil, ni zone, ni mot de passe : rien de l'endroit où sont les gens ni de leur façon d'entrer ; `name` est `null` tant qu'un propriétaire de `[server.access]` porte le nom tiré de son e-mail ; un invité dont le séjour est fini n'y est plus |
+| `list_catalogue` | aucun | `{profiles:[{id, name, manufacturer, model, recognize, host, https, secret, requests:[{id, path}], points:[{key, writable}]}]}` | les profils déclaratifs livrés dans le binaire (`integrations/<id>/profile.toml`) ; `secret` est le **nom** du secret, jamais sa valeur ; les pilotes en Rust (Zigbee, Hue, Sonos…) n'y sont pas ; un profil qui reconnaît des appareils s'ajoute par une personne au tableau de bord, les autres se règlent dans `moli.toml` |
+| `check_profile` | `profile` : le texte d'un `profile.toml` (64 Kio au plus) | `{ok:true, id, name, …ce qu'il déclare}` ou `{ok:false, error}` | contrôle comme `moli-os profile check`, sans requête réseau ni fixtures ; rien n'est enregistré ni chargé (un profil fichier ne tourne qu'après `moli-os profile trust` par une personne) ; au-delà de 64 Kio, `{ok:false, error}` ; portée `lire` : un calcul pur, rien de la maison n'est lu |
 | `get_journal` | `limit?` (défaut 20) | `[JournalEntry]`, plus récent d'abord | |
 | `history` | `point`, `hours?` (défaut 24, borné 1 min → 20 ans) | `{point, from, to, changes, value_before_window, stats:{min, max, avg}\|null, first, last, series (≤ 60 points, brut ou seaux), truncated}` | moyenne pondérée (seaux pesés par leur nombre d'échantillons, valeur d'avant la fenêtre incluse) ; `history is disabled on this instance` |
 | `energy` | `step?` (`hour`/`day`/`month`), `count?` (défaut 24 / 30 / 12) | sans `step` : `Summary` ; avec : `Report` | jours et mois en heure locale ; `no energy meters are configured on this instance` |
@@ -1009,7 +1012,7 @@ garde), `configurer` (noms, pièces, brouillons), et « maison seulement » pour
 
 | Portée | Outils |
 |---|---|
-| `lire` | `system_status`, `list_devices`, `get_device`, `camera_snapshot`, `get_journal`, `history`, `energy`, `list_automations`, `get_automation`, `test_automation`, `history_sql`, `list_rooms`, `list_ambiances`, `pantry_overview`, `pantry_purchases` |
+| `lire` | `system_status`, `list_devices`, `get_device`, `camera_snapshot`, `get_journal`, `history`, `energy`, `list_automations`, `get_automation`, `test_automation`, `history_sql`, `list_rooms`, `list_ambiances`, `list_people`, `list_catalogue`, `check_profile`, `pantry_overview`, `pantry_purchases` |
 | `piloter` | `send_command`, `apply_ambiance`, `pantry_add_item`, `pantry_remove_item`, `pantry_record_prices`, `pantry_propose_basket`, `pantry_choose_option`, `pantry_set_basket_status`, `pantry_record_purchases` |
 | `configurer` | `set_label`, `rename_room`, `save_automation_draft`, `pantry_save_product` |
 | maison seulement | `approve_automation`, `decide_request` |

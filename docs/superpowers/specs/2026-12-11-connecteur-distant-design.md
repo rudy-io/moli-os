@@ -362,9 +362,11 @@ tableau de bord (comme un brouillon d'automatisme, comme une fiche du Cellier `p
 
 **Profils déclaratifs d'appareils**
 
-- `list_catalogue` (`lire`) : les intégrations connues et les modèles qu'elles reconnaissent.
-- `check_profile` (`configurer`) : valide un `profile.toml` et ses fixtures comme
-  `moli-os profile check`, sans aucune requête réseau.
+- `list_catalogue` (`lire`) : les profils déclaratifs livrés et les modèles qu'ils reconnaissent
+  (les pilotes en Rust n'y sont pas).
+- `check_profile` (`lire`, revu à l'étape C1 : un calcul pur, rien de la maison n'est lu) :
+  valide un `profile.toml` comme `moli-os profile check`, sans aucune requête réseau ; les
+  fixtures viendront avec `propose_profile`.
 - `propose_profile` (`configurer`) : dépose un paquet dans un dossier de propositions. **Rien
   n'est chargé** tant qu'un humain ne l'a pas approuvé (`moli-os profile trust` aujourd'hui, une
   page du tableau de bord avec le code plus tard), comme le veut la règle 9 de
