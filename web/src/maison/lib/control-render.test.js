@@ -31,6 +31,7 @@ before(async () => {
   components.Pieces = (await vite.ssrLoadModule('/src/maison/pages/Pieces.svelte')).default;
   components.Salon = (await vite.ssrLoadModule('/src/maison/pages/Salon.svelte')).default;
   components.Accueil = (await vite.ssrLoadModule('/src/maison/pages/Accueil.svelte')).default;
+  components.MoliCards = (await vite.ssrLoadModule('/src/maison/moli/MoliCards.svelte')).default;
   components.SecurityPanel = (await vite.ssrLoadModule('/src/maison/ui/SecurityPanel.svelte')).default;
   components.Dehors = (await vite.ssrLoadModule('/src/maison/pages/Dehors.svelte')).default;
   components.Chauffage = (await vite.ssrLoadModule('/src/maison/pages/Chauffage.svelte')).default;
@@ -1449,6 +1450,23 @@ test('the house’s own card gathers the entrance: impulses with their door, the
   // Not listed: gone.
   home.home.config = { ...home.home.config, home: ['routines'] };
   assert.doesNotMatch(render(components.Accueil, { props: {} }).body, /Entrées\/Sorties/);
+});
+
+test('Moli shows one of the house’s own cards, never one it does not have', () => {
+  hub.devices = {
+    'z2m:portail': {
+      id: 'z2m:portail', native_name: 'Portail', label: {}, online: true, members: [],
+      points: [point('state_l1', enumeration('cycle'), true, 'control')], state: {},
+    },
+  };
+  home.home.config = {
+    cards: [{ id: 'entrees-sorties', title: 'Entrées/Sorties', icon: 'gate', rows: [[{ point: 'z2m:portail/state_l1', name: 'Portail piéton' }]] }],
+  };
+  const cards = [{ kind: 'custom', id: 'entrees-sorties' }, { kind: 'custom', id: 'disparue' }];
+  const html = render(components.MoliCards, { props: { cards, compact: true } }).body;
+  assert.match(html, /Entrées\/Sorties/);
+  assert.match(html, /Portail piéton/);
+  assert.equal(html.match(/class="slot/g)?.length, 2, 'two slots, the unknown one empty');
 });
 
 test('home.json `home` chooses the Accueil’s cards and their order', () => {
