@@ -71,11 +71,14 @@ construite n'est connue qu'à l'exécution : la garde la juge comme un `toggle`.
 
 **Valeur lue dans un autre point.** Là où une automatisation attend une valeur (`value` d'un
 `set`, d'une règle `state`), elle peut la lire au moment de l'étape au lieu d'une constante :
-`{"from": "<appareil>/<clé>", "add": -0.5}` (`add` facultatif, nombres seulement). Usage
+`{"from": "<appareil>/<clé>", "add": -0.5, "plus": "<appareil>/<clé>"}` (`add` et `plus`
+facultatifs, nombres seulement : `plus` ajoute la valeur d'un second point, par exemple le
+décalage « Plus chaud, moins chaud » de l'Accueil, voir [dashboard](dashboard.md)). Usage
 type : une aide `number` de la maison (« Confort salon ») qui pilote une consigne ; la changer
 dans le tableau de bord change le comportement sans toucher au graphe (donc sans nouvelle
 validation). Jamais de valeur inventée : un point sans valeur, d'un appareil qui ne répond
-plus, ou pas encore relu depuis le démarrage (valeur reprise du cache), fait échouer le `set` (raison au journal) et rend la règle fausse. Le vérificateur signale
+plus, ou pas encore relu depuis le démarrage (valeur reprise du cache), que ce soit la source
+ou le point de `plus`, fait échouer le `set` (raison au journal) et rend la règle fausse. Le vérificateur signale
 un point introuvable, une forme illisible, un genre de valeur qui ne va pas (un nombre vers un
 interrupteur…) ; le résumé dit le nom du point, le test à blanc la valeur lue (« → 21,5
 (Confort salon) »).

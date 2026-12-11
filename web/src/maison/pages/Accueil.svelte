@@ -8,6 +8,7 @@
   import Icon from '../ui/Icon.svelte';
   import LightTile from '../ui/LightTile.svelte';
   import ClimateCard from '../ui/ClimateCard.svelte';
+  import WarmthCard from '../ui/WarmthCard.svelte';
   import ValveCard from '../ui/ValveCard.svelte';
   import VacuumCard from '../ui/VacuumCard.svelte';
   import EnergyCard from '../ui/EnergyCard.svelte';
@@ -308,7 +309,14 @@
 
   <!-- The cards, in home.json's `home` order when it has one (lib/home-cards.js). -->
   {#snippet card(name)}
-    {#if name === 'lights'}
+    {#if name === 'warmth'}
+      {#if cfg.favorites?.warmth}
+        <section class="card warmth">
+          <div class="card-head"><h2><Icon name="thermometer" size={18} />{t('maison.chaleur.titre')}</h2></div>
+          <WarmthCard point={cfg.favorites.warmth} />
+        </section>
+      {/if}
+    {:else if name === 'lights'}
       <section class="card lights">
         <div class="card-head">
           <h2><Icon name="light" size={18} />{t('maison.accueil.lumieres')} <span class="count">{litCount ? t('maison.accueil.allumees', { count: litCount }) : t('maison.accueil.tout_eteint')}</span></h2>

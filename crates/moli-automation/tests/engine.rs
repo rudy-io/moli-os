@@ -117,9 +117,19 @@ fn heating(ctx: &mut DriverCtx) {
                 ..number("word", true)
             },
             number("empty", true),
+            PointSpec {
+                label: "Shift".into(),
+                kind: Kind::Numeric {
+                    min: Some(-3.0),
+                    max: Some(3.0),
+                    step: Some(0.5),
+                },
+                ..number("shift", true)
+            },
         ],
     });
     ctx.set_state(&settings, "comfort", Value::Float(21.5));
+    ctx.set_state(&settings, "shift", Value::Float(0.0));
     ctx.set_state(&settings, "word", Value::Text("warm".into()));
     // A thermometer that stopped answering (its last value stays), and a lock.
     let away = ctx.device_id("away");
@@ -1337,6 +1347,55 @@ fn heat_to_comfort() -> serde_json::Value {
         ],
         "edges": [{ "from": "t", "to": "c" }, { "from": "c", "port": "yes", "to": "s" }]
     })
+}
+
+/// « Warmer, cooler »: one shift the household turns, added over a setting.
+#[tokio::test]
+async fn a_shift_is_added_over_the_setting() {
+    let (hub, autos, _c) = setup().await;
+    let graph = serde_json::json!({
+        "nodes": [
+            { "id": "t", "type": "manual" },
+            { "id": "s", "type": "set", "point": "fake:heater/target",
+              "value": { "from": "fake:settings/comfort", "add": 0.5,
+                         "plus": "fake:settings/shift" } }
+        ],
+        "edges": [{ "from": "t", "to": "s" }]
+    });
+    let a = approved(&autos, graph).await;
+    let check = autos.check(&a.graph);
+    assert!(check.ok(), "{:?}", check.problems);
+    assert!(check.summary.contains("+ « Shift »"), "{}", check.summary);
+    let run = |autos: Automations, a: Automation| async move {
+        autos
+            .run_now(&a.id, false, Some(&a.fingerprint()), HUMAN)
+            .await
+            .unwrap();
+    };
+    run(autos.clone(), a.clone()).await;
+    assert!(target_is(&hub, 22.0).await, "no shift: the setting + 0.5");
+    hub.command(
+        &PointId::from("fake:settings/shift"),
+        Value::Float(-1.5),
+        Origin::Api,
+        None,
+    )
+    .await
+    .unwrap();
+    run(autos.clone(), a.clone()).await;
+    assert!(target_is(&hub, 20.5).await, "cooler by 1.5");
+
+    // A shift that is not a number is refused when checked.
+    let words = serde_json::json!({
+        "nodes": [
+            { "id": "t", "type": "manual" },
+            { "id": "s", "type": "set", "point": "fake:heater/target",
+              "value": { "from": "fake:settings/comfort", "plus": "fake:settings/word" } }
+        ],
+        "edges": [{ "from": "t", "to": "s" }]
+    });
+    let bad: Graph = serde_json::from_value(words).unwrap();
+    assert!(!autos.check(&bad).ok());
 }
 
 #[tokio::test]

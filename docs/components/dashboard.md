@@ -117,7 +117,8 @@ telles que les appareils les nomment).
     "lights":  [{ "id": "hue:…", "name": "Salon", "icon": "sofa-outline" }],
     "climate": [{ "id": "clim-salon:…", "name": "Salon", "sensor": "z2m:…/temperature", "setpoint": "maison:cible_salon/value" }],
     "switches": [{ "point": "tuya:…/switch_1", "name": "Appareil photo", "icon": "camera" }],
-    "cameras": [{ "id": "reolink:…", "name": "Sonnette", "refresh": 10 }, { "id": "reolink:…", "name": "Allée", "refresh": 60, "battery": true }]
+    "cameras": [{ "id": "reolink:…", "name": "Sonnette", "refresh": 10 }, { "id": "reolink:…", "name": "Allée", "refresh": 60, "battery": true }],
+    "warmth": "maison:chauffage_decalage/value"
   },
   "salon":   { "tv": "tele:…", "speaker": "sonos:…", "room_light": "hue:…", "lamps": ["hue:…"] },
   "doors":   [{ "id": "tuya:…", "name": "Entrée" }],
@@ -137,6 +138,13 @@ telles que les appareils les nomment).
   `setpoint` = le point qui tient la **cible de la pièce** (un thermostat de Moli, une aide qu'un
   automatisme suit) : le cadran et − / + règlent cette cible, dans ses bornes et son unité, et
   plus la consigne de la clim. La même carte sur l'Accueil, dans les pièces et dans Moli.
+- `favorites.warmth` (facultatif) : **« Plus chaud, moins chaud »** pour toute la maison, en tête
+  de l'Accueil (carte `warmth`). Deux gros boutons et « Revenir à l'habitude » règlent un point
+  numérique, en général une aide `kind = "number"` (−2 à 2, pas de 0,5 : les bornes et le pas
+  viennent du point). Ce point ne chauffe rien seul : les automatismes de chauffage l'ajoutent à
+  leurs consignes, `{"from": "maison:chauffage_jour/value", "plus": "maison:chauffage_decalage/value"}`
+  ([automatismes](automatismes.md)). Rangez l'aide dans une pièce non protégée si la maison doit
+  pouvoir s'en servir sans code.
 - `favorites.switches` (facultatif) : les interrupteurs dont la maison se sert le plus (une prise,
   une sortie de multiprise), en haut de l'Accueil, juste sous le ciel : un appui allume ou éteint
   le point (`point` = `<appareil>/<clé>`, valeur vrai/faux), la pastille est colorée quand il est
@@ -147,7 +155,8 @@ telles que les appareils les nomment).
   d'une pièce se met lui en simple interrupteur (`lumieres:<id>/on`).
   La garde s'applique comme partout (pièce protégée, heures calmes).
 - `home` (facultatif) : les cartes de l'Accueil, **dans l'ordre** :
-  `"home": ["doorbell", "energy", "routines", "outdoor"]`. Noms : `lights` (Lumières, avec
+  `"home": ["doorbell", "energy", "routines", "outdoor"]`. Noms : `warmth` (« Plus chaud, moins
+  chaud », si `favorites.warmth`), `lights` (Lumières, avec
   Ambiance), `energy` (électricité), `charts` (graphiques de `charts`), `routines`, `climate`
   (clims), `robot`, `doorbell` (« Devant la porte »), `remote` (Télécommande), `outdoor` (Dehors), et
   `custom:<id>` pour une carte de la maison (`cards`, ci-dessous).
