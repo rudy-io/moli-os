@@ -507,6 +507,10 @@ fn open_hub(config: &Config) -> anyhow::Result<Hub> {
         guard: config.guard.policy()?,
         mirror: config.server.mirror,
         mirror_except: config.server.mirror_except.clone(),
+        changes: Some(moli_runtime::changes::ChangesOptions {
+            data_dir: config.server.data_dir.clone(),
+            config_files: backup::CONFIG_FILES.iter().map(|&f| f.to_owned()).collect(),
+        }),
         ..HubOptions::default()
     })
     .context("cannot open the data directory (labels, journal, secrets)")

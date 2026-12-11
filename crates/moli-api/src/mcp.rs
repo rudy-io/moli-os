@@ -22,7 +22,10 @@ use rmcp::{ErrorData as McpError, ServerHandler, schemars, tool, tool_handler, t
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
+use moli_runtime::changes as changes_rt;
+
 use crate::caller::Caller;
+use crate::changes::{Taker, Undo};
 
 /// What a tool may do, from the least to the most: the scopes an agent is
 /// given (`docs/superpowers/specs/2026-12-11-connecteur-distant-design.md`
@@ -42,7 +45,7 @@ pub enum Scope {
 
 /// Every tool and its scope. A tool missing here fails a test: a new tool
 /// is placed on purpose, never by default.
-const SCOPES: [(&str, Scope); 33] = [
+const SCOPES: [(&str, Scope); 36] = [
     ("system_status", Scope::Read),
     ("list_devices", Scope::Read),
     ("get_device", Scope::Read),
@@ -54,6 +57,7 @@ const SCOPES: [(&str, Scope); 33] = [
     ("get_automation", Scope::Read),
     ("test_automation", Scope::Read),
     ("history_sql", Scope::Read),
+    ("list_changes", Scope::Read),
     ("list_rooms", Scope::Read),
     ("list_ambiances", Scope::Read),
     ("list_people", Scope::Read),
@@ -71,6 +75,8 @@ const SCOPES: [(&str, Scope); 33] = [
     ("pantry_set_basket_status", Scope::Control),
     ("pantry_record_purchases", Scope::Control),
     ("set_label", Scope::Configure),
+    ("undo_change", Scope::Configure),
+    ("undo_session", Scope::Configure),
     ("rename_room", Scope::Configure),
     ("save_automation_draft", Scope::Configure),
     ("pantry_save_product", Scope::Configure),
@@ -341,6 +347,43 @@ fn admin_of(request: &Extensions) -> Option<String> {
     caller_of(request).and_then(|c| c.admin_agent.clone())
 }
 
+/// The agent's client, for the history's sessions: its MCP session when the
+/// transport keeps one, else the connection it calls from.
+fn client_of(request: &Extensions) -> Option<String> {
+    let parts = request.get::<axum::http::request::Parts>()?;
+    parts
+        .headers
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| format!("mcp:{s}"))
+        .or_else(|| parts.extensions.get::<Caller>().map(|c| c.key.clone()))
+}
+
+/// An agent on MCP taking back, as the history names it.
+fn taker(request: &Extensions, actor: Option<String>, reason: Option<String>) -> Taker {
+    Taker {
+        origin: Origin::Mcp,
+        actor,
+        client: client_of(request),
+        reason,
+    }
+}
+
+/// What the history of changes keeps of an MCP write.
+fn context_of(
+    request: &Extensions,
+    actor: Option<&String>,
+    reason: Option<String>,
+) -> changes_rt::Context {
+    changes_rt::Context {
+        reason,
+        client: client_of(request),
+        actor: actor.cloned(),
+        origin: Some(Origin::Mcp),
+        ..changes_rt::Context::default()
+    }
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct DraftArgs {
     /// The automation, as get_automation returns it: `{ "name", "mode"
@@ -360,6 +403,13 @@ struct DraftArgs {
     /// target temperature, tuned without editing the automation.
     #[schemars(with = "serde_json::Value")]
     automation: Json,
+    /// Who is acting (your agent name), kept in the history of changes.
+    #[serde(default)]
+    actor: Option<String>,
+    /// Why, in one sentence the household will read in « what the assistants
+    /// did ».
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -436,6 +486,44 @@ struct LabelArgs {
     /// Who is acting (your agent name).
     #[serde(default)]
     actor: Option<String>,
+    /// Why, in one sentence the household will read in « what the assistants
+    /// did » (e.g. the user's request you are carrying out).
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ListChangesArgs {
+    /// Maximum number of changes, most recent first (default 30).
+    #[serde(default)]
+    limit: Option<usize>,
+    /// Only the changes of this session (as list_changes gives it).
+    #[serde(default)]
+    session: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct UndoChangeArgs {
+    /// The change's id (from list_changes).
+    id: u64,
+    /// Who is acting (your agent name).
+    #[serde(default)]
+    actor: Option<String>,
+    /// Why, in one sentence.
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct UndoSessionArgs {
+    /// The session's id (from list_changes).
+    session: String,
+    /// Who is acting (your agent name).
+    #[serde(default)]
+    actor: Option<String>,
+    /// Why, in one sentence.
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -834,7 +922,7 @@ impl MoliMcp {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Set the human name and/or room of a device. Labels never change identities."
+        description = "Set the human name and/or room of a device. Labels never change identities. The change is kept in the house's history (list_changes) and can be undone (undo_change); give a `reason`."
     )]
     async fn set_label(
         &self,
@@ -852,11 +940,10 @@ impl MoliMcp {
             name: args.name,
             room: args.room,
         };
-        match self
-            .hub
-            .set_label(&device, patch, Origin::Mcp, actor_of(&request, args.actor))
-            .await
-        {
+        let actor = actor_of(&request, args.actor);
+        let context = context_of(&request, actor.as_ref(), args.reason);
+        let write = self.hub.set_label(&device, patch, Origin::Mcp, actor);
+        match changes_rt::within(context, write).await {
             Ok(label) => ok(&json!({ "ok": true, "device": device, "label": label })),
             Err(e) => Ok(fail(&e.to_string())),
         }
@@ -984,6 +1071,21 @@ impl MoliMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
+        description = "The history of configuration changes (device names and rooms, automations), most recent first: who (`actor`, `origin`), when (`ts`, ms), why (`reason`), what it was (`before`) and became (`after`), its `session` (an agent's writes close together) and whether it was undone (`undone_by`). Also the sessions and the restore points taken before each agent session's first write. Use it to answer « what did you change? » and before undo_change or undo_session."
+    )]
+    async fn list_changes(
+        &self,
+        Parameters(args): Parameters<ListChangesArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        ok(&crate::changes::listing(
+            &self.hub,
+            args.limit.unwrap_or(30),
+            args.session.as_deref(),
+        ))
+    }
+
+    #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
         description = "Rename a room: every device in it gets the new room, as set_label would do one by one. A device in a protected room (or in quiet hours of its own, or in no room when such devices are protected) is not moved: an agent never takes a device out of the guard; those are listed in `refused`."
     )]
@@ -1026,11 +1128,11 @@ impl MoliMcp {
                 name: None,
                 room: Some(to.to_owned()),
             };
-            match self
+            let context = context_of(&request, actor.as_ref(), None);
+            let write = self
                 .hub
-                .set_label(&device, patch, Origin::Mcp, actor.clone())
-                .await
-            {
+                .set_label(&device, patch, Origin::Mcp, actor.clone());
+            match changes_rt::within(context, write).await {
                 Ok(_) => moved.push(device),
                 Err(e) => refused.push(json!({ "device": device, "reason": e.to_string() })),
             }
@@ -1043,6 +1145,54 @@ impl MoliMcp {
             )));
         }
         ok(&answer)
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Undo one configuration change (its id from list_changes): what it changed goes back to what it was. Refused if someone changed it since, if it was already undone, or if a person made it (only a person takes back a person's change). Writes under the same guard as any change (a device's room in a protected room stays a person's). The undo is itself a change of the history."
+    )]
+    async fn undo_change(
+        &self,
+        Parameters(args): Parameters<UndoChangeArgs>,
+        request: Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        if self.demo {
+            return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
+        }
+        let who = taker(&request, actor_of(&request, args.actor), args.reason);
+        let undo = Undo {
+            hub: &self.hub,
+            autos: self.automations.as_ref(),
+        };
+        match undo.change(args.id, &who).await {
+            Ok(report) => ok(&json!({ "ok": true, "undone": report.undone })),
+            Err(e) => Ok(fail(&e.to_string())),
+        }
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Undo everything an agent session changed (its id from list_changes): each thing goes back to what it was before the session first touched it. What someone outside the session changed since is left as it is and listed in `skipped` with why. Same guard as any change."
+    )]
+    async fn undo_session(
+        &self,
+        Parameters(args): Parameters<UndoSessionArgs>,
+        request: Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        if self.demo {
+            return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
+        }
+        let who = taker(&request, actor_of(&request, args.actor), args.reason);
+        let undo = Undo {
+            hub: &self.hub,
+            autos: self.automations.as_ref(),
+        };
+        match undo.session(&args.session, &who).await {
+            Ok(report) => {
+                ok(&json!({ "ok": true, "undone": report.undone, "skipped": report.skipped }))
+            }
+            Err(e) => Ok(fail(&e.to_string())),
+        }
     }
 
     #[tool(
@@ -1275,7 +1425,9 @@ impl MoliMcp {
         } else {
             "draft: a person must approve it in the dashboard"
         };
-        match autos.save(a, by).await {
+        let actor = actor_of(&request, args.actor);
+        let context = context_of(&request, actor.as_ref(), args.reason);
+        match changes_rt::within(context, autos.save(a, by)).await {
             Ok(saved) => ok(&json!({
                 "id": saved.id,
                 "fingerprint": saved.fingerprint(),

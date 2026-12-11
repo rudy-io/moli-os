@@ -9,6 +9,7 @@
 //! [`Event`]: moli_core::Event
 
 mod addresses;
+pub mod changes;
 mod device_cache;
 #[cfg(test)]
 mod device_cache_tests;
