@@ -599,7 +599,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         remote: config.server.remote.clone(),
         demo: config.server.demo,
         mcp_disabled_tools: config.mcp.disabled_tools()?,
-        mcp_admin_openings: config.mcp.admin.openings,
+        mcp_admin: config.mcp.admin.limits(),
         household: Some(household),
         phones: gates.phones,
         vehicles: gates.vehicles,

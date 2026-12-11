@@ -254,9 +254,11 @@ pub(crate) async fn decide(
     {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e @ ApprovalError::CodeNeeded) => error(StatusCode::UNAUTHORIZED, &e.to_string()),
-        Err(e @ (ApprovalError::HumanOnly | ApprovalError::OpeningNeedsPerson)) => {
-            error(StatusCode::FORBIDDEN, &e.to_string())
-        }
+        Err(
+            e @ (ApprovalError::HumanOnly
+            | ApprovalError::OpeningNeedsPerson
+            | ApprovalError::PersonOnly),
+        ) => error(StatusCode::FORBIDDEN, &e.to_string()),
         Err(e @ (ApprovalError::Unknown | ApprovalError::Expired)) => {
             error(StatusCode::GONE, &e.to_string())
         }

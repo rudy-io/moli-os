@@ -27,6 +27,17 @@ const COMMAND_QUEUE: usize = 64;
 /// Secret namespace of the hub itself; reserved as a driver id.
 pub const CORE_NAMESPACE: &str = "core";
 
+/// What an admin key (`moli-os admin-key`, `[mcp.admin]`) may not decide:
+/// a person does. Denying stays allowed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AdminLimits {
+    /// Opening a lock, a garage door or a gate is allowed (off by default).
+    pub openings: bool,
+    /// Rooms whose devices only a person orders (the alarm's room…): matched
+    /// on the source system's room and the label's, as the guard does.
+    pub person_only_rooms: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct HubOptions {
     /// Where user labels are persisted. `None` keeps them in memory only.
@@ -118,6 +129,11 @@ pub enum ApprovalError {
     /// openings`): a person approves.
     #[error("opening a lock, a garage door or a gate: a person approves it")]
     OpeningNeedsPerson,
+    /// An admin agent may not decide on a value the house keeps for a person
+    /// (`[guard] protected_points`) nor in a room `[mcp.admin]
+    /// person_only_rooms` names: a person approves.
+    #[error("{}", moli_i18n::tr!("serveur.admin.personne_seule"))]
+    PersonOnly,
     #[error("approved, but the order failed: {0}")]
     Command(CommandError),
 }
@@ -1537,6 +1553,39 @@ impl Hub {
             .await
     }
 
+    /// Why an admin key may not order `value` (`None`: any value, as an
+    /// automation's `set` read elsewhere or a `toggle` may write) on
+    /// `point`, if it may not: a value the house keeps for a person
+    /// (`[guard] protected_points`, always), a device in a person-only room,
+    /// or, unless `limits.openings`, what opens the way into the house. (The
+    /// house's code each time is checked apart: [`ApprovalError::CodeNeeded`].)
+    #[must_use]
+    pub fn admin_refusal(
+        &self,
+        point: &PointId,
+        value: Option<&Value>,
+        limits: &AdminLimits,
+    ) -> Option<ApprovalError> {
+        if self.0.opts.guard.protects_point(point.as_str()) {
+            return Some(ApprovalError::PersonOnly);
+        }
+        if let Some((device, _)) = point.split()
+            && self.rooms_of(&device).iter().any(|room| {
+                limits
+                    .person_only_rooms
+                    .iter()
+                    .any(|only| crate::guard::same_room(only, room))
+            })
+        {
+            return Some(ApprovalError::PersonOnly);
+        }
+        let opens = match value {
+            Some(value) => self.opens(point, value),
+            None => self.opener_of(point) != Opener::None,
+        };
+        (opens && !limits.openings).then_some(ApprovalError::OpeningNeedsPerson)
+    }
+
     /// The owner's administration agent (an admin key on MCP) approves or
     /// denies a held order, by its id: journaled as `Origin::Mcp` with its
     /// name. It never typed the house's code, so an order that wants it
@@ -1546,17 +1595,16 @@ impl Hub {
     /// # Errors
     /// See [`ApprovalError`].
     ///
-    /// Nor, unless `openings` (`[mcp.admin] openings = true`), an order
-    /// that opens the way into the house ([`ApprovalError::OpeningNeedsPerson`]).
+    /// Nor what [`Hub::admin_refusal`] keeps for a person.
     pub async fn resolve_approval_as_admin(
         &self,
         id: u64,
         approve: bool,
         actor: String,
-        openings: bool,
+        limits: &AdminLimits,
     ) -> Result<(), ApprovalError> {
-        if approve && !openings {
-            let opens = self
+        if approve {
+            let held = self
                 .0
                 .approvals
                 .lock()
@@ -1564,10 +1612,11 @@ impl Hub {
                 .pending
                 .get(&id)
                 .map(|held| Arc::clone(&held.request));
-            if let Some(request) = opens
-                && self.opens(&request.point, &request.value)
+            if let Some(request) = held
+                && let Some(refusal) =
+                    self.admin_refusal(&request.point, Some(&request.value), limits)
             {
-                return Err(ApprovalError::OpeningNeedsPerson);
+                return Err(refusal);
             }
         }
         self.decide_held(id, None, approve, Origin::Mcp, Some(actor), false)

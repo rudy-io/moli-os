@@ -152,9 +152,8 @@ pub struct Options {
     /// MCP tools the house switched off (`[mcp] disabled_tools`): neither
     /// listed nor callable, on `/mcp` as on `/mcp/readonly`.
     pub mcp_disabled_tools: Vec<String>,
-    /// `[mcp.admin] openings`: an admin key may approve a held order that
-    /// opens a lock, a garage door or a gate (off: a person does).
-    pub mcp_admin_openings: bool,
+    /// `[mcp.admin]`: what an admin key may not decide (a person does).
+    pub mcp_admin: moli_runtime::AdminLimits,
     /// The household's people; none: opened from `home_path`'s folder.
     pub household: Option<Household>,
     /// The household's phones (the Moli app), when a `phones` driver runs.

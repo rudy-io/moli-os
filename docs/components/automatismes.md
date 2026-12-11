@@ -14,7 +14,8 @@ Livré le 3 oct., durci après une revue adversariale (1 critique, 5 élevés co
    d'administration MCP (`moli-os admin-key new <nom>`, voir `api.md` § 4.5), peut valider et
    allumer par l'outil `approve_automation`, au journal sous `<nom> (admin)`, la maison
    prévenue. Jamais un automatisme dont un ordre demande le code à chaque fois : la clé ne vaut
-   pas le code de la maison.
+   pas le code de la maison. Ni un automatisme dont un ordre vise un point de `[guard]
+   protected_points` ou un appareil d'une pièce de `[mcp.admin] person_only_rooms`.
 2. **Enregistrer n'approuve jamais et n'allume jamais.** Seule la validation le fait. Créé
    ou modifié par Moli, un agent MCP, l'API sans PIN ou un import : brouillon. Un agent ne
    peut **qu'éteindre**. Un changement de logique d'un automatisme validé le fait cesser de
