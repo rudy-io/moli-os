@@ -128,6 +128,18 @@ impl House {
             self.programmes.push(CALENDAR_PROGRAMME.to_owned());
         }
     }
+
+    /// The calendar's programme's position: by its name, or by any name
+    /// whose key is its own — a programme's key is its weeks' identity,
+    /// so a house calling it « calendrier » already gave it its place.
+    #[must_use]
+    pub fn calendar_position(&self) -> Option<usize> {
+        self.position(CALENDAR_PROGRAMME).or_else(|| {
+            self.programmes
+                .iter()
+                .position(|p| key(p) == key(CALENDAR_PROGRAMME))
+        })
+    }
 }
 
 /// A programme's key in its points: lowercase ASCII letters and digits,
@@ -788,7 +800,7 @@ impl Heating {
         if self
             .house
             .as_ref()
-            .is_some_and(|house| house.position(CALENDAR_PROGRAMME).is_none())
+            .is_some_and(|house| house.calendar_position().is_none())
         {
             return Err(moli_i18n::tr!(
                 "pilotes.chauffage.maison.calendrier_sans_place"
@@ -886,7 +898,7 @@ impl Heating {
         let calendar = self
             .house
             .as_ref()
-            .and_then(|house| house.position(CALENDAR_PROGRAMME))
+            .and_then(House::calendar_position)
             .unwrap_or(0);
         for (room, run) in self.rooms.iter().zip(runs.iter_mut()) {
             run.weeks[calendar] = DAYS
@@ -899,6 +911,20 @@ impl Heating {
             self.follow(ctx, run, hrun.playing());
         }
         tracing::info!("heating: the calendar written, its programme's weeks again");
+    }
+
+    /// A room cut by hand during a mode in force leaves the mode's
+    /// memory: its end won't lift a room someone switched off by hand.
+    pub(crate) fn forget_cut(ctx: &DriverCtx, hrun: &mut HouseRun, room: &Room) {
+        let Some(at) = hrun.mode_cut.iter().position(|id| id == &room.id) else {
+            return;
+        };
+        hrun.mode_cut.remove(at);
+        ctx.set_state(&hrun.id, "mode_cut", show_cut(&hrun.mode_cut));
+        tracing::info!(
+            room = %room.id,
+            "heating: the room off by hand, out of the mode's cutting"
+        );
     }
 
     /// A mode applied now: every room to its temperature, held for
