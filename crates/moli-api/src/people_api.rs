@@ -105,7 +105,14 @@ pub(crate) async fn list(
         .iter()
         .filter(|p| guest.is_none_or(|g| g.id == p.id))
         .map(|p| {
-            let mut v = json!({ "id": p.id, "name": p.name, "role": p.role, "color": p.color });
+            let mut v = json!({
+                "id": p.id,
+                "name": p.name,
+                "role": p.role,
+                "color": p.color,
+                // When their photo last changed (none: their initial).
+                "photo": crate::photos::stamp(&persons, &p.id),
+            });
             if owner {
                 v["emails"] = json!(p.emails);
                 v["rooms"] = json!(p.rooms);
@@ -190,6 +197,12 @@ pub(crate) async fn remove(
 ) -> Response {
     if !is_owner(&caller, &humans, &persons, &headers) {
         return owners_only();
+    }
+    // Their photo goes first (afterwards, nobody would name it).
+    if let Some(dir) = persons.photos_dir()
+        && persons.book().people.iter().any(|p| p.id == id)
+    {
+        let _ = tokio::fs::remove_file(dir.join(&id)).await;
     }
     if let Err(r) = persons.remove(&id).await {
         return refused(r);

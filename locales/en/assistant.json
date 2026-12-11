@@ -302,5 +302,8 @@
   "assistant.tools.energy.from": "Inclusive local start date YYYY-MM-DD for period=custom.",
   "assistant.tools.energy.to": "Exclusive local end date YYYY-MM-DD for period=custom.",
   "assistant.tools.find.description": "Read devices currently on, off, open, closed, offline or with low battery. Optional room and kind filters (light, plug, cover, climate, media).",
-  "assistant.tools.problems.description": "Read current alarms, offline devices, low batteries and pending approvals. Changes nothing."
+  "assistant.tools.problems.description": "Read current alarms, offline devices, low batteries and pending approvals. Changes nothing.",
+  "assistant.flyer.question": "photo of a document (events)",
+  "assistant.flyer.events_one": "{count} event read",
+  "assistant.flyer.events_other": "{count} events read"
 }

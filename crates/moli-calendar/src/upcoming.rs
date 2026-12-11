@@ -27,12 +27,16 @@ pub struct Upcoming {
     pub holidays: Vec<HolidayView>,
 }
 
+// A view sent as JSON: each flag is a field the page reads by name.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CalendarView {
     pub id: String,
     pub name: String,
     /// An event of this calendar makes the day quiet.
     pub quiet: bool,
+    /// Fetched from its secret address (given in the dashboard).
+    pub online: bool,
     /// Whether its file could be read.
     pub read: bool,
     /// Why it could not, said for a person.
@@ -62,17 +66,31 @@ pub struct HolidayView {
 type Read = Result<Vec<ics::Event>, String>;
 
 async fn read(path: &Path, calendar: &CalendarConfig, tz: &TimeZone) -> Read {
+    Ok(ics::parse(&read_text(path, calendar).await?, tz).events)
+}
+
+/// A calendar's file as text, or why it cannot be read (said for a person).
+pub(crate) async fn read_text(path: &Path, calendar: &CalendarConfig) -> Result<String, String> {
     let problem = |key: &str, error: String| {
         moli_i18n::tr!(
             &format!("pilotes.calendar.{key}"),
             nom = calendar.name,
-            fichier = calendar.file,
+            fichier = calendar.file_name(),
             erreur = error
         )
     };
     let meta = tokio::fs::metadata(path)
         .await
-        .map_err(|e| problem("fichier_absent", e.to_string()))?;
+        // An online calendar not fetched yet (its address just given): no
+        // file is expected until then.
+        .map_err(|e| {
+            let key = if calendar.online {
+                "premiere_lecture"
+            } else {
+                "fichier_absent"
+            };
+            problem(key, e.to_string())
+        })?;
     if meta.len() > MAX_FILE {
         return Err(problem(
             "fichier_illisible",
@@ -82,7 +100,7 @@ async fn read(path: &Path, calendar: &CalendarConfig, tz: &TimeZone) -> Read {
     let bytes = tokio::fs::read(path)
         .await
         .map_err(|e| problem("fichier_illisible", e.to_string()))?;
-    Ok(ics::parse(&String::from_utf8_lossy(&bytes), tz).events)
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 impl Calendar {
@@ -164,6 +182,7 @@ fn view(calendar: &CalendarConfig, file: Read, today: Date, until: Date) -> Cale
         id: calendar.id.clone(),
         name: calendar.name.clone(),
         quiet: calendar.quiet,
+        online: calendar.online,
         read: problem.is_none(),
         problem,
         events,
@@ -203,8 +222,11 @@ mod tests {
         CalendarConfig {
             id: id.into(),
             name: format!("Calendrier {id}"),
-            file: format!("calendars/{id}.ics"),
+            file: Some(format!("calendars/{id}.ics")),
             quiet,
+            online: false,
+            color: None,
+            person: None,
         }
     }
 

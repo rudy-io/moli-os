@@ -1,0 +1,20 @@
+{
+  "calendrier.vue": "Vue du calendrier",
+  "calendrier.vues.jour": "Jour",
+  "calendrier.vues.semaine": "Semaine",
+  "calendrier.vues.mois": "Mois",
+  "calendrier.avant": "Période précédente",
+  "calendrier.apres": "Période suivante",
+  "calendrier.aujourdhui": "Aujourd'hui",
+  "calendrier.legende": "Agendas affichés",
+  "calendrier.aucun": "Pas encore d'agenda dans la maison. On en déclare un dans la configuration (pilote « calendar »), puis on donne son adresse dans Système › Calendrier.",
+  "calendrier.adresse_a_donner": "« {nom} » attend son adresse secrète : la donner dans Système › Calendrier.",
+  "calendrier.erreur": "Le calendrier n'a pas pu être lu : {erreur}",
+  "calendrier.et_n": "+ {n} autres",
+  "calendrier.rien_ce_jour": "Rien de prévu ce jour-là.",
+  "calendrier.fermer": "Fermer",
+  "calendrier.journee": "Toute la journée",
+  "calendrier.jusqu_a": "jusqu'à {h}",
+  "calendrier.du_au": "du {du} au {au}",
+  "calendrier.de_a": "{de} à {a}"
+}

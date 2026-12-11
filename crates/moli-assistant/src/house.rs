@@ -400,9 +400,10 @@ const MAX_CHOICES: usize = 30;
 
 /// Values the model never reads, whatever the device: where someone is to
 /// the metre (a phone's position, how precise it is) and the Wi-Fi a phone
-/// is on. They stay on the household's own server (presence, zones): the
-/// model reads `home`, `zone`, the battery.
-const PRIVATE_POINTS: [&str; 4] = ["latitude", "longitude", "accuracy", "wifi"];
+/// is on, and who a camera recognised (`face`). They stay on the
+/// household's own server (presence, zones, the wall's greeting): the model
+/// reads `home`, `zone`, the battery.
+const PRIVATE_POINTS: [&str; 5] = ["latitude", "longitude", "accuracy", "wifi", "face"];
 
 /// Controls some profiles mark as configuration: the model keeps them.
 const CONTROLS: [&str; 4] = ["mode", "target_temperature", "system_mode", "fan_mode"];

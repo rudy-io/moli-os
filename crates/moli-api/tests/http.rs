@@ -3809,6 +3809,7 @@ async fn only_a_person_adds_a_device_never_an_agent_nor_the_tablet_without_its_c
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
     let data =
         std::env::temp_dir().join(format!("moli-http-calendar-files-{}", std::process::id()));
@@ -3823,13 +3824,19 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
     let declared = |id: &str, quiet: bool| moli_calendar::CalendarConfig {
         id: id.into(),
         name: id.into(),
-        file: format!("calendars/{id}.ics"),
+        file: Some(format!("calendars/{id}.ics")),
         quiet,
+        online: false,
+        color: None,
+        person: None,
     };
+    let mut online = declared("famille", false);
+    online.online = true;
+    online.file = None;
     let config = moli_calendar::Config {
         timezone: "Europe/Paris".into(),
         alsace_moselle: false,
-        calendars: vec![declared("conges", false), declared("absent", true)],
+        calendars: vec![declared("conges", false), declared("absent", true), online],
     };
     let calendar = Arc::new(moli_calendar::Calendar::new(config, &data).unwrap());
     let house = guest_house("calendars", |options| {
@@ -3842,7 +3849,7 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
     let ahead: Json = serde_json::from_str(&body).unwrap();
     assert!(ahead["today"].is_string() && ahead["until"].is_string());
     let calendars = ahead["calendars"].as_array().unwrap();
-    assert_eq!(calendars.len(), 2);
+    assert_eq!(calendars.len(), 3);
     assert_eq!(calendars[0]["instance"], "calendrier");
     assert_eq!(calendars[0]["id"], "conges");
     assert_eq!(calendars[0]["read"], true);
@@ -3856,6 +3863,86 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
 
     let (status, _) = request_with(&house.addr, "GET", "/api/calendars", None, &house.guest).await;
     assert_eq!(status, 403, "a guest does not read the house's calendars");
+
+    // The calendar page: the days asked for, at their hours.
+    let (status, body) = request(
+        &house.addr,
+        "GET",
+        "/api/agenda?from=2099-03-01&days=7",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let agenda: Json = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        (agenda["from"].as_str(), agenda["to"].as_str()),
+        (Some("2099-03-01"), Some("2099-03-08"))
+    );
+    let events = agenda["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1, "{body}");
+    assert_eq!(events[0]["name"], "Congés");
+    assert_eq!(events[0]["calendar"], "conges");
+    assert_eq!(events[0]["all_day"], true);
+    assert_eq!(
+        (events[0]["start"].as_str(), events[0]["end"].as_str()),
+        (Some("2099-03-02"), Some("2099-03-07"))
+    );
+    assert_eq!(
+        agenda["calendars"][2]["address"], false,
+        "no address given yet"
+    );
+    let (status, _) = request(&house.addr, "GET", "/api/agenda?from=demain", None).await;
+    assert_eq!(status, 400);
+    let (status, _) = request_with(&house.addr, "GET", "/api/agenda", None, &house.guest).await;
+    assert_eq!(status, 403, "a guest does not read the agenda");
+
+    // Its address: only a person gives it, only for an online calendar, and it is never sent back.
+    let address = json!({ "instance": "calendrier", "id": "famille", "url": "webcal://calendar.example.org/private-1234/basic.ics" });
+    let (status, _) = request(&house.addr, "PUT", "/api/calendars/online", Some(&address)).await;
+    assert_eq!(status, 403, "an agent does not give an address");
+    let human = format!(
+        "{}x-moli-origin: ui
+",
+        pin_session(&house.addr, "482915").await
+    );
+    let (status, body) = request_with(
+        &house.addr,
+        "PUT",
+        "/api/calendars/online",
+        Some(&address),
+        &human,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let wrong = json!({ "instance": "calendrier", "id": "conges", "url": "https://calendar.example.org/a.ics" });
+    let (status, _) = request_with(
+        &house.addr,
+        "PUT",
+        "/api/calendars/online",
+        Some(&wrong),
+        &human,
+    )
+    .await;
+    assert_eq!(status, 404, "a calendar read from a file has no address");
+    let bad =
+        json!({ "instance": "calendrier", "id": "famille", "url": "calendrier de la famille" });
+    let (status, _) = request_with(
+        &house.addr,
+        "PUT",
+        "/api/calendars/online",
+        Some(&bad),
+        &human,
+    )
+    .await;
+    assert_eq!(status, 422);
+    let (status, body) = request(&house.addr, "GET", "/api/agenda?from=2099-03-01", None).await;
+    assert_eq!(status, 200);
+    assert!(
+        !body.contains("private-1234"),
+        "the address is never sent back"
+    );
+    let agenda: Json = serde_json::from_str(&body).unwrap();
+    assert_eq!(agenda["calendars"][2]["address"], true);
     let _ = std::fs::remove_dir_all(&data);
 }
 

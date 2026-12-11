@@ -1,0 +1,15 @@
+[Unit]
+Description=Moli agent: tells Moli what this machine does
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/moli-agent
+Restart=always
+RestartSec=10
+# Light: a report every few seconds, never in the way of the screen.
+Nice=10
+CPUQuota=5%
+
+[Install]
+WantedBy=multi-user.target

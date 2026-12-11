@@ -21,6 +21,7 @@ mod directory;
 mod door;
 mod energy_tools;
 mod exchanges;
+mod flyer;
 mod house;
 mod house_model;
 mod house_tools;

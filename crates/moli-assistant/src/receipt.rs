@@ -62,11 +62,11 @@ pub struct ReceiptReader {
 }
 
 /// The receipts route, resolved: the provider, its model, its key.
-struct ReceiptRoute<'a> {
-    provider: &'a Provider,
-    model: String,
-    key: Option<String>,
-    refused: Option<String>,
+pub(crate) struct ReceiptRoute<'a> {
+    pub(crate) provider: &'a Provider,
+    pub(crate) model: String,
+    pub(crate) key: Option<String>,
+    pub(crate) refused: Option<String>,
 }
 
 impl Assistant {
@@ -83,7 +83,7 @@ impl Assistant {
         }
     }
 
-    fn receipt_route(&self) -> ReceiptRoute<'_> {
+    pub(crate) fn receipt_route(&self) -> ReceiptRoute<'_> {
         let providers = &self.0.providers;
         let provider = providers.receipts();
         let wanted = self.0.config.receipts_model.trim();
@@ -424,7 +424,7 @@ pub(crate) fn local_ms(local: &str, tz: &jiff::tz::TimeZone) -> Option<u64> {
 }
 
 /// The text without its long runs of digits.
-fn scrub(text: &str) -> String {
+pub(crate) fn scrub(text: &str) -> String {
     fn flush(out: &mut String, run: &mut String) {
         if run.len() >= LONG_NUMBER {
             out.push('…');
@@ -448,7 +448,7 @@ fn scrub(text: &str) -> String {
 }
 
 /// A photo's type, by its first bytes (JPEG unless it says otherwise).
-fn mime(photo: &[u8]) -> &'static str {
+pub(crate) fn mime(photo: &[u8]) -> &'static str {
     if photo.starts_with(b"\x89PNG") {
         "image/png"
     } else if photo.len() >= 12 && &photo[..4] == b"RIFF" && &photo[8..12] == b"WEBP" {
@@ -459,7 +459,7 @@ fn mime(photo: &[u8]) -> &'static str {
 }
 
 /// Standard base64 with padding.
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

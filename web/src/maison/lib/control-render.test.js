@@ -1442,10 +1442,10 @@ test('the house’s own card gathers the entrance: impulses with their door, the
   assert.match(html, /Portail voiture/);
   assert.match(html, /8,5 °C/);
   assert.match(html, /Atelier<\/b><small[^>]*>Indisponible<\/small>/, 'a lost device: unavailable, the page holds');
-  // Listed in `home`: in the grid, where the list puts it.
+  // Listed in `home`: a block of the page, where the list puts it.
   home.home.config = { ...home.home.config, home: ['custom:entrees-sorties'] };
   html = render(components.Accueil, { props: {} }).body;
-  assert.match(html, /class="custom-slot/);
+  assert.match(html, /<section class="card custom/);
   // Not listed: gone.
   home.home.config = { ...home.home.config, home: ['routines'] };
   assert.doesNotMatch(render(components.Accueil, { props: {} }).body, /Entrées\/Sorties/);
@@ -1463,7 +1463,7 @@ test('home.json `home` chooses the Accueil’s cards and their order', () => {
   html = render(components.Accueil, { props: {} }).body;
   assert.doesNotMatch(html, /class="card lights/, 'not listed: gone');
   assert.ok(html.indexOf('card outside') < html.indexOf('card remote'), 'in the list order');
-  assert.match(html, /class="side/, 'the routines keep their column');
+  assert.match(html, /class="customise/, 'each screen may still reorder its own page');
   assert.match(html, /class="notices/, 'the alerts stay, out of the list');
   home.home.present = present;
 });
