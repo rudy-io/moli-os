@@ -378,7 +378,8 @@ impl Automations {
                     }))
                     .filter_map(FromPoint::of)
                     .any(|from| {
-                        writer.withholds(from.point.rsplit('/').next().unwrap_or_default())
+                        from.points()
+                            .any(|p| writer.withholds(p.rsplit('/').next().unwrap_or_default()))
                     });
                 if private {
                     c.problems.push(Problem {

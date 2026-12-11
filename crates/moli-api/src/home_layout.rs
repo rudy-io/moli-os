@@ -22,7 +22,7 @@ pub const MAX_TEXT: usize = 40;
 
 /// The Accueil's cards, as `home` names them (`web/src/maison/lib/home-cards.js`).
 pub const HOME_CARDS: &[&str] = &[
-    "lights", "energy", "charts", "routines", "climate", "robot", "doorbell", "remote", "outdoor",
+    "warmth", "lights", "energy", "charts", "routines", "climate", "robot", "doorbell", "remote", "outdoor",
 ];
 
 /// The icon names the dashboard draws (`web/src/maison/lib/icons.js`).

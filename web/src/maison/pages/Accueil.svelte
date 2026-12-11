@@ -8,6 +8,7 @@
   import Icon from '../ui/Icon.svelte';
   import LightTile from '../ui/LightTile.svelte';
   import ClimateCard from '../ui/ClimateCard.svelte';
+  import WarmthCard from '../ui/WarmthCard.svelte';
   import ValveCard from '../ui/ValveCard.svelte';
   import VacuumCard from '../ui/VacuumCard.svelte';
   import EnergyCard from '../ui/EnergyCard.svelte';
@@ -334,6 +335,13 @@
           </div>
         {/if}
       </section>
+    {:else if name === 'warmth'}
+      {#if cfg.favorites?.warmth}
+        <section class="card warmth">
+          <div class="card-head"><h2><Icon name="thermometer" size={18} />{t('maison.chaleur.titre')}</h2></div>
+          <WarmthCard point={cfg.favorites.warmth} />
+        </section>
+      {/if}
     {:else if name === 'climate'}
       {#if (cfg.favorites?.climate ?? []).length}
         <section class="card climate">

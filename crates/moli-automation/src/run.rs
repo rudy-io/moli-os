@@ -473,7 +473,8 @@ async fn act(
 }
 
 /// The value a step means: its constant, or what the point it names holds now
-/// (plus `add`). Never a guessed value: a source without a value is an error.
+/// (plus `add`, plus what `plus` holds). Never a guessed value: a source
+/// without a value is an error.
 ///
 /// # Errors
 ///
@@ -488,31 +489,42 @@ pub fn resolve(hub: &Hub, value: &Json) -> Result<Value, String> {
     let Some(from) = FromPoint::of(value) else {
         return Ok(Value::from_json(value));
     };
-    let pid = PointId::from(from.point);
+    let current = read_source(hub, from.point)?;
+    if from.add.is_none() && from.plus.is_none() {
+        return Ok(current);
+    }
+    let mut n = current
+        .as_f64()
+        .ok_or_else(|| tr!("moteur.etape.source_pas_nombre", point = from.point))?;
+    n += from.add.unwrap_or(0.0);
+    if let Some(plus) = from.plus {
+        n += read_source(hub, plus)?
+            .as_f64()
+            .ok_or_else(|| tr!("moteur.etape.source_pas_nombre", point = plus))?;
+    }
+    Ok(Value::Float(n))
+}
+
+/// What a point a step reads holds now: never a guess.
+fn read_source(hub: &Hub, point: &str) -> Result<Value, String> {
+    let pid = PointId::from(point);
     if let Some((device, _)) = pid.split()
         && hub.online(&device) == Some(false)
     {
-        return Err(tr!("moteur.etape.source_hors_ligne", point = from.point));
+        return Err(tr!("moteur.etape.source_hors_ligne", point = point));
     }
     // Only a value read since Moli started: one restored from the cache, not
     // yet confirmed by its device, may be hours old.
     let Some(sample) = hub.current_state(&pid) else {
         return Err(if hub.state(&pid).is_some() {
-            tr!("moteur.etape.source_pas_relue", point = from.point)
+            tr!("moteur.etape.source_pas_relue", point = point)
         } else {
-            tr!("moteur.etape.source_vide", point = from.point)
+            tr!("moteur.etape.source_vide", point = point)
         });
     };
-    let current = Some(sample.value)
+    Some(sample.value)
         .filter(|v| !matches!(v, Value::Null))
-        .ok_or_else(|| tr!("moteur.etape.source_vide", point = from.point))?;
-    match from.add {
-        None => Ok(current),
-        Some(add) => current
-            .as_f64()
-            .map(|n| Value::Float(n + add))
-            .ok_or_else(|| tr!("moteur.etape.source_pas_nombre", point = from.point)),
-    }
+        .ok_or_else(|| tr!("moteur.etape.source_vide", point = point))
 }
 
 /// The label of a point, for the run log (its key if nothing better).
