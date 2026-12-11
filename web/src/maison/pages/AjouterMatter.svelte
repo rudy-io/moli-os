@@ -143,6 +143,8 @@
     {#if failure}<div class="error" role="alert"><p>{failureText(failure)}</p>{#if failure === 'bluetooth_disabled'}<p>{t(`ajout.matter.navigateur.${['brave', 'opera', 'linux'].includes(browser) ? browser : 'autre'}`)}</p>{/if}{#if detail}<p class="detail">{t('ajout.matter.detail')} <code>{detail}</code></p>{/if}</div>{/if}
   </section>
 
+  <a class="matter-entry" href="#/ajouter/matter/gestion"><Icon name="tune" size={24} /><span><strong>{t('ajout.matter.gestion.entree_titre')}</strong><br />{t('ajout.matter.gestion.entree')}</span><Icon name="chevron-right" size={20} /></a>
+
   <details class="help"><summary>{t('ajout.matter.aide.titre')}</summary>
     <div class="help-content">
       <p>{t('ajout.matter.aide.thread')}</p>
@@ -190,6 +192,9 @@
   .confirmed { text-align:center; }
   summary { cursor:pointer; min-height:44px; display:list-item; padding:12px 0; font-size:.875rem; font-weight:600; color:var(--ink-2); }
   .help { padding:0 16px; margin:0; }
+  .matter-entry { display:flex; align-items:center; gap:14px; padding:18px 20px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface); color:var(--ink); text-decoration:none; }
+  .matter-entry span { flex:1; font-size:.875rem; line-height:1.45; color:var(--ink-2); }
+  .matter-entry strong { color:var(--ink); font-size:.9375rem; }
   .help-content p { font-size:.875rem; }
   @media (max-width:600px) { .card { padding:22px 18px; } }
 </style>

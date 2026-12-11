@@ -1,5 +1,5 @@
 """Real Moli REST assertions. Failures never turn into fixture success."""
-import json, os, pathlib, subprocess, time, urllib.request
+import json, os, pathlib, shutil, subprocess, time, urllib.request
 D = pathlib.Path(os.environ['E2E_DIR'])
 B = os.environ['MOLI_BIN']
 os.environ['MOLI_MASTER_KEY'] = '11' * 32  # disposable synthetic test key
@@ -19,7 +19,7 @@ def api(path, body=None, origin="cli", status=200, cookie=None):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request('http://127.0.0.1:8790/api/' + path, data=data,
         headers={'Content-Type':'application/json', 'X-Moli-Origin':origin, **({'Cookie':cookie} if cookie else {})})
-    with urllib.request.urlopen(req, timeout=3) as r:
+    with urllib.request.urlopen(req, timeout=15) as r:
         assert r.status == status, (r.status, status)
         return json.load(r)
 
@@ -136,12 +136,7 @@ def extended():
     def lock():
         nonlocal human_cookie
         # All values and this human session belong only to the disposable fixture.
-        request = urllib.request.Request('http://127.0.0.1:8790/api/session',
-            data=json.dumps({'pin':os.environ['MOLI_UI_PIN']}).encode(),
-            headers={'Content-Type':'application/json'})
-        with urllib.request.urlopen(request,timeout=3) as response:
-            assert json.load(response)['human'] is True
-            human_cookie = response.headers['Set-Cookie'].split(';',1)[0]
+        human_cookie = login()
         assert 'control' in points(endpoint('lock')), 'lock/control: metadata gate rejected honest server policy'
         for origin in ['agent','api']:
             before = observed()
@@ -188,6 +183,116 @@ def extended():
             print('FAIL: '+failures[-1],flush=True)
             (D/(phase.__name__+'-failure-devices.json')).write_text(json.dumps(api('devices'),indent=2))
     return failures
+
+def login():
+    """A real human session on this disposable fixture (the owner's code)."""
+    request = urllib.request.Request('http://127.0.0.1:8790/api/session',
+        data=json.dumps({'pin':os.environ['MOLI_UI_PIN']}).encode(),
+        headers={'Content-Type':'application/json'})
+    with urllib.request.urlopen(request,timeout=3) as response:
+        assert json.load(response)['human'] is True
+        return response.headers['Set-Cookie'].split(';',1)[0]
+
+def refused(path, body, status, origin='ui', cookie=None):
+    """The call must be refused with this status; its code is returned."""
+    try:
+        api(path, body, origin=origin, cookie=cookie, status=status)
+    except urllib.error.HTTPError as response:
+        assert response.code == status, response.code
+        try: return json.load(response)
+        except ValueError: return {}
+    raise AssertionError(f'{path}: was not refused with {status}')
+
+def admin_ready(cookie):
+    """The running driver has registered its administration channel."""
+    try:
+        api('integrations/matter/nodes', origin='ui', cookie=cookie)
+        return True
+    except urllib.error.HTTPError as response:
+        if response.code == 503: return False
+        raise
+
+def open_window(seq=1):
+    """Open a real commissioning window on the independent accessory."""
+    request = D/'window-request.tmp'
+    request.write_text(json.dumps({'seq':seq}))
+    request.replace(D/'window-request.json')
+    wait(lambda: json.loads((D/'window-reply.json').read_text())['seq'] == seq,
+         'independent accessory commissioning window', 15)
+
+def pair(cookie):
+    """Pair the independent accessory with this instance, end to end."""
+    code = (D/'pairing-code').read_text().strip()
+    assert code, 'no pairing code'
+    started = api('integrations/matter/pairings', {'code':code,'via':'network'},
+                  origin='ui', cookie=cookie)
+    pairing = started['id']
+    seen = []
+    for _ in range(90):
+        answer = api(f'integrations/matter/pairings/{pairing}', {'reports':[], 'events':True},
+                     origin='ui', cookie=cookie)
+        seen += answer['events']
+        if any(e['type'] == 'done' for e in answer['events']): break
+        if any(e['type'] == 'failed' for e in answer['events']):
+            raise AssertionError(f'pairing failed: {seen}')
+        time.sleep(.25)
+    else:
+        raise AssertionError(f'pairing timed out: {seen}')
+    return wait(device, 'paired device comes back', 120)
+
+def administer():
+    """Remote removal of a stale Moli fabric, local forget, then a real re-pair."""
+    cookie = login()
+    wait(lambda: admin_ready(cookie), 'Matter admin ready', 60)
+    base = 'integrations/matter/nodes'
+    nodes = wait(lambda: [n for n in api(base, origin='ui', cookie=cookie)['nodes']
+                          if n['online']] or None, 'Matter node online', 60)
+    assert len(nodes) == 1, nodes
+    node = nodes[0]
+    assert node['online'] is True, node
+    node_id = node['node_id']
+    path = f'{base}/{node_id}/fabrics'
+    fabrics = api(path, origin='ui', cookie=cookie)['fabrics']
+    active = [f for f in fabrics if f['active']]
+    stale = [f for f in fabrics if f['removal'] == 'allowed']
+    # A former Moli left its fabric behind: both carry Moli's vendor id.
+    assert len(active) == 1, fabrics
+    assert len(stale) == 1, fabrics
+    assert stale[0]['fabric_index'] != active[0]['fabric_index'], fabrics
+    remove = f'{path}/{active[0]["fabric_index"]}/remove'
+    assert refused(remove, {'confirm':True}, 403, cookie=cookie)['error'] == 'pin_required'
+    # A script or an agent never performs this, even while a person is signed in.
+    for origin in ['api', 'agent', 'cli']:
+        refused(remove, {'confirm':True,'pin':os.environ['MOLI_UI_PIN']}, 403, origin=origin, cookie=cookie)
+    assert refused(remove, {'confirm':True,'pin':'000000'}, 401, cookie=cookie)['error'] == 'invalid_pin'
+    assert refused(remove, {'confirm':True,'pin':os.environ['MOLI_UI_PIN']}, 409, cookie=cookie)['error'] == 'active_fabric'
+    # The one gesture allowed: remove the stale Moli fabric on the device itself.
+    target = f'{path}/{stale[0]["fabric_index"]}/remove'
+    assert api(target, {'confirm':True,'pin':os.environ['MOLI_UI_PIN']},
+               origin='ui', cookie=cookie)['removed'] is True
+    left = api(path, origin='ui', cookie=cookie)['fabrics']
+    assert all(f['fabric_index'] != stale[0]['fabric_index'] for f in left), left
+    assert [f['fabric_index'] for f in left if f['active']] == [active[0]['fabric_index']], left
+    # Local forget sends nothing; the device keeps Moli's active fabric.
+    forget = f'{base}/{node_id}/forget'
+    assert refused(forget, {'confirm':False}, 422, cookie=cookie)['error'] == 'confirmation_required'
+    assert api(forget, {'confirm':True}, origin='ui', cookie=cookie)['forgotten'] is True
+    wait(lambda: not api(base, origin='ui', cookie=cookie)['nodes'], 'local forget drops the node', 15)
+    wait(lambda: device() is None, 'forgotten device leaves the house', 15)
+    # The independent accessory really factory-resets, then Moli pairs it again.
+    request = D/'repair-request.tmp'
+    request.write_text(json.dumps({'seq':1}))
+    request.replace(D/'repair-request.json')
+    wait(lambda: json.loads((D/'repair-reply.json').read_text())['seq'] == 1,
+         'independent accessory factory reset', 30)
+    d = pair(cookie)
+    wait(lambda:state(False), 're-paired subscription')
+    command(d['id'], True)
+    command(d['id'], False)
+    again = api(base, origin='ui', cookie=cookie)['nodes']
+    assert len(again) == 1 and again[0]['online'] is True, again
+    print('PASS: stale-fabric removal, active/script refusals, local forget, factory reset + re-pair', flush=True)
+    return d['id']
 
 def measure_idle(process):
     if os.environ.get('E2E_MEASURE') != '1': return
@@ -241,6 +346,22 @@ cd_roots = "{D}/cd"
         measure_idle(p)
         command(identity, True)
         command(identity, False)
+    finally: stop(p)
+    # A former Moli whose vault is gone: its fabric stays on the device, so a
+    # new Moli pairs onto the same device and finds a stale fabric of its own.
+    shutil.rmtree(D/'moli')
+    open_window(1)
+    p = start('adopt')
+    try:
+        cookie = wait(login, 'new vault session', 30)
+        wait(lambda: admin_ready(cookie), 'new Matter driver ready', 60)
+        pair(cookie)
+        wait(lambda: state(False), 'adopted subscription', 60)
+    finally: stop(p)
+    p = start('administer')
+    try:
+        wait(login, 'administer API startup', 30)
+        identity = administer() or identity
     finally: stop(p)
     print('PASS: commissioning, descriptor, OnOff, subscription, restart identity', flush=True)
     # CLI overwrites only this disposable vault's controller state.

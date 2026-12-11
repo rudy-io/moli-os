@@ -9,16 +9,22 @@
 //! router (its REST API), or the one a person pasted once, kept in the vault.
 
 use crate::btp::{self, LinkEnd, Relay};
-use matter_controller::{MatterController, MessageLink, NetworkCredentials, ThreadDataset};
+use matter_controller::{
+    MatterController, MessageLink, NetworkCredentials, Node, ReadPath, ThreadDataset,
+};
+use moli_runtime::matter_admin::{
+    AdminError, FabricRemoval, MatterAdmin, MatterFabric, MatterNode,
+};
 use moli_runtime::pairing::{
     Pairing, PairingError, PairingEvent, PairingRequest, PairingSession, PairingVia,
 };
 use moli_runtime::{BoxFuture, DurableSecrets};
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 /// The vault key of a Thread dataset pasted in the interface (hex).
 const DATASET: &str = "thread_dataset";
@@ -148,6 +154,291 @@ impl Pairing for Service {
                 relay,
             })
         })
+    }
+}
+
+/// The Operational Credentials cluster and its `CurrentFabricIndex` attribute,
+/// as the Matter spec numbers them.
+const OPERATIONAL_CREDENTIALS_CLUSTER: u32 = 0x003E;
+const ATTR_CURRENT_FABRIC_INDEX: u32 = 0x0005;
+
+/// The vendor id our controller's own fabric carries (the builder default,
+/// `DEFAULT_ADMIN_VENDOR_ID`). A device's fabric entry with this vendor id was
+/// created by Moli; any other belongs to another administrator.
+const MOLI_ADMIN_VENDOR_ID: u16 = matter_controller::builder::DEFAULT_ADMIN_VENDOR_ID;
+
+/// One administration request, handed to the driver loop (the controller and
+/// the live device map live there).
+pub(crate) enum AdminRequest {
+    Nodes {
+        reply: oneshot::Sender<Result<Vec<MatterNode>, AdminError>>,
+    },
+    Fabrics {
+        node_id: u64,
+        reply: oneshot::Sender<Result<Vec<MatterFabric>, AdminError>>,
+    },
+    Forget {
+        node_id: u64,
+        reply: oneshot::Sender<Result<bool, AdminError>>,
+    },
+    RemoveFabric {
+        node_id: u64,
+        fabric_index: u8,
+        reply: oneshot::Sender<Result<(), AdminError>>,
+    },
+}
+
+/// The driver's answer to a person administering a Matter device from the
+/// interface. Holds only the channel: the controller stays in the loop.
+#[derive(Debug)]
+pub(crate) struct AdminService {
+    requests: mpsc::Sender<AdminRequest>,
+}
+
+impl AdminService {
+    pub(crate) fn new(requests: mpsc::Sender<AdminRequest>) -> Self {
+        Self { requests }
+    }
+
+    async fn ask<T>(
+        &self,
+        request: impl FnOnce(oneshot::Sender<Result<T, AdminError>>) -> AdminRequest,
+    ) -> Result<T, AdminError> {
+        let (reply, answer) = oneshot::channel();
+        self.requests
+            .send(request(reply))
+            .await
+            .map_err(|_| AdminError::Unavailable)?;
+        answer.await.map_err(|_| AdminError::Unavailable)?
+    }
+}
+
+impl MatterAdmin for AdminService {
+    fn nodes(&self) -> BoxFuture<'_, Result<Vec<MatterNode>, AdminError>> {
+        Box::pin(async move { self.ask(|reply| AdminRequest::Nodes { reply }).await })
+    }
+
+    fn fabrics(&self, node_id: u64) -> BoxFuture<'_, Result<Vec<MatterFabric>, AdminError>> {
+        Box::pin(async move {
+            self.ask(|reply| AdminRequest::Fabrics { node_id, reply })
+                .await
+        })
+    }
+
+    fn forget(&self, node_id: u64) -> BoxFuture<'_, Result<bool, AdminError>> {
+        Box::pin(async move {
+            self.ask(|reply| AdminRequest::Forget { node_id, reply })
+                .await
+        })
+    }
+
+    fn remove_fabric(
+        &self,
+        node_id: u64,
+        fabric_index: u8,
+    ) -> BoxFuture<'_, Result<(), AdminError>> {
+        Box::pin(async move {
+            self.ask(|reply| AdminRequest::RemoveFabric {
+                node_id,
+                fabric_index,
+                reply,
+            })
+            .await
+        })
+    }
+}
+
+/// Serves one administration request in the driver loop. The loop owns the
+/// controller and the device map, so a forgotten node is dropped here too.
+pub(crate) async fn administer(
+    controller: &MatterController,
+    devices: &mut BTreeMap<moli_core::DeviceId, (u64, u16, crate::Endpoint)>,
+    watchers: &mut BTreeMap<u64, tokio::task::AbortHandle>,
+    watched: &mut std::collections::BTreeSet<u64>,
+    ctx: &moli_runtime::DriverCtx,
+    request: AdminRequest,
+) {
+    match request {
+        AdminRequest::Nodes { reply } => {
+            let nodes = controller
+                .nodes()
+                .await
+                .map(|nodes| {
+                    nodes
+                        .into_iter()
+                        .map(|node| MatterNode {
+                            node_id: node.node_id,
+                            label: label_of(devices, node.node_id).or(node.label.clone()),
+                            fabric_id: node.fabric_id,
+                            vendor_id: node.vendor_id,
+                            product_id: node.product_id,
+                            online: devices
+                                .values()
+                                .any(|(id, _, meta)| *id == node.node_id && meta.online()),
+                        })
+                        .collect()
+                })
+                .map_err(|_| AdminError::Unavailable);
+            let _ = reply.send(nodes);
+        }
+        AdminRequest::Fabrics { node_id, reply } => {
+            let _ = reply.send(fabrics_for(controller, node_id).await);
+        }
+        AdminRequest::Forget { node_id, reply } => {
+            let known = controller
+                .nodes()
+                .await
+                .map_err(|_| AdminError::Unavailable);
+            let result = match known {
+                Ok(nodes) if nodes.iter().any(|node| node.node_id == node_id) => {
+                    match controller.forget_node(node_id).await {
+                        Ok(forgotten) => {
+                            if forgotten {
+                                // Stop the watcher that would otherwise keep
+                                // retrying a node the controller no longer knows.
+                                if let Some(handle) = watchers.remove(&node_id) {
+                                    handle.abort();
+                                }
+                                watched.remove(&node_id);
+                                let gone: Vec<_> = devices
+                                    .iter()
+                                    .filter(|(_, (node, _, _))| *node == node_id)
+                                    .map(|(id, _)| id.clone())
+                                    .collect();
+                                for id in gone {
+                                    devices.remove(&id);
+                                    ctx.remove_device(&id);
+                                }
+                            }
+                            Ok(forgotten)
+                        }
+                        Err(_) => Err(AdminError::Unavailable),
+                    }
+                }
+                Ok(_) => Err(AdminError::UnknownNode),
+                Err(error) => Err(error),
+            };
+            let _ = reply.send(result);
+        }
+        AdminRequest::RemoveFabric {
+            node_id,
+            fabric_index,
+            reply,
+        } => {
+            let _ = reply.send(remove_device_fabric(controller, node_id, fabric_index).await);
+        }
+    }
+}
+
+fn label_of(
+    devices: &BTreeMap<moli_core::DeviceId, (u64, u16, crate::Endpoint)>,
+    node_id: u64,
+) -> Option<String> {
+    devices
+        .values()
+        .find(|(node, _, _)| *node == node_id)
+        .and_then(|(_, _, meta)| meta.label.clone())
+}
+
+/// The device's own fabric table, with each entry classified for the
+/// interface. Reading `CurrentFabricIndex` fails closed: when the device does
+/// not say which fabric is active, nothing is offered for removal.
+async fn fabrics_for(
+    controller: &MatterController,
+    node_id: u64,
+) -> Result<Vec<MatterFabric>, AdminError> {
+    let known = controller
+        .nodes()
+        .await
+        .map_err(|_| AdminError::Unavailable)?;
+    if !known.iter().any(|node| node.node_id == node_id) {
+        return Err(AdminError::UnknownNode);
+    }
+    let node = controller.node(node_id);
+    let descriptors = node
+        .list_fabrics()
+        .await
+        .map_err(|_| AdminError::Unreachable)?;
+    let current = current_fabric_index(&node).await;
+    Ok(descriptors
+        .into_iter()
+        .map(|fabric| {
+            let active = current == Some(fabric.fabric_index);
+            let ours = fabric.vendor_id == MOLI_ADMIN_VENDOR_ID;
+            MatterFabric {
+                fabric_index: fabric.fabric_index,
+                fabric_id: fabric.fabric_id,
+                node_id: fabric.node_id,
+                vendor_id: fabric.vendor_id,
+                label: fabric.label,
+                active,
+                ours,
+                removal: removal_for(fabric.vendor_id, fabric.fabric_index, current),
+            }
+        })
+        .collect())
+}
+
+/// The one rule that decides whether the interface may offer a removal:
+/// a readable active index, not that index, and Moli's own vendor id.
+fn removal_for(vendor_id: u16, fabric_index: u8, current: Option<u8>) -> FabricRemoval {
+    let Some(current) = current else {
+        return FabricRemoval::Unknown;
+    };
+    if current == fabric_index {
+        FabricRemoval::Active
+    } else if vendor_id == MOLI_ADMIN_VENDOR_ID {
+        FabricRemoval::Allowed
+    } else {
+        FabricRemoval::ThirdParty
+    }
+}
+
+async fn current_fabric_index(node: &Node) -> Option<u8> {
+    let report = node
+        .read(&[ReadPath::concrete(
+            0,
+            OPERATIONAL_CREDENTIALS_CLUSTER,
+            ATTR_CURRENT_FABRIC_INDEX,
+        )])
+        .await
+        .ok()?;
+    report
+        .into_iter()
+        .find_map(|(path, value)| (path.attribute == ATTR_CURRENT_FABRIC_INDEX).then_some(value))
+        .and_then(|value| match value {
+            matter_codec::Value::Uint(value) => u8::try_from(value).ok(),
+            _ => None,
+        })
+}
+
+/// Removes one fabric from the device, after re-reading and classifying the
+/// table *now*: the person may have looked at an earlier answer. The
+/// controller library re-checks the active fabric and fails closed.
+async fn remove_device_fabric(
+    controller: &MatterController,
+    node_id: u64,
+    fabric_index: u8,
+) -> Result<(), AdminError> {
+    let fabrics = fabrics_for(controller, node_id).await?;
+    let target = fabrics
+        .iter()
+        .find(|fabric| fabric.fabric_index == fabric_index)
+        .ok_or(AdminError::UnknownFabric)?;
+    match target.removal {
+        FabricRemoval::Allowed => {}
+        FabricRemoval::Active => return Err(AdminError::ActiveFabric),
+        FabricRemoval::ThirdParty => return Err(AdminError::ThirdParty),
+        FabricRemoval::Unknown => return Err(AdminError::Uncertain),
+    }
+    match controller.node(node_id).remove_fabric(fabric_index).await {
+        Ok(()) => Ok(()),
+        Err(matter_controller::Error::WouldRemoveSelf) => Err(AdminError::ActiveFabric),
+        Err(matter_controller::Error::OperationalCredentialsRejected(_)) => {
+            Err(AdminError::Rejected)
+        }
+        // It may have reached the device: never retried automatically.
+        Err(_) => Err(AdminError::Uncertain),
     }
 }
 
@@ -373,5 +664,26 @@ mod tests {
     fn failures_are_worded_without_their_fields() {
         let error = matter_controller::Error::SetupCode("12345".into());
         assert_eq!(failure(&error, true), "invalid_code");
+    }
+
+    #[test]
+    fn only_a_stale_moli_fabric_is_removable() {
+        // The active index is ours, whatever its vendor: never removed.
+        assert_eq!(
+            removal_for(MOLI_ADMIN_VENDOR_ID, 2, Some(2)),
+            FabricRemoval::Active
+        );
+        // Another administrator's fabric: never removed.
+        assert_eq!(removal_for(0x1234, 3, Some(2)), FabricRemoval::ThirdParty);
+        // A stale fabric of ours: the one gesture allowed.
+        assert_eq!(
+            removal_for(MOLI_ADMIN_VENDOR_ID, 3, Some(2)),
+            FabricRemoval::Allowed
+        );
+        // The device did not say which fabric is active: fail closed.
+        assert_eq!(
+            removal_for(MOLI_ADMIN_VENDOR_ID, 3, None),
+            FabricRemoval::Unknown
+        );
     }
 }

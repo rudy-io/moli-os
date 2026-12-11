@@ -18,6 +18,7 @@ pub mod guard;
 mod hub;
 mod journal_log;
 mod labels;
+pub mod matter_admin;
 pub mod media;
 pub mod pairing;
 mod private_state;

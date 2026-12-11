@@ -47,6 +47,7 @@ mod bricks;
 pub mod device_setup;
 mod home_edit;
 pub mod home_layout;
+mod matter_admin;
 mod matter_pairing;
 mod outside;
 mod phones;
@@ -539,6 +540,18 @@ fn integration_routes(humans: &Arc<session::Sessions>, options: &Options) -> Rou
         .route(
             "/api/integrations/tesla/{instance}/sign-out",
             upload(post(tesla_setup::sign_out), 1024, humans),
+        .route("/api/integrations/matter/nodes", get(matter_admin::nodes))
+        .route(
+            "/api/integrations/matter/nodes/{node_id}/fabrics",
+            get(matter_admin::fabrics),
+        )
+        .route(
+            "/api/integrations/matter/nodes/{node_id}/forget",
+            upload(post(matter_admin::forget), 1024, humans),
+        )
+        .route(
+            "/api/integrations/matter/nodes/{node_id}/fabrics/{fabric_index}/remove",
+            upload(post(matter_admin::remove_fabric), 1024, humans),
         )
         .merge(overkiz::routes())
         .layer(Extension(Arc::new(matter_pairing::Pairings::default())))
