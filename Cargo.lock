@@ -1860,6 +1860,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "moli-ecojoko"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "http",
+ "http-body-util",
+ "jiff 0.2.46",
+ "moli-core",
+ "moli-i18n",
+ "moli-net",
+ "moli-runtime",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "moli-enedis"
 version = "0.1.0"
 dependencies = [
@@ -2363,6 +2381,7 @@ dependencies = [
  "moli-core",
  "moli-demo",
  "moli-dirigera",
+ "moli-ecojoko",
  "moli-enedis",
  "moli-energy",
  "moli-engie",

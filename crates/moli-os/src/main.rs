@@ -1621,6 +1621,7 @@ const KINDS: &[&str] = &[
     "govee",
     "matter",
     "voltalis",
+    "ecojoko",
     "shelly",
     "airzone",
     "izypower",
@@ -1930,6 +1931,10 @@ fn build_driver(
         "govee" => configured_driver(config, moli_govee::Govee::new)?,
         #[cfg(feature = "voltalis")]
         "voltalis" => Arc::new(moli_voltalis::Voltalis::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        #[cfg(feature = "ecojoko")]
+        "ecojoko" => Arc::new(moli_ecojoko::Ecojoko::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         #[cfg(feature = "shelly")]
