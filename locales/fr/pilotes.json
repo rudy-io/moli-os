@@ -1408,5 +1408,7 @@
   "pilotes.chauffage.maison.calendrier_sans_place": "Calendrier refusé : la maison est à sa limite de programmes, sans place pour le calendrier",
   "pilotes.chauffage.maison.mode_actif_refuse": "Mode inconnu : un des modes, ou « programme »",
   "pilotes.chauffage.maison.mode_coupe": "Pièces coupées par le mode",
-  "pilotes.chauffage.maison.mode_actif_absence": "Pendant une absence, seul l'ordre d'une personne applique un mode"
+  "pilotes.chauffage.maison.mode_actif_absence": "Pendant une absence, seul l'ordre d'une personne applique un mode",
+  "pilotes.calendar.adresse_absente": "Calendrier « {nom} » : son adresse en ligne n'est pas encore donnée (Système › Calendrier)",
+  "pilotes.calendar.adresse_injoignable": "Calendrier « {nom} » : l'adresse en ligne ne répond pas ({erreur}) ; la dernière copie reste lue"
 }

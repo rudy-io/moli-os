@@ -1,15 +1,26 @@
-//! `GET /api/calendars`: what the house's calendars hold for the twelve
-//! months ahead (their coming events and the public holidays), for the
-//! dashboard's « Calendrier » card. Read on request from the same files as
-//! the `calendar` driver; nothing written, nothing leaves the house. The
-//! household reads it; a guest does not (`caller::guest_allowed`).
+//! The house's calendars, read on request from the same files as the
+//! `calendar` driver. The household reads them; a guest does not
+//! (`caller::guest_allowed`).
+//!
+//! - `GET /api/calendars`: the twelve months ahead (coming events and
+//!   public holidays), for Système's « Calendrier » card;
+//! - `GET /api/agenda?from=AAAA-MM-JJ&days=N`: every time of every event
+//!   in those days, at their hours, for the calendar page (the wall's);
+//! - `PUT /api/calendars/online`: a person (with the code) gives an online
+//!   calendar's secret address; it is kept in the encrypted store, under
+//!   the driver's name, and never sent back (`GET /api/agenda` only says
+//!   whether one is given).
 
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::Json;
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use moli_core::InstanceId;
+use moli_runtime::Hub;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// Each `calendar` driver of the house, by instance.
@@ -18,7 +29,10 @@ pub(crate) struct Calendars(pub Arc<Vec<(InstanceId, Arc<moli_calendar::Calendar
 
 /// The calendars of every `calendar` driver (each with its `instance`), the
 /// holidays once each, and the span covered. No driver: empty lists.
-pub(crate) async fn list(Extension(Calendars(drivers)): Extension<Calendars>) -> Response {
+pub(crate) async fn list(
+    State(hub): State<Hub>,
+    Extension(Calendars(drivers)): Extension<Calendars>,
+) -> Response {
     let mut today = Value::Null;
     let mut until = Value::Null;
     let mut calendars: Vec<Value> = Vec::new();
@@ -29,9 +43,12 @@ pub(crate) async fn list(Extension(Calendars(drivers)): Extension<Calendars>) ->
             today = json!(ahead.today);
             until = json!(ahead.until);
         }
-        for view in ahead.calendars {
+        for (view, declared) in ahead.calendars.into_iter().zip(calendar.calendars()) {
             let mut value = json!(view);
             value["instance"] = json!(instance);
+            if declared.online {
+                value["address"] = json!(hub.secret(instance, &declared.url_secret()).is_some());
+            }
             calendars.push(value);
         }
         for holiday in ahead.holidays {
@@ -48,4 +65,117 @@ pub(crate) async fn list(Extension(Calendars(drivers)): Extension<Calendars>) ->
         "holidays": holidays,
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Look {
+    /// `AAAA-MM-JJ`; today when not given.
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    days: Option<i64>,
+}
+
+/// Every time of every calendar in the days asked for (each calendar with
+/// its `instance`, and whether an online one has its address), the
+/// holidays once each.
+pub(crate) async fn agenda(
+    State(hub): State<Hub>,
+    Extension(Calendars(drivers)): Extension<Calendars>,
+    Query(look): Query<Look>,
+) -> Response {
+    let from = match look.from.as_deref().map(str::parse::<jiff::civil::Date>) {
+        None => None,
+        Some(Ok(day)) => Some(day),
+        Some(Err(_)) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "from: AAAA-MM-JJ" })),
+            )
+                .into_response();
+        }
+    };
+    let days = look.days.unwrap_or(7);
+    let mut out = json!({ "today": null, "from": null, "to": null });
+    let mut calendars: Vec<Value> = Vec::new();
+    let mut events: Vec<Value> = Vec::new();
+    let mut holidays: Vec<moli_calendar::upcoming::HolidayView> = Vec::new();
+    for (instance, calendar) in drivers.iter() {
+        let today = jiff::Timestamp::now().to_zoned(calendar.timezone()).date();
+        let view = calendar.agenda(from.unwrap_or(today), days).await;
+        if out["today"].is_null() {
+            out["today"] = json!(view.today);
+            out["from"] = json!(view.from);
+            out["to"] = json!(view.to);
+        }
+        for (view, declared) in view.calendars.into_iter().zip(calendar.calendars()) {
+            let mut value = json!(view);
+            value["instance"] = json!(instance);
+            if declared.online {
+                value["address"] = json!(hub.secret(instance, &declared.url_secret()).is_some());
+            }
+            calendars.push(value);
+        }
+        for event in view.events {
+            let mut value = json!(event);
+            value["instance"] = json!(instance);
+            events.push(value);
+        }
+        for holiday in view.holidays {
+            if !holidays.iter().any(|h| h.day == holiday.day) {
+                holidays.push(holiday);
+            }
+        }
+    }
+    holidays.sort_by(|a, b| a.day.cmp(&b.day));
+    out["calendars"] = json!(calendars);
+    out["events"] = json!(events);
+    out["holidays"] = json!(holidays);
+    Json(out).into_response()
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Address {
+    instance: String,
+    id: String,
+    url: String,
+}
+
+/// A person gives an online calendar's address (`human_only`): checked,
+/// kept, never sent back. The driver fetches it within the minute.
+pub(crate) async fn set_online(
+    State(hub): State<Hub>,
+    Extension(Calendars(drivers)): Extension<Calendars>,
+    Json(address): Json<Address>,
+) -> Response {
+    let refuse = |status: StatusCode, message: String| {
+        (status, Json(json!({ "error": message }))).into_response()
+    };
+    let instance = InstanceId::from(address.instance.as_str());
+    let Some(declared) = drivers
+        .iter()
+        .filter(|(i, _)| *i == instance)
+        .flat_map(|(_, c)| c.calendars())
+        .find(|c| c.id == address.id && c.online)
+    else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            moli_i18n::tr!("serveur.calendrier.inconnu"),
+        );
+    };
+    let url = moli_calendar::online::normalized(&address.url);
+    if url.len() > 2048 || moli_calendar::online::check(&url).is_err() {
+        return refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            moli_i18n::tr!("serveur.calendrier.adresse_invalide"),
+        );
+    }
+    if let Err(e) = hub
+        .store_secret(&instance, &declared.url_secret(), &url)
+        .await
+    {
+        return refuse(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
+    tracing::info!(%instance, calendar = declared.id, "online calendar address filed from the dashboard");
+    Json(json!({ "stored": true })).into_response()
 }
