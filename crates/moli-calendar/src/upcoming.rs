@@ -39,6 +39,8 @@ pub struct CalendarView {
     pub online: bool,
     /// Whether its file could be read.
     pub read: bool,
+    /// The house's own calendar: a person adds and removes its events.
+    pub managed: bool,
     /// Why it could not, said for a person.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -54,6 +56,12 @@ pub struct EventView {
     pub name: String,
     pub first: String,
     pub last: String,
+    /// The event's `UID`, in the house's own calendar only (to remove it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
+    /// This event makes its days quiet by itself (its calendar may not).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -79,18 +87,23 @@ pub(crate) async fn read_text(path: &Path, calendar: &CalendarConfig) -> Result<
             erreur = error
         )
     };
-    let meta = tokio::fs::metadata(path)
-        .await
+    let meta = match tokio::fs::metadata(path).await {
+        Ok(meta) => meta,
+        // The house's own calendar before its first event: empty.
+        Err(e) if calendar.managed && e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(String::new());
+        }
         // An online calendar not fetched yet (its address just given): no
         // file is expected until then.
-        .map_err(|e| {
+        Err(e) => {
             let key = if calendar.online {
                 "premiere_lecture"
             } else {
                 "fichier_absent"
             };
-            problem(key, e.to_string())
-        })?;
+            return Err(problem(key, e.to_string()));
+        }
+    };
     if meta.len() > MAX_FILE {
         return Err(problem(
             "fichier_illisible",
@@ -152,12 +165,16 @@ impl Calendar {
 fn view(calendar: &CalendarConfig, file: Read, today: Date, until: Date) -> CalendarView {
     let (events, more, problem) = match file {
         Ok(events) => {
-            let mut times: Vec<(Date, Date, &str)> = events
+            // The house's own calendar names its events, to remove one.
+            let managed = calendar.managed;
+            let uid =
+                move |e: &'_ ics::Event| -> Option<String> { e.uid.clone().filter(|_| managed) };
+            let mut times: Vec<(Date, Date, &str, Option<String>, bool)> = events
                 .iter()
                 .flat_map(|e| {
                     e.during(today, until)
                         .into_iter()
-                        .map(move |(from, to)| (from, to, e.name.as_str()))
+                        .map(move |(from, to)| (from, to, e.name.as_str(), uid(e), e.quiet))
                 })
                 .collect();
             times.sort_unstable();
@@ -166,8 +183,10 @@ fn view(calendar: &CalendarConfig, file: Read, today: Date, until: Date) -> Cale
             times.truncate(MAX_EVENTS);
             let events = times
                 .into_iter()
-                .map(|(from, to, name)| EventView {
+                .map(|(from, to, name, uid, quiet)| EventView {
                     name: name.to_owned(),
+                    uid,
+                    quiet,
                     first: from.to_string(),
                     // `to` is the day after the last one; a one-day event
                     // has `to` = `from` + 1.
@@ -184,6 +203,7 @@ fn view(calendar: &CalendarConfig, file: Read, today: Date, until: Date) -> Cale
         quiet: calendar.quiet,
         online: calendar.online,
         read: problem.is_none(),
+        managed: calendar.managed,
         problem,
         events,
         more,
@@ -227,11 +247,14 @@ mod tests {
             online: false,
             color: None,
             person: None,
+            managed: false,
         }
     }
 
     fn event(name: &str, from: Date, until: Date) -> ics::Event {
         ics::Event {
+            uid: None,
+            quiet: false,
             name: name.into(),
             from,
             until,
@@ -279,6 +302,8 @@ mod tests {
                 name: "Congés".into(),
                 first: "2026-12-01".into(),
                 last: "2026-12-07".into(),
+                uid: None,
+                quiet: false,
             }]
         );
         // Over before today: gone.

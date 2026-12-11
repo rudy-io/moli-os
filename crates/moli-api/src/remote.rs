@@ -229,6 +229,12 @@ pub fn home_only(path: &str) -> bool {
             .strip_prefix("/api/devices/")
             .and_then(|rest| rest.split_once('/'))
             .is_some_and(|(_, tail)| tail == "review" || tail.starts_with("review/"))
+        // A calendar's file replaced by one sent (#375): files are dropped
+        // from home.
+        || path
+            .strip_prefix("/api/calendars/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(_, id)| !id.is_empty() && id != "events" && !id.starts_with("events/"))
         || matches!(
             path,
             "/api/infra"

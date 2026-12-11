@@ -432,7 +432,20 @@ les événements des calendriers et les jours fériés des douze mois à venir (
 groupés par mois, d'abord les trois premiers mois puis tous sur demande. Une pastille par
 calendrier (légende en tête), « jour calme » sur un événement d'un calendrier `quiet` et sur un
 férié, « en cours » sur ce qui a commencé et n'est pas fini. Un calendrier illisible est dit
-avec sa raison. Lecture seule : ajouter un événement passe encore par le fichier `.ics`.
+avec sa raison. Une personne (code de la maison) ajoute un événement au calendrier de la maison
+(`managed`, nom, du … au …, « jour calme » ou non), et remplace un autre calendrier déclaré par
+un fichier `.ics` (« Remplacer … par un fichier .ics », à la maison seulement) ; chaque
+changement est journalisé, et la carte se relit.
+
+Chaque ligne a les mêmes colonnes : le point de couleur (d'où vient l'événement : un calendrier,
+ou un férié), les jours, le nom, puis **« jour calme »** si la journée l'est (calendrier
+`quiet`, férié, ou événement marqué), quelle qu'en soit la raison. Chaque mois commence par
+ses **week-ends** (« Week-ends 12-13, 19-20, 26-27 », jour calme), et tous les mois des douze
+sont là, même sans événement. Sur un événement du calendrier de la maison, une personne
+bascule « jour calme » d'un clic (lune) ou le **supprime** (corbeille, confirmé) ; un clic sur
+son nom ouvre la ligne pour le **modifier** en entier (nom, jours, jour calme :
+`PUT /api/calendars/{instance}/events/{uid}`, journalisé). Voir
+[integrations/calendar](../../integrations/calendar/README.md).
 
 **Le rappel de l'Accueil** (#375) : une pastille discrète après celles du moment (« Vacances de
 Noël dans 8 jours », « Demain : Noël (férié) », « Vacances de Noël, jusqu'au 3 janv. »,

@@ -9,19 +9,25 @@
 //! - `PUT /api/calendars/online`: a person (with the code) gives an online
 //!   calendar's secret address; it is kept in the encrypted store, under
 //!   the driver's name, and never sent back (`GET /api/agenda` only says
-//!   whether one is given).
+//!   whether one is given);
+//! - a person (house code) adds or removes an event of the house's own
+//!   calendar (`managed`, #375), or replaces a declared calendar's file by
+//!   an `.ics` (at home only). Each change is journaled.
 
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use moli_core::InstanceId;
+use moli_core::{InstanceId, Origin};
 use moli_runtime::Hub;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use crate::caller::Caller;
 
 /// Each `calendar` driver of the house, by instance.
 #[derive(Clone, Default)]
@@ -180,4 +186,189 @@ pub(crate) async fn set_online(
     }
     tracing::info!(%instance, calendar = declared.id, "online calendar address filed from the dashboard");
     Json(json!({ "stored": true })).into_response()
+}
+
+/// The calendar driver `instance`, if the house has it.
+fn driver<'a>(
+    drivers: &'a [(InstanceId, Arc<moli_calendar::Calendar>)],
+    instance: &str,
+) -> Option<&'a Arc<moli_calendar::Calendar>> {
+    drivers
+        .iter()
+        .find(|(id, _)| id.as_str() == instance)
+        .map(|(_, calendar)| calendar)
+}
+
+fn error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+fn not_found() -> Response {
+    error(
+        StatusCode::NOT_FOUND,
+        &moli_i18n::tr!("serveur.calendriers.pilote_absent"),
+    )
+}
+
+/// Journals a change of a calendar, as a setting of the house a person
+/// made: which calendar, and what changed.
+fn journal(hub: &Hub, caller: &Caller, instance: &str, id: &str, what: String) {
+    hub.record_setting(
+        Origin::Ui,
+        Some(caller.describe()),
+        &format!("calendar.{instance}.{id}"),
+        None,
+        moli_core::Value::Text(what.into()),
+    );
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NewEvent {
+    name: String,
+    /// `AAAA-MM-JJ`, both included.
+    first: String,
+    last: String,
+    /// Its days are quiet days, whatever the calendar.
+    #[serde(default)]
+    quiet: bool,
+}
+
+/// `POST /api/calendars/{instance}/events`: a person adds a whole-day event
+/// to the house's own calendar (a person only, journaled).
+pub(crate) async fn add(
+    State(hub): State<Hub>,
+    Extension(Calendars(drivers)): Extension<Calendars>,
+    caller: Caller,
+    Path(instance): Path<String>,
+    Json(body): Json<NewEvent>,
+) -> Response {
+    let Some(calendar) = driver(&drivers, &instance) else {
+        return not_found();
+    };
+    let (Some(first), Some(last)) = (
+        moli_calendar::edit::day_of(&body.first),
+        moli_calendar::edit::day_of(&body.last),
+    ) else {
+        return error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &moli_i18n::tr!("pilotes.calendar.jours_invalides"),
+        );
+    };
+    let id = calendar.managed().map(|c| c.id.clone()).unwrap_or_default();
+    match calendar.add(&body.name, first, last, body.quiet).await {
+        Ok(uid) => {
+            journal(
+                &hub,
+                &caller,
+                &instance,
+                &id,
+                format!(
+                    "+ {} ({first} → {last}){}",
+                    body.name.trim(),
+                    if body.quiet { " · quiet" } else { "" }
+                ),
+            );
+            Json(json!({ "uid": uid })).into_response()
+        }
+        Err(why) => error(StatusCode::UNPROCESSABLE_ENTITY, &why.0),
+    }
+}
+
+/// `PUT /api/calendars/{instance}/events/{uid}`: a person changes an event
+/// of the house's own calendar: name, days, quiet or not (a person only,
+/// journaled).
+pub(crate) async fn update(
+    State(hub): State<Hub>,
+    Extension(Calendars(drivers)): Extension<Calendars>,
+    caller: Caller,
+    Path((instance, uid)): Path<(String, String)>,
+    Json(body): Json<NewEvent>,
+) -> Response {
+    let Some(calendar) = driver(&drivers, &instance) else {
+        return not_found();
+    };
+    let (Some(first), Some(last)) = (
+        moli_calendar::edit::day_of(&body.first),
+        moli_calendar::edit::day_of(&body.last),
+    ) else {
+        return error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &moli_i18n::tr!("pilotes.calendar.jours_invalides"),
+        );
+    };
+    let id = calendar.managed().map(|c| c.id.clone()).unwrap_or_default();
+    match calendar
+        .update(&uid, &body.name, first, last, body.quiet)
+        .await
+    {
+        Ok(()) => {
+            journal(
+                &hub,
+                &caller,
+                &instance,
+                &id,
+                format!(
+                    "~ {} ({first} → {last}){}",
+                    body.name.trim(),
+                    if body.quiet { " · quiet" } else { "" }
+                ),
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(why) => error(StatusCode::UNPROCESSABLE_ENTITY, &why.0),
+    }
+}
+
+/// `DELETE /api/calendars/{instance}/events/{uid}`: a person removes an
+/// event of the house's own calendar (a person only, journaled).
+pub(crate) async fn remove(
+    State(hub): State<Hub>,
+    Extension(Calendars(drivers)): Extension<Calendars>,
+    caller: Caller,
+    Path((instance, uid)): Path<(String, String)>,
+) -> Response {
+    let Some(calendar) = driver(&drivers, &instance) else {
+        return not_found();
+    };
+    let id = calendar.managed().map(|c| c.id.clone()).unwrap_or_default();
+    match calendar.remove(&uid).await {
+        Ok(name) => {
+            journal(&hub, &caller, &instance, &id, format!("− {name}"));
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(why) => error(StatusCode::NOT_FOUND, &why.0),
+    }
+}
+
+/// `PUT /api/calendars/{instance}/{id}`: a person replaces a declared
+/// calendar's file by an `.ics` (the body), once it reads (a person only,
+/// at home only, journaled).
+pub(crate) async fn import(
+    State(hub): State<Hub>,
+    Extension(Calendars(drivers)): Extension<Calendars>,
+    caller: Caller,
+    Path((instance, id)): Path<(String, String)>,
+    body: Bytes,
+) -> Response {
+    let Some(calendar) = driver(&drivers, &instance) else {
+        return not_found();
+    };
+    match calendar.import(&id, &body).await {
+        Ok(read) => {
+            journal(
+                &hub,
+                &caller,
+                &instance,
+                &id,
+                moli_i18n::tr!("serveur.calendriers.importe", evenements = read.events),
+            );
+            Json(json!({
+                "events": read.events,
+                "skipped": read.skipped,
+                "unrepeated": read.unrepeated,
+            }))
+            .into_response()
+        }
+        Err(why) => error(StatusCode::UNPROCESSABLE_ENTITY, &why.0),
+    }
 }

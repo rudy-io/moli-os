@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calendarPresent, entries, byMonth, monthName, span, ongoing, reminder, reminderText } from './calendars.js';
+import { calendarPresent, entries, byMonth, monthName, span, ongoing, reminder, reminderText, weekends } from './calendars.js';
 
 const data = {
   today: '2026-12-04',
@@ -100,3 +100,39 @@ test('the reminder in words', () => {
 });
 
 const pick = (r) => (r ? { name: r.name, days: r.days } : r);
+test('an event of the house’s own calendar keeps its uid, to be removed', () => {
+  const list = entries({
+    today: '2026-12-11',
+    calendars: [
+      { instance: 'cal', id: 'maison', name: 'Maison', managed: true, events: [{ name: 'Congés', first: '2026-12-21', last: '2026-12-24', uid: '1-2@moli' }] },
+      { instance: 'cal', id: 'vacances', name: 'Vacances', quiet: true, events: [{ name: 'Noël', first: '2026-12-19', last: '2027-01-03' }] },
+    ],
+    holidays: [],
+  });
+  assert.deepEqual(list.map((e) => [e.name, e.uid, e.instance]), [['Noël', null, 'cal'], ['Congés', '1-2@moli', 'cal']]);
+});
+
+test('an event quiet by itself makes a quiet line, its calendar or not', () => {
+  const list = entries({
+    today: '2026-12-11',
+    calendars: [{ instance: 'cal', id: 'maison', name: 'Maison', managed: true, quiet: false, events: [
+      { name: 'Congés', first: '2026-12-21', last: '2026-12-24', uid: 'a', quiet: true },
+      { name: 'Visite', first: '2026-12-15', last: '2026-12-15', uid: 'b' },
+    ] }],
+    holidays: [],
+  });
+  assert.deepEqual(list.map((e) => [e.name, e.quiet]), [['Visite', false], ['Congés', true]]);
+});
+
+test('the weekends of a month, from today on', () => {
+  assert.equal(weekends('2026-12', '2026-12-01', '2027-12-01'), '5-6, 12-13, 19-20, 26-27');
+  assert.equal(weekends('2026-12', '2026-12-11', '2027-12-01'), '12-13, 19-20, 26-27', 'from today');
+  assert.equal(weekends('2026-11', '2026-11-01', '2027-12-01'), '1, 7-8, 14-15, 21-22, 28-29', 'a month starting on a Sunday');
+  assert.equal(weekends('2027-12', '2026-12-11', '2027-12-05'), '4-5', 'until the end of the twelve months');
+  assert.equal(weekends('2026-12', '2026-12-28', '2027-12-01'), '');
+});
+
+test('every month of the twelve is there, even one with no event', () => {
+  const months = byMonth([{ first: '2027-02-13', last: '2027-02-28', name: 'Hiver' }], '2026-12-11', '2027-03-10');
+  assert.deepEqual(months.map((m) => [m.key, m.items.length]), [['2026-12', 0], ['2027-01', 0], ['2027-02', 1], ['2027-03', 0]]);
+});

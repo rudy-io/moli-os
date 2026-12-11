@@ -239,6 +239,35 @@ fn device_routes() -> Router<Hub> {
         )
 }
 
+/// The house's calendars: read by the household, changed by a person.
+fn calendar_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hub> {
+    Router::new()
+        .route("/api/calendars", get(calendars::list))
+        .route(
+            "/api/calendars/online",
+            human_only(put(calendars::set_online), humans).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route("/api/agenda", get(calendars::agenda))
+        .route(
+            "/api/calendars/{instance}/events",
+            human_only(post(calendars::add), humans),
+        )
+        .route(
+            "/api/calendars/{instance}/events/{uid}",
+            human_only(
+                axum::routing::delete(calendars::remove).put(calendars::update),
+                humans,
+            ),
+        )
+        .route(
+            "/api/calendars/{instance}/{id}",
+            upload(put(calendars::import), BIG_BODY, humans),
+        )
+        .layer(Extension(calendars::Calendars(Arc::new(
+            options.calendars.clone(),
+        ))))
+}
+
 /// The house's plan, its phones, its machines, the sky over it, its
 /// calendars.
 fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hub> {
@@ -263,15 +292,7 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
         ))
         .route("/api/infra", get(rest::infra))
         .layer(Extension(rest::InfraFile(infra)))
-        .route("/api/calendars", get(calendars::list))
-        .route(
-            "/api/calendars/online",
-            human_only(put(calendars::set_online), humans).layer(DefaultBodyLimit::max(4096)),
-        )
-        .route("/api/agenda", get(calendars::agenda))
-        .layer(Extension(calendars::Calendars(Arc::new(
-            options.calendars.clone(),
-        ))))
+        .merge(calendar_routes(humans, options))
         .route("/api/plan", get(plan::get).put(plan::put))
         .route(
             "/api/plan/images",
