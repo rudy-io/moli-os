@@ -3513,7 +3513,7 @@ async fn airzone_fresh_code_attempts_share_the_session_lockout() {
 
 /// The tools that only read (scope `lire`), and those that write, without
 /// the pantry's (absent from a house without `[pantry]`).
-const MCP_READS: [&str; 16] = [
+const MCP_READS: [&str; 17] = [
     "system_status",
     "list_devices",
     "get_device",
@@ -3530,8 +3530,9 @@ const MCP_READS: [&str; 16] = [
     "list_people",
     "list_catalogue",
     "check_profile",
+    "list_changes",
 ];
-const MCP_WRITES: [&str; 7] = [
+const MCP_WRITES: [&str; 9] = [
     "send_command",
     "apply_ambiance",
     "set_label",
@@ -3539,6 +3540,8 @@ const MCP_WRITES: [&str; 7] = [
     "save_automation_draft",
     "approve_automation",
     "decide_request",
+    "undo_change",
+    "undo_session",
 ];
 
 /// `tools/list` on `path`: each tool's name and annotations.
