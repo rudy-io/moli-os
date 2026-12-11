@@ -3828,6 +3828,7 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
         quiet,
         online: false,
         color: None,
+        person: None,
     };
     let mut online = declared("famille", false);
     online.online = true;

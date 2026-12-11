@@ -159,7 +159,7 @@
   let asleep = $state(false);
   // Keeps it awake: anyone seen by any of them. Wakes it: those asked (a
   // camera's person rather than any movement), else the same.
-  const present = $derived(anyTrue(presencePoints, hub.devices));
+  const someoneHere = $derived(anyTrue(presencePoints, hub.devices));
   const waking = $derived(anyTrue(wakePoints || presencePoints, hub.devices));
 
   // The doorbell, shown big when someone rings or stands at the door, for
@@ -244,13 +244,13 @@
     const check = () => {
       clock = new Date();
       const now = Date.now();
-      if (present) seen = now;
+      if (someoneHere) seen = now;
       const busy = moliOpen || themeOpen || home.held || document.querySelector('[data-unsaved]');
       if (idleDue({ idle: homeIdle, touched, now, route, home: homePage, busy })) {
         touched = now;
         location.hash = `#/${homePage}`;
       }
-      if (!asleep && sleepDue({ sleep: sleepAfter, seen, touched, now, present: present || doorOpen, busy })) asleep = true;
+      if (!asleep && sleepDue({ sleep: sleepAfter, seen, touched, now, present: someoneHere || doorOpen, busy })) asleep = true;
     };
     wake = () => {
       seen = Date.now();

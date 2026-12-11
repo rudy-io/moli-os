@@ -70,6 +70,7 @@ impl Assistant {
             kind: Kind::Receipt,
             surface: "famille".into(),
             spoken: false,
+            asker: None,
             question: moli_i18n::tr!("assistant.flyer.question"),
             reply: moli_i18n::tr!("assistant.flyer.events", count = count),
             tools: Vec::new(),

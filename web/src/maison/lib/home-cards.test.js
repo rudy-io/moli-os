@@ -5,7 +5,7 @@ import { homeList, homeSlots, HOME_CARDS, customCard } from './home-cards.js';
 test('without a list, the Accueil stays as it was', () => {
   assert.equal(homeList(undefined), null);
   assert.equal(homeList({ lights: false }), null);
-  assert.deepEqual(homeSlots(undefined), ['lights', { side: ['energy', 'charts', 'routines'] }, 'climate', 'robot', 'doorbell', 'remote', 'outdoor']);
+  assert.deepEqual(homeSlots(undefined), ['warmth', 'lights', { side: ['energy', 'charts', 'routines'] }, 'climate', 'robot', 'doorbell', 'remote', 'outdoor']);
 });
 
 test('a list shows its cards only, in its order', () => {
@@ -28,7 +28,7 @@ test('every card has a name', () => {
 
 test('the house’s own cards open the grid, or go where `home` puts them', () => {
   const cards = [{ id: 'entrees-sorties' }, { id: 'jardin' }];
-  assert.deepEqual(homeSlots(undefined, ['entrees-sorties', 'jardin']).slice(0, 3), ['custom:entrees-sorties', 'custom:jardin', 'lights'], 'no list: first cards of the grid');
+  assert.deepEqual(homeSlots(undefined, ['entrees-sorties', 'jardin']).slice(0, 3), ['custom:entrees-sorties', 'custom:jardin', 'warmth'], 'no list: first cards of the grid');
   const slots = homeSlots(['custom:jardin', 'energy', 'custom:inconnue'], ['entrees-sorties', 'jardin']);
   assert.deepEqual(slots, ['custom:jardin', { side: ['energy'] }], 'an unknown card is left out');
   assert.equal(customCard(slots[0], cards), cards[1]);
