@@ -174,7 +174,11 @@ numérotés `d1…dN` et leurs points) et les 25 outils du contrat (`tools/model
    `action (appui) [single|double|hold]` ; jamais une clé seule, ni un appui présenté comme un état.
 2. Boucle d'outils (6 tours maxi, le dernier sans outil) :
    - `show(cards)` : ce que l'écran affiche (`device`, `room`, `energy`, `weather`,
-     `remote`, `cameras`, `history`) ; cartes inventées ou masquées refusées.
+     `remote`, `cameras`, `history`, `custom`) ; cartes inventées ou masquées refusées.
+     `custom` : une carte de la maison (`home.json` › `cards`, #343) par son `id`, que le
+     prompt liste (« Cartes de la maison ») ; affichée comme sur l'Accueil, telle que le
+     serveur l'a résolue pour la personne (un invité n'a que ce qu'il peut voir), boutons
+     compris : chaque ordre passe par la garde.
    - `set(point, value)` : agit en `Origin::Assistant` → la garde s'applique comme à tout
      agent ; un ordre retenu revient à l'écran avec un bouton « Autoriser » (code PIN si
      besoin).

@@ -1634,6 +1634,24 @@ impl Assistant {
             |q| quiet_text(&q.from, &q.to, q.active),
         );
         let rooms: Vec<&str> = layout.rooms.iter().map(|r| r.name.as_str()).collect();
+        let mut inventory = house::inventory(
+            &snapshot.devices,
+            layout,
+            &guard.protected_rooms,
+            house::Reader::Chat,
+        );
+        let cards = layout.cards();
+        if !cards.is_empty() {
+            let list: Vec<String> = cards
+                .iter()
+                .map(|(id, title)| format!("{id} ({title})"))
+                .collect();
+            inventory.push('\n');
+            inventory.push_str(&moli_i18n::tr!(
+                "assistant.prompt.custom_cards",
+                cards = list.join(", ")
+            ));
+        }
         ChatPrompt {
             title: layout.title.as_deref(),
             page,
@@ -1642,12 +1660,7 @@ impl Assistant {
             date: &house_date(&now),
             power,
             rooms: &rooms.join(", "),
-            inventory: &house::inventory(
-                &snapshot.devices,
-                layout,
-                &guard.protected_rooms,
-                house::Reader::Chat,
-            ),
+            inventory: &inventory,
         }
         .render()
     }
@@ -2629,8 +2642,8 @@ fn guess_cards_with(question: &str, list: &dyn Fn(&str) -> Vec<String>) -> Vec<J
     cards
 }
 
-const CARD_KINDS: [&str; 7] = [
-    "device", "room", "energy", "weather", "remote", "cameras", "history",
+const CARD_KINDS: [&str; 8] = [
+    "device", "room", "energy", "weather", "remote", "cameras", "history", "custom",
 ];
 
 /// Checks the cards the model picked: unknown devices, hidden ones and
@@ -2669,6 +2682,17 @@ fn show(hub: &Hub, args: &Json, layout: &Layout, run: &mut Run) -> Json {
                     continue;
                 }
                 clean["room"] = json!(layout.room(room));
+            }
+            // One of the house's own cards (#343), by its id: never one
+            // made up (the dashboard shows it as the Accueil does, a guest's
+            // without what they cannot see).
+            "custom" => {
+                let id = card["id"].as_str().unwrap_or_default();
+                if !layout.cards().iter().any(|(known, _)| known == id) {
+                    ignored.push(format!("card {id:?}"));
+                    continue;
+                }
+                clean["id"] = json!(id);
             }
             "history" => {
                 let point = card["point"].as_str().unwrap_or_default();
@@ -3770,6 +3794,45 @@ mod tests {
         assert!(offers_set(&asked[3]), "a conversation without them");
     }
 
+    /// The house's own cards (#343): `show` names one by its id, never a
+    /// made-up one; the prompt lists them for the model.
+    #[tokio::test]
+    async fn show_names_only_the_houses_own_cards() {
+        let hub = moli_runtime::Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let layout: Layout = serde_json::from_value(json!({
+            "cards": [
+                { "id": "entrees", "title": "Entrées/Sorties", "rows": [] },
+                { "id": "Pas Bien" },
+                { "id": "entrees", "title": "Doublon" }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            layout.cards(),
+            [("entrees".to_owned(), "Entrées/Sorties".to_owned())]
+        );
+        let mut run = by("person:claire");
+        let said = show(
+            &hub,
+            &json!({ "cards": [
+                { "kind": "custom", "id": "entrees" },
+                { "kind": "custom", "id": "garage" },
+                { "kind": "custom", "id": "Pas Bien" }
+            ] }),
+            &layout,
+            &mut run,
+        );
+        assert_eq!(run.cards, [json!({ "kind": "custom", "id": "entrees" })]);
+        assert_eq!(
+            said["ignored"],
+            json!(["card \"garage\"", "card \"Pas Bien\""])
+        );
+        // A layout `cards` the dashboard would refuse leaves the rest whole.
+        let odd: Layout =
+            serde_json::from_value(json!({ "cards": "oops", "hidden": ["x"] })).unwrap();
+        assert!(odd.cards().is_empty() && odd.hides("x"));
+    }
+
     /// Out of the offer is out of reach: a model naming `set` or
     /// `web_search` after the agent spoke is refused, and nothing is done.
     #[tokio::test]
@@ -4785,13 +4848,14 @@ mod tests {
     #[test]
     fn unchanged_french_tools_keep_their_original_contract() {
         // Energy reports and compound commands deliberately extend the cloud
-        // chat, and the mascot's gesture came after. The other
-        // pre-translation tools retain their original schema.
+        // chat, the mascot's gesture came after, and `show` shows the
+        // house's own cards (#343). The other pre-translation tools retain
+        // their original schema.
         let unchanged = |mut list: Json| {
             list.as_array_mut().unwrap().retain(|tool| {
                 !matches!(
                     tool["function"]["name"].as_str(),
-                    Some("set" | "energy" | "find" | "problems")
+                    Some("set" | "energy" | "find" | "problems" | "show")
                 )
             });
             list

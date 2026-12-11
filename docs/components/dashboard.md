@@ -195,8 +195,10 @@ telles que les appareils les nomment).
     `moli-os check-config`.
   - La carte n'ouvre aucun droit : chaque ordre passe par `act` et `/api/command`, donc par la
     garde comme partout (pièce protégée, code demandé à chaque fois, heures calmes).
-  - Suites prévues (#343) : le genre `custom` de l'outil `show` de l'assistant, « Ajouter à
-    l'accueil » / « Mettre à jour » / « Retirer » par un adulte, les outils MCP.
+  - L'assistant peut montrer une carte de la maison sous sa réponse (`show`, genre `custom`,
+    voir [moli.md](moli.md)).
+  - Suites prévues (#343) : « Ajouter à l'accueil » / « Mettre à jour » / « Retirer » par un
+    adulte, les outils MCP.
 - `live_outside` (facultatif, `true`) : le direct des caméras aussi **hors de la maison** (carte « Devant la porte » de l'accueil, visionneuse des caméras). Seulement si la maison a ouvert le port WebRTC de ses caméras vers Internet (Frigate : redirection du port 8555 TCP et UDP, et l'adresse publique dans `go2rtc.webrtc.candidates`) : sans lui, le direct échouerait après 15 s et retomberait sur les images. Le port ne sert que les flux négociés par Moli (même contrôle que les images : pas d'invité, pièce protégée derrière le code). Le passé reste à la maison.
 - `scenes` : les scènes de la maison (`[[scene]]` dans `moli.toml`, voir [pilotes.md](pilotes.md))
   montrées sur l'Accueil, sous les lumières, dans cet ordre : nom, icône et couleurs de la pastille.
