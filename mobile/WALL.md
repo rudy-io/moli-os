@@ -77,6 +77,12 @@ zéro sans compte garde celle de sa sortie d'usine, parfois trop ancienne :
 se connecter une fois au Play Store pour mettre à jour « Android System
 WebView », puis retirer le compte.
 
+**Inspecter la page** (dépannage) : un build fait avec `MOLI_WEBVIEW_DEBUG=1`
+laisse inspecter la page d'une tablette murale par adb (`chrome://inspect`).
+Coupé par défaut : avec le débogage USB actif, quiconque branche un portable
+sur la tablette récupérerait la session de la maison. Ne pas le laisser sur
+une tablette en service.
+
 ## Une tablette toujours branchée
 
 Une batterie chargée à 100 % jour et nuit finit par gonfler. Si la tablette a

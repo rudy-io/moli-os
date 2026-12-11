@@ -50,6 +50,12 @@ pub struct GuardPolicy {
     /// a room (`protect_unassigned`), `dashboard = "pin"` and the code each
     /// time keep holding it. Off by default; written by a person, in the file.
     pub voice_lights: bool,
+    /// Cameras whose image an automation may attach to a message although
+    /// they are in a protected room or a protected device (a camera filming
+    /// the drive from the garage). Ids, written by a person, in the file:
+    /// no surface adds one. Only for `notify`: snapshots for agents, the
+    /// dashboard and the TV keep their own rules.
+    pub notify_images: Vec<String>,
 }
 
 /// Orders on a point: the point, and the values concerned (none listed:
@@ -215,6 +221,19 @@ impl QuietHours {
         }
     }
 
+    /// The window, as the house reads it (`22:00 → 07:00`), when `now`
+    /// is inside it for a device in `rooms`.
+    #[must_use]
+    pub fn now_for(&self, rooms: &[&str], now: Timestamp) -> Option<String> {
+        (self.covers(rooms) && self.contains(now)).then(|| {
+            format!(
+                "{} → {}",
+                self.from.strftime("%H:%M"),
+                self.to.strftime("%H:%M")
+            )
+        })
+    }
+
     fn covers(&self, rooms: &[&str]) -> bool {
         self.rooms.is_empty()
             || rooms
@@ -371,6 +390,7 @@ mod tests {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         }
     }
 
@@ -431,6 +451,7 @@ mod tests {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         };
         // No protected room, no quiet hours: a script, an agent, the command
         // line and the dashboard without a code still wait for the code.
@@ -532,6 +553,7 @@ mod tests {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         };
         let night = at("2026-10-02T21:30:00Z");
         assert!(matches!(
@@ -596,6 +618,7 @@ mod tests {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         };
         assert!(quiet_salon.room_change_needs_human(&["salon"]).is_some());
         assert!(quiet_salon.room_change_needs_human(&["Grenier"]).is_none());
@@ -613,6 +636,7 @@ mod tests {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         };
         assert!(matches!(
             p.check(&[], Origin::Mcp, at("2026-10-03T12:00:00Z")),

@@ -30,6 +30,7 @@ before(async () => {
   components.NasCard = (await vite.ssrLoadModule('/src/maison/ui/infra/NasCard.svelte')).default;
   components.Pieces = (await vite.ssrLoadModule('/src/maison/pages/Pieces.svelte')).default;
   components.Salon = (await vite.ssrLoadModule('/src/maison/pages/Salon.svelte')).default;
+  components.Accueil = (await vite.ssrLoadModule('/src/maison/pages/Accueil.svelte')).default;
   components.SecurityPanel = (await vite.ssrLoadModule('/src/maison/ui/SecurityPanel.svelte')).default;
   components.Dehors = (await vite.ssrLoadModule('/src/maison/pages/Dehors.svelte')).default;
   components.Chauffage = (await vite.ssrLoadModule('/src/maison/pages/Chauffage.svelte')).default;
@@ -1352,6 +1353,119 @@ test('the living room drives an Android TV: apps come from the TV, Molotov inclu
   assert.doesNotMatch(html, />Arte</, 'not a favourite yet');
   assert.match(html, /Voir toutes les applis/, 'every listed app is one click away');
   assert.match(html, /Molotov/, 'the app on screen is named from the list');
+});
+
+test('the Accueil’s remote card says what the TV shows, its picture in the screen', () => {
+  const id = 'cast:tv-salon';
+  const tv = (state) => ({
+    [id]: {
+      id, native_name: 'TV', model: 'Chromecast', label: { room: 'Salon' }, online: true, members: [],
+      points: [
+        point('power', { type: 'binary' }, false, 'on_off'),
+        point('media_title', { type: 'text' }, false),
+        point('media_app', { type: 'text' }, false),
+        point('media_image', { type: 'text' }, false),
+        point('media_state', { type: 'text' }, false),
+      ],
+      state: Object.fromEntries(Object.entries(state).map(([k, v]) => [k, { value: v }])),
+    },
+  });
+  home.home.config = { salon: { tv: id } };
+  const present = home.home.present;
+  home.home.present = ['salon'];
+  hub.devices = tv({ power: true, media_title: 'Stranger Things', media_app: 'Netflix', media_image: 'https://images.example/poster.jpg', media_state: 'playing' });
+  let html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /Netflix · Stranger Things/);
+  assert.match(html, /<img src="https:\/\/images\.example\/poster\.jpg"[^>]*referrerpolicy="no-referrer"/);
+  assert.doesNotMatch(html, /La télé est allumée/);
+  // Paused: said, and the picture dims.
+  hub.devices = tv({ power: true, media_title: 'Stranger Things', media_app: 'Netflix', media_state: 'paused' });
+  html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /Netflix · Stranger Things · en pause/);
+  assert.match(html, /class="screen[^"]*paused/);
+  // Nothing said of what it shows: as before.
+  hub.devices = tv({ power: true });
+  assert.match(render(components.Accueil, { props: {} }).body, /La télé est allumée/);
+  // Off: no picture, whatever Cast last said.
+  hub.devices = tv({ power: false, media_title: 'Stranger Things', media_image: 'https://images.example/poster.jpg' });
+  html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /La télé est en veille/);
+  assert.doesNotMatch(html, /poster\.jpg/);
+  assert.match(html, /<strong[^>]*>Télécommande<\/strong>/, 'one TV: the card says no more');
+  // A second TV in the house (a box with keys): the card says it is the Salon's.
+  hub.devices = {
+    ...tv({ power: false }),
+    'box:cuisine': {
+      id: 'box:cuisine', native_name: 'Android TV', label: { room: 'Cuisine' }, online: true, members: [],
+      points: [point('power', { type: 'binary' }, false, 'on_off'), point('key', { type: 'enum', values: ['Home'] }, true)],
+      state: {},
+    },
+  };
+  assert.match(render(components.Accueil, { props: {} }).body, /<strong[^>]*>Télécommande · Salon<\/strong>/);
+  home.home.present = present;
+});
+
+test('the house’s own card gathers the entrance: impulses with their door, the gate, the camera', () => {
+  const now = Date.now();
+  hub.devices = {
+    'porte:voiture': {
+      id: 'porte:voiture', native_name: 'Porte voiture', label: { room: 'Garage' }, online: true, members: [],
+      points: [point('impulse', enumeration('cycle'), true, 'control')], state: {},
+    },
+    'z2m:porte': {
+      id: 'z2m:porte', native_name: 'Capteur', label: {}, online: true, members: [],
+      points: [point('contact', { type: 'binary' }, false, 'contact'), { ...point('temperature', number(), false), unit: '°C' }],
+      state: { contact: { value: false, ts: now - 12 * 60_000 }, temperature: { value: 8.5 } },
+    },
+    'z2m:portail': {
+      id: 'z2m:portail', native_name: 'Portail', label: {}, online: true, members: [],
+      points: [point('state_l1', { type: 'binary' }, true, 'on_off')], state: { state_l1: { value: false } },
+    },
+  };
+  home.home.config = {
+    cards: [{
+      id: 'entrees-sorties', title: 'Entrées/Sorties', icon: 'gate',
+      rows: [
+        [{ point: 'z2m:portail/state_l1', name: 'Portail voiture' }],
+        [{ point: 'porte:voiture/impulse', name: 'Garage 1', state: 'z2m:porte/contact' }, { point: 'z2m:porte/temperature', name: 'Garage' }],
+        [{ device: 'disparu:1', name: 'Atelier', missing: true }],
+      ],
+    }],
+  };
+  let html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /Entrées\/Sorties/);
+  assert.ok(html.indexOf('class="grid') < html.indexOf('Entrées/Sorties'), 'no `home` list: a card of the grid');
+  assert.ok(html.indexOf('class="notices') < html.indexOf('Entrées/Sorties'), 'the alerts stay above');
+  assert.ok(html.indexOf('Entrées/Sorties') < html.indexOf('card lights'), 'first of the grid');
+  assert.match(html, /Garage 1<\/b>(<!--[^>]*-->)*<small[^>]*>Ouvert · il y a 12 min<\/small>/, 'the impulse says what its door does');
+  assert.match(html, /<button class="pad[^"]* open[^"]*"[^>]*aria-label="Garage 1 : Impulsion"/, 'open: in the warning colour');
+  assert.match(html, /Portail voiture/);
+  assert.match(html, /8,5 °C/);
+  assert.match(html, /Atelier<\/b><small[^>]*>Indisponible<\/small>/, 'a lost device: unavailable, the page holds');
+  // Listed in `home`: in the grid, where the list puts it.
+  home.home.config = { ...home.home.config, home: ['custom:entrees-sorties'] };
+  html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /class="custom-slot/);
+  // Not listed: gone.
+  home.home.config = { ...home.home.config, home: ['routines'] };
+  assert.doesNotMatch(render(components.Accueil, { props: {} }).body, /Entrées\/Sorties/);
+});
+
+test('home.json `home` chooses the Accueil’s cards and their order', () => {
+  hub.devices = {};
+  const present = home.home.present;
+  home.home.present = ['salon', 'dehors'];
+  home.home.config = {};
+  let html = render(components.Accueil, { props: {} }).body;
+  assert.match(html, /class="card lights/, 'without a list: the lights card, as always');
+  assert.ok(html.indexOf('card remote') < html.indexOf('card outside'));
+  home.home.config = { home: ['outdoor', 'remote', 'routines', 'nimporte'] };
+  html = render(components.Accueil, { props: {} }).body;
+  assert.doesNotMatch(html, /class="card lights/, 'not listed: gone');
+  assert.ok(html.indexOf('card outside') < html.indexOf('card remote'), 'in the list order');
+  assert.match(html, /class="side/, 'the routines keep their column');
+  assert.match(html, /class="notices/, 'the alerts stay, out of the list');
+  home.home.present = present;
 });
 
 test('a plug that measures its draw says it on its pad, only while on', () => {

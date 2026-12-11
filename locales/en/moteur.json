@@ -12,6 +12,7 @@
   "moteur.verif.declencheur_inutile": "This trigger leads nowhere.",
   "moteur.verif.choisir_valeur": "Choose a device and a value.",
   "moteur.verif.appareil_introuvable": "Device not found ({appareil}).",
+  "moteur.verif.pas_camera": "{appareil} gives no image: it cannot go with the message.",
   "moteur.verif.valeur_absente": "“{appareil}” has no “{valeur}” value.",
   "moteur.verif.lecture_seule": "“{nom}” cannot be controlled, it can only be read.",
   "moteur.verif.comparaison_nombres": "Greater than / less than: only for numbers.",
@@ -23,6 +24,7 @@
   "moteur.verif.decalage_soleil": "The offset from sunrise or sunset is more than 6 h.",
   "moteur.verif.intervalle": "Between 1 minute and 24 hours.",
   "moteur.verif.peremption": "Staleness goes from 1 second to 24 hours.",
+  "moteur.verif.impulsion": "A pulse has no state: no « from », no duration and only « cycle », or this trigger never fires.",
   "moteur.verif.appui_duree": "A press does not last: with a duration, this trigger fires after the last press, not during it.",
   "moteur.verif.condition_manquante": "Add at least one condition.",
   "moteur.verif.valeur_refusee": "Value refused for “{nom}”: {erreur}.",
@@ -125,6 +127,7 @@
   "moteur.changement.fumee": "detects smoke",
   "moteur.changement.fuite": "detects a leak",
   "moteur.changement.soif": "says the plant is thirsty",
+  "moteur.changement.impulsion": "gets a pulse",
   "moteur.changement.appui": "gets a {appui} press",
   "moteur.changement.appui_tout": "is pressed",
   "moteur.changement.allume": "turns on",
@@ -160,6 +163,7 @@
   "moteur.action.attendre": "wait {duree}",
   "moteur.action.attendre_que": "wait until {regle} (at most {duree})",
   "moteur.action.prevenir": "notify {lieux}: “{message}”",
+  "moteur.action.avec_image": "{action}, with the image of {camera}",
   "moteur.action.ecrire": "have Moli write a message",
 
   "moteur.lieu.maison": "the house",
@@ -186,10 +190,13 @@
   "moteur.canal.annonce": "announcement",
   "moteur.canal.telephone": "phone",
   "moteur.canal.echec": "{canal} ({point}): {erreur}",
+  "moteur.canal.sans_image": "without the image of {camera} ({erreur})",
+  "moteur.canal.image_trop_lente": "it did not come in time",
 
   "moteur.pourquoi.essai": "Dry run",
   "moteur.pourquoi.main": "Started manually",
   "moteur.pourquoi.demarrage": "Moli has just started",
+  "moteur.pourquoi.impulsion": "{point} → pulse ({origine})",
   "moteur.pourquoi.heure": "It’s {heure}",
   "moteur.pourquoi.interrompu": "{pourquoi} · interrupted by a Moli restart",
 
@@ -214,5 +221,7 @@
   "moteur.refus.ouverture": "It acts on a lock, a garage door or a gate: a person approves it.",
   "moteur.verif.semaines": "The rhythm goes from 1 to 8 weeks.",
   "moteur.verif.semaine_depart": "One week in several needs its starting week (a date, 2026-09-23).",
-  "moteur.decrit.semaines": "{texte}, one week in {n} (from the week of {depuis})"
+  "moteur.decrit.semaines": "{texte}, one week in {n} (from the week of {depuis})",
+  "moteur.verif.image_protegee": "{camera} is in « {piece} », protected: its image only goes with a message if a person wrote it in [guard] notify_images (moli.toml).",
+  "moteur.canal.image_protegee": "camera in « {piece} », protected, and not in [guard] notify_images"
 }

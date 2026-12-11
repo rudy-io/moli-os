@@ -54,7 +54,7 @@ qu'un intermédiaire lui passe en clair.
 | I3 | **L'identité est une preuve cryptographique** vérifiée par Moli (mot de passe, assertion signée, plus tard passkey), jamais un en-tête en clair. | Assertion Cloudflare Access : tests de `access.rs`. Générique : étape 4. |
 | I4 | **Moindre privilège** : les droits à distance sont un sous-ensemble des droits à la maison ; MCP reste à la maison sauf choix contraire ; un agent qui n'a qu'à lire se branche sur `/mcp/readonly` (les outils d’écriture n’y existent pas), et la maison coupe un outil pour tous (`[mcp] disabled_tools`). | Colonne `distant` de `routes.txt` (`/mcp` et `/mcp/readonly` `non`, vérifié) ; outils absents et refusés vérifiés par `tests/http.rs` (`mcp_readonly_route_refuses_every_write`, `mcp_tool_switched_off_by_the_house_is_gone`) ; appliquée route par route derrière un proxy déclaré par `routes.rs` ; `agents_machines_and_secrets_stay_at_home` (`remote.rs`). Pour `[server.access]` : à choisir, étape 4. |
 | I5 | **Échec fermé** : config invalide, fournisseur d'identité injoignable, fichier illisible = refus, jamais ouverture ; un fichier illisible n'est jamais écrasé. | `a_file_that_is_not_valid_is_never_overwritten` (règles de l'assistant), tests de `people.rs`, `a_trim_keeps_the_lines_it_could_not_read_aside` (historique des automatismes) ; entrées : étape 2. |
-| I6 | **Sûr par défaut** : l'accès distant est coupé tant qu'aucune entrée n'est déclarée ; les combinaisons dangereuses sont refusées au démarrage. | Rien de déclaré : comportement d'avant. `[server.remote]` refusé au démarrage et par `moli-os check-config` s'il ouvrirait Internet (sous-réseau public, proxy public, proxy dans un VPN) : `what_would_open_the_house_to_the_internet_is_refused`, `a_remote_that_would_open_the_internet_is_refused` (sous-réseau avec bits d'hôte, y compris `::ffff:…`), `the_tunnel_and_a_proxy_cannot_share_127_0_0_1` (tunnel et proxy sur `127.0.0.1`). |
+| I6 | **Sûr par défaut** : l'accès distant est coupé tant qu'aucune entrée n'est déclarée ; les combinaisons dangereuses sont refusées au démarrage. | Rien de déclaré : comportement d'avant. `[server.remote]` refusé au démarrage et par `moli-os check-config` s'il ouvrirait Internet (sous-réseau public, proxy public, proxy dans un VPN) : `what_would_open_the_house_to_the_internet_is_refused`, `a_remote_that_would_open_the_internet_is_refused` (sous-réseau avec bits d'hôte), `a_subnet_holds_its_addresses_only` (y compris `::ffff:…`), `the_tunnel_and_a_proxy_cannot_share_127_0_0_1` (tunnel et proxy sur `127.0.0.1`). |
 | I7 | **Indépendance locale** : rien de la maison ne dépend de l'accès distant ni d'un compteur ; un bouton coupe tout le distant. | Étape 3. |
 | I8 | **Traçabilité** : chaque événement distant est journalisé avec la vraie IP, sans secret ; les propriétaires sont avertis d'un nouvel appareil. | Avis d'appairage d'un téléphone (existant) ; journal d'authentification : étape 5. |
 | I9 | **Surface minimale** : Moli n'écoute jamais Internet directement ; garde `Host` sur toutes les routes (un nom que la maison n'a pas déclaré est refusé : le DNS rebinding passe par un nom, jamais par une IP) ; une écriture qu'un navigateur envoie depuis un autre site (`Origin`, `Sec-Fetch-Site`) est refusée. Le réseau de la maison fait confiance au tableau de bord, pas à toute page que ses navigateurs ouvrent (`crates/moli-api/src/guard.rs`, [api.md § 1.2](components/api.md)). | Garde `Host` : `foreign_host_is_rejected_everywhere` et tests de `guard.rs` ; écoute sur une adresse publique signalée au démarrage et par `check-config` (point 4 de la revue de #213). |
@@ -117,6 +117,29 @@ tests de modes dans `crates/moli-os/src/managed_airzone/tests/modes.rs` ;
 `legacy_restore_clears_newer_airzone_registry_but_preserves_unrelated_omissions` dans
 `crates/moli-os/src/backup.rs`.
 
+### Matter : ajouter un appareil depuis l'interface
+
+Les routes `/api/integrations/matter/pairings` exigent une personne : un agent est refusé, et
+la demande doit venir de l'interface (origine `ui`). Comme tout `/api/integrations`, elles
+restent à la maison ; elles sont classées `humain non` dans l'inventaire. Un seul ajout tourne
+à la fois ; celui que plus personne ne suit est abandonné au bout de 60 s.
+
+Le code d'appairage va en mémoire au pilote qui tourne : il n'est ni écrit au coffre, ni
+journalisé, ni renvoyé. Le réseau Thread (dataset) est un secret : la page peut l'envoyer une
+fois, Moli le garde chiffré au coffre (`thread_dataset`), et aucune route ne le renvoie ni ne
+l'écrit dans un journal. Moli ne lit le réseau Thread qu'à l'adresse `otbr` de la configuration,
+jamais à une adresse venue de la page.
+
+L'écran qui relaie le Bluetooth (navigateur ou appli) ne voit que des octets BTP : PASE,
+l'attestation, l'installation du fabric, l'envoi du réseau Thread et CASE restent dans Moli.
+Dans l'appli Android, le pont Bluetooth ne répond qu'à la page de la maison, avec le même
+contrôle d'hôte et de nonce que les autres messages.
+
+Preuves : les lignes `matter/pairings` de `crates/moli-api/tests/routes.txt` ;
+`the_code_never_shows_in_debug` et `reports_are_bounded_bytes` dans
+`crates/moli-api/src/matter_pairing.rs` ; `one_pairing_at_a_time` et
+`failures_are_worded_without_their_fields` dans `crates/moli-matter/src/live.rs`.
+
 ### Garde : le code à chaque fois, ce que les agents peuvent, les valeurs protégées
 
 Trois règles de `[guard]`, écrites par une personne dans le fichier, jamais par un agent :
@@ -168,6 +191,9 @@ Ce que le réglage ne change pas :
   d'un groupe compris) et **appareils sans pièce** (`protect_unassigned`) : l'ordre attend une
   personne, comme pour la famille au tableau de bord.
 - **`dashboard = "pin"`** : tout ordre attend le code, celui-ci aussi.
+- **Image jointe à un message** (`notify` + `image`) : une caméra d'une pièce ou d'un appareil
+  protégé est refusée à la vérification (même pour une clé d'administration) et retirée à
+  l'envoi, sauf si une personne l'a écrite dans `[guard] notify_images` (fichier seulement).
 - **`[[guard.code_each_time]]`** : un ordre qui veut le code à chaque fois le veut toujours.
 - **Ce qu'est une lumière** : un appareil qui sait faire un niveau, une couleur ou un blanc
   (`brightness`, `color`, `color_temp`), jamais d'après son nom ; seulement son point

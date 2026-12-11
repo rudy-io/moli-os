@@ -506,9 +506,30 @@ fn open_hub(config: &Config) -> anyhow::Result<Hub> {
         secrets,
         guard: config.guard.policy()?,
         mirror: config.server.mirror,
+        mirror_except: config.server.mirror_except.clone(),
         ..HubOptions::default()
     })
     .context("cannot open the data directory (labels, journal, secrets)")
+}
+
+/// `[energy]` and the measured plugs it does not read yet (as the house's
+/// drivers last described them): a plug paired since shows at the next start.
+fn with_plugs(energy: &moli_energy::Config, config: &Config, hub: &Hub) -> moli_energy::Config {
+    let running: std::collections::HashSet<&str> =
+        config.drivers.iter().map(|d| d.id.as_str()).collect();
+    let known = hub.known_devices();
+    let devices: Vec<_> = known
+        .iter()
+        .filter(|(d, _)| running.contains(d.instance.as_str()))
+        .map(|(d, label)| (&**d, label))
+        .collect();
+    let plugs = moli_energy::plugs::meters(energy, &devices);
+    for plug in &plugs {
+        tracing::info!(meter = %plug.id, point = %plug.point, "energy: measured plug counted as an appliance");
+    }
+    let mut energy = energy.clone();
+    energy.meters.extend(plugs);
+    energy
 }
 
 async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
@@ -751,11 +772,28 @@ fn check_config(config: &Config) -> anyhow::Result<()> {
         assistant.check().context("[assistant]")?;
     }
     println!("time zone: {} ({})", config.zone.name, config.zone.origin());
-    for warning in config.zone.warnings().into_iter().chain(config.warnings()) {
+    let layout = home_layout_warnings(&config.server.data_dir.join("home.json"));
+    for warning in config
+        .zone
+        .warnings()
+        .into_iter()
+        .chain(config.warnings())
+        .chain(layout)
+    {
         println!("  ! {warning}");
     }
     println!("configuration OK ({} driver(s))", config.drivers.len());
     Ok(())
+}
+
+/// What the dashboard will leave out of `home.json` (none without the file;
+/// a file that does not parse is the dashboard's error to show).
+fn home_layout_warnings(path: &std::path::Path) -> Vec<String> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .map(|layout| moli_api::home_layout::warnings(&layout))
+        .unwrap_or_default()
 }
 
 /// The home's own assistant: always there (without `[assistant]`, with its
@@ -1460,6 +1498,7 @@ fn housekeeping(hub: &Hub, cancel: &CancellationToken) -> tokio::task::JoinHandl
         let mut rounds = 0u32;
         let mut unmatched: Vec<String> = Vec::new();
         let mut unmatched_devices: Vec<String> = Vec::new();
+        let mut not_cameras: Vec<String> = Vec::new();
         loop {
             tokio::select! {
                 () = cancel.cancelled() => break,
@@ -1482,6 +1521,13 @@ fn housekeeping(hub: &Hub, cancel: &CancellationToken) -> tokio::task::JoinHandl
                     tracing::warn!(devices = ?lost, "protected devices unknown: protection not applying");
                 }
                 unmatched_devices = lost;
+            }
+            let lost = hub.notify_images_not_cameras();
+            if rounds > 1 && lost != not_cameras {
+                if !lost.is_empty() {
+                    tracing::warn!(cameras = ?lost, "[guard] notify_images: no camera by these ids, no image will leave");
+                }
+                not_cameras = lost;
             }
             if !rounds.is_multiple_of(STATE_FLUSH_ROUNDS) {
                 continue;
@@ -1507,7 +1553,7 @@ fn start_energy(
             moli_energy::Energy::start_with_history(
                 hub,
                 &config.server.data_dir.join("energy.db"),
-                energy.clone(),
+                with_plugs(energy, config, hub),
                 cancel.clone(),
                 history,
             )
@@ -1576,11 +1622,13 @@ const KINDS: &[&str] = &[
     "androidtv",
     "appletv",
     "frigate",
+    "victron",
     "bambu",
     "esphome",
     "alexa",
     "sonos",
     "airplay",
+    "cast",
     "reolink",
     "tuya",
     "helpers",
@@ -1856,9 +1904,7 @@ fn build_driver(
         "voltalis" => Arc::new(moli_voltalis::Voltalis::new(
             config.options.clone().try_into().with_context(context)?,
         )),
-        "shelly" => Arc::new(moli_shelly::Shelly::new(
-            config.options.clone().try_into().with_context(context)?,
-        )),
+        "shelly" => configured_driver(config, moli_shelly::Shelly::new)?,
         "airzone" => configured_driver(config, moli_airzone::Airzone::new)?,
         "izypower" => Arc::new(moli_izypower::Izypower::new(
             config.options.clone().try_into().with_context(context)?,
@@ -1886,6 +1932,9 @@ fn build_driver(
             config.options.clone().try_into().with_context(context)?,
         )),
         "frigate" => configured_driver(config, moli_frigate::Frigate::new)?,
+        "victron" => Arc::new(moli_victron::Victron::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
         "bambu" => Arc::new(moli_bambu::Bambu::new(
             config.options.clone().try_into().with_context(context)?,
         )),
@@ -1908,6 +1957,9 @@ fn build_driver(
             config.options.clone().try_into().with_context(context)?,
         )),
         "airplay" => Arc::new(moli_airplay::Airplay::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        "cast" => Arc::new(moli_cast::Cast::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         "reolink" => Arc::new(moli_reolink::Reolink::new(

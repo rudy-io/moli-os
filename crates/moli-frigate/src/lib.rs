@@ -6,6 +6,7 @@
 
 mod alerts;
 mod go2rtc;
+mod plates;
 mod review;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,6 +61,30 @@ pub struct Config {
     /// (`password`), Frigate's certificate pinned on first contact.
     #[serde(default)]
     pub review: Option<ReviewConfig>,
+    /// Seconds a car is given for its plate to be read before it counts as
+    /// unknown in a zone (`car_unknown`; default 15). The known plates come
+    /// from Frigate's configuration (`lpr.known_plates`, read with `review`).
+    #[serde(default)]
+    pub plate_wait_s: Option<u64>,
+    /// Reading errors (characters) allowed between a plate read and a
+    /// known one: 0 by default, the very same plate (Frigate has its own
+    /// tolerance for its matches). A plate is not who drives.
+    #[serde(default)]
+    pub plate_tolerance: Option<usize>,
+    /// A converter next to Frigate turning recordings into H.264, for the
+    /// browsers that cannot play H.265, and the cameras recording in H.265.
+    #[serde(default)]
+    pub h264: Option<H264Config>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct H264Config {
+    /// `http://host:port` (plain HTTP, on the home network). The token it
+    /// asks for is in the vault (`h264_token`).
+    pub url: String,
+    /// The Frigate cameras whose recordings go through it.
+    pub cameras: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -88,6 +113,30 @@ fn default_review_user() -> String {
 /// The vault's names for the review API.
 const PASSWORD: &str = "password";
 const CERTIFICATE: &str = "certificate";
+/// The vault's name for the token shared with the H.264 converter.
+const H264_TOKEN: &str = "h264_token";
+
+/// The H.264 converter for this camera, when `h264` names it and the vault
+/// has the token shared with it.
+fn converter(ctx: &DriverCtx, config: &Config, camera: &str) -> Option<review::Converter> {
+    let h264 = config
+        .h264
+        .as_ref()
+        .filter(|c| c.cameras.iter().any(|n| n == camera))?;
+    let Some(at) = moli_net::upnp::Location::parse(&h264.url) else {
+        tracing::warn!(instance = %ctx.instance(), %camera, "frigate h264: url is not http://host:port, the converter is not used");
+        return None;
+    };
+    let Some(token) = ctx.secret(H264_TOKEN) else {
+        tracing::warn!(instance = %ctx.instance(), %camera, "frigate h264: no token in the vault (moli-os secrets set <instance> h264_token)");
+        return None;
+    };
+    Some(review::Converter {
+        host: at.host,
+        port: at.port,
+        token,
+    })
+}
 
 /// Frigate's API for the past, as the start found it.
 enum Review {
@@ -442,6 +491,13 @@ fn camera_device(ctx: &DriverCtx, camera: &str) -> Device {
             .iter()
             .map(|(_, key, label)| spec(key, &moli_i18n::tr(label), Kind::Binary, true)),
     );
+    // The last of the house's cars recognised by its plate (`lpr`).
+    points.push(spec(
+        "last_car",
+        &moli_i18n::tr!("pilotes.frigate.derniere_voiture"),
+        Kind::Text,
+        false,
+    ));
     let mut name = camera.replace('_', " ");
     if let Some(first) = name.get_mut(..1) {
         first.make_ascii_uppercase();
@@ -502,6 +558,20 @@ fn zone_device(ctx: &DriverCtx, zone: &str, of: &review::ZoneOf) -> Device {
         Kind::Binary,
         false,
     ));
+    // Cars whose plate is not one of the house's (plates.rs): the alarm's
+    // sensor instead of `car`, so that the house's cars come and go.
+    let mut unknown = spec(
+        "car_unknown",
+        &moli_i18n::tr!("pilotes.frigate.voitures_inconnues"),
+        Kind::Numeric {
+            min: Some(0.0),
+            max: None,
+            step: Some(1.0),
+        },
+        false,
+    );
+    unknown.semantic = Semantic::Occupancy;
+    points.push(unknown);
     Device {
         id: ctx.device_id(&zone_id(zone)),
         instance: ctx.instance().clone(),
@@ -520,18 +590,22 @@ fn zone_device(ctx: &DriverCtx, zone: &str, of: &review::ZoneOf) -> Device {
     }
 }
 
+/// Frigate's zones (zone → its camera and name) and the known plates
+/// (plate → car's name).
+type ZonesAndPlates = (BTreeMap<String, review::ZoneOf>, Vec<(String, String)>);
+
 /// Frigate's zones, read once from its configuration in the background,
 /// tried again with a growing pause while Frigate does not answer. Stops
 /// as soon as nobody waits for them (the driver stopped).
 async fn read_zones(
     api: std::sync::Arc<review::Api>,
-    mut tx: tokio::sync::oneshot::Sender<BTreeMap<String, review::ZoneOf>>,
+    mut tx: tokio::sync::oneshot::Sender<ZonesAndPlates>,
 ) {
     let mut pause = RETRY_FIRST;
     loop {
-        match api.zones().await {
-            Ok(zones) => {
-                let _ = tx.send(zones);
+        match api.zones_and_plates().await {
+            Ok(found) => {
+                let _ = tx.send(found);
                 return;
             }
             Err(e) => tracing::debug!(error = %e, "frigate: zones not read yet"),
@@ -703,10 +777,13 @@ fn parse<'a>(rest: &'a str, payload: &str) -> Option<Update<'a>> {
 
 /// Topics that carry what the driver uses — never the retained JPEG
 /// snapshots (`<cam>/<label>/snapshot`).
-fn subscriptions(base: &str) -> [String; 7] {
+fn subscriptions(base: &str) -> [String; 9] {
     [
         format!("{base}/available"),
         format!("{base}/reviews"),
+        // Cars and their plates (plates.rs).
+        format!("{base}/events"),
+        format!("{base}/tracked_object_update"),
         format!("{base}/stats"),
         format!("{base}/+/motion"),
         format!("{base}/+/+"),
@@ -746,14 +823,21 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         tokio::spawn(read_zones(std::sync::Arc::clone(api), tx));
         rx
     });
+    let wait = config
+        .plate_wait_s
+        .map_or(plates::WAIT, Duration::from_secs);
     let mut seen = Seen {
         available: true,
+        plates: plates::Plates::new(Vec::new(), wait)
+            .with_tolerance(config.plate_tolerance.unwrap_or(0)),
         ..Seen::default()
     };
     let mut connected = false;
     let mut paused_until: Option<tokio::time::Instant> = None;
     ctx.ready();
     loop {
+        // A car waiting for its plate turns unknown then (plates.rs).
+        let plate_deadline = seen.plates.next_deadline(tokio::time::Instant::now());
         tokio::select! {
             command = ctx.next_command() => {
                 let Some(command) = command else { return Ok(()) };
@@ -766,23 +850,11 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             }
             found = async { zones_coming.as_mut().expect("guarded").await }, if zones_coming.is_some() => {
                 zones_coming = None;
-                let Ok(found) = found else { continue };
-                // A zone gone from Frigate's configuration leaves Moli too
-                // (`zone.` is never a camera's id, nor the server's).
-                let keep: Vec<_> = found.keys().map(|z| ctx.device_id(&zone_id(z))).collect();
-                for id in ctx.known_devices() {
-                    if is_zone_device(ctx.instance().as_str(), id.as_str()) && !keep.contains(&id) {
-                        ctx.remove_device(&id);
-                    }
-                }
-                for (zone, of) in &found {
-                    ctx.upsert_device(zone_device(ctx, zone, of));
-                    let id = ctx.device_id(&zone_id(zone));
-                    ctx.set_availability(&id, seen.available && connected);
-                    at_rest(ctx, &id);
-                    ctx.set_state(&id, "alert", Value::Bool(seen.alerts.in_zone(zone)));
-                }
-                seen.zones = found;
+                let Ok((found, known)) = found else { continue };
+                seen.zones_found(ctx, found, known, connected);
+            }
+            () = async { tokio::time::sleep_until(plate_deadline.unwrap_or_else(tokio::time::Instant::now)).await }, if plate_deadline.is_some() => {
+                seen.refresh_unknown(ctx);
             }
             changed = certificate_lost(certificate.as_mut()) => {
                 return park(ctx, stopped_on(config, ctx, &changed)).await;
@@ -833,6 +905,10 @@ struct Seen {
     server: bool,
     /// The alerts going on (`frigate/reviews`).
     alerts: alerts::Alerts,
+    /// Cars and their plates.
+    plates: plates::Plates,
+    /// Zone → unknown cars last told (`car_unknown`).
+    unknown: BTreeMap<String, i64>,
 }
 
 /// A camera or a zone just declared: nothing counted until Frigate says so.
@@ -879,6 +955,29 @@ impl Seen {
                     Value::Bool(self.available),
                 );
             }
+            return;
+        }
+        if rest == "events" || rest == "tracked_object_update" {
+            let now = tokio::time::Instant::now();
+            self.plates.forget_old(now);
+            let named = if rest == "events" {
+                self.plates.event(payload, now)
+            } else {
+                self.plates.lpr(payload, now)
+            };
+            if let Some((camera, name)) = named {
+                tracing::info!(instance = %ctx.instance(), %camera, car = %name, "frigate: known car");
+                // Told as a press: the same car coming back is news too
+                // (an announcement for each arrival).
+                if self.cameras.contains(&camera) {
+                    ctx.pulse_state(
+                        &ctx.device_id(&camera),
+                        "last_car",
+                        Value::Text(name.into()),
+                    );
+                }
+            }
+            self.refresh_unknown(ctx);
             return;
         }
         if rest == "stats" {
@@ -929,6 +1028,50 @@ impl Seen {
             ctx.set_state(&ctx.device_id(&zone_id(zone)), "alert", Value::Bool(on));
         }
     }
+
+    /// Frigate's configuration read: its zones become devices (those gone
+    /// leave), and the house's plates are known.
+    fn zones_found(
+        &mut self,
+        ctx: &DriverCtx,
+        found: BTreeMap<String, review::ZoneOf>,
+        known: Vec<(String, String)>,
+        connected: bool,
+    ) {
+        tracing::info!(instance = %ctx.instance(), plates = known.len(), "frigate: known plates read");
+        self.plates.set_known(known);
+        // A zone gone from Frigate's configuration leaves Moli too
+        // (`zone.` is never a camera's id, nor the server's).
+        let keep: Vec<_> = found.keys().map(|z| ctx.device_id(&zone_id(z))).collect();
+        for id in ctx.known_devices() {
+            if is_zone_device(ctx.instance().as_str(), id.as_str()) && !keep.contains(&id) {
+                ctx.remove_device(&id);
+            }
+        }
+        for (zone, of) in &found {
+            ctx.upsert_device(zone_device(ctx, zone, of));
+            let id = ctx.device_id(&zone_id(zone));
+            ctx.set_availability(&id, self.available && connected);
+            at_rest(ctx, &id);
+            ctx.set_state(&id, "alert", Value::Bool(self.alerts.in_zone(zone)));
+        }
+        self.zones = found;
+        // A value from the start: the alarm takes a sensor without one for
+        // silent.
+        self.refresh_unknown(ctx);
+    }
+
+    /// Each zone's unknown cars, told when the count changes.
+    fn refresh_unknown(&mut self, ctx: &DriverCtx) {
+        let now = tokio::time::Instant::now();
+        for zone in self.zones.keys() {
+            let n = self.plates.unknown_in(zone, now);
+            if self.unknown.get(zone) != Some(&n) {
+                self.unknown.insert(zone.clone(), n);
+                ctx.set_state(&ctx.device_id(&zone_id(zone)), "car_unknown", Value::Int(n));
+            }
+        }
+    }
 }
 
 /// The native ids of the cameras and zones seen so far.
@@ -969,6 +1112,7 @@ fn provide_media(
             std::sync::Arc::new(review::Camera {
                 api: std::sync::Arc::clone(api),
                 name: camera.to_owned(),
+                h264: converter(ctx, config, camera),
             }),
         );
         let seen = std::sync::Arc::new(review::Seen {

@@ -686,6 +686,7 @@ fn guarded_hub() -> HubOptions {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         },
         ..HubOptions::default()
     }
@@ -1045,6 +1046,141 @@ impl Driver for FakeGroup {
     }
 }
 
+/// A Zigbee2MQTT-like group (no room of its own) of a lamp in « Couloir »
+/// and a lamp put in no room; and one of the corridor lamp alone.
+struct MixedGroup;
+
+impl Driver for MixedGroup {
+    fn kind(&self) -> &'static str {
+        "fake"
+    }
+
+    fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let hall = ctx.device_id("hall");
+            let loose = ctx.device_id("loose");
+            for (id, room, members) in [
+                (hall.clone(), Some("Couloir"), Vec::new()),
+                (loose.clone(), None, Vec::new()),
+                (
+                    ctx.device_id("group"),
+                    None,
+                    vec![hall.clone(), loose.clone()],
+                ),
+                (ctx.device_id("corridor"), None, vec![hall.clone()]),
+            ] {
+                ctx.upsert_device(Device {
+                    id: id.clone(),
+                    instance: ctx.instance().clone(),
+                    native_name: id.to_string().into(),
+                    manufacturer: None,
+                    model: None,
+                    description: None,
+                    native_room: room.map(Into::into),
+                    members,
+                    points: vec![spec("state", Kind::Binary, true, Semantic::OnOff)],
+                });
+                ctx.set_state(&id, "state", Value::Bool(false));
+            }
+            ctx.ready();
+            while let Some(cmd) = ctx.next_command().await {
+                ctx.set_state(&cmd.device.id, &cmd.key, cmd.value.clone());
+                cmd.reply(Ok(()));
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A group reaching a lamp in no room is held as that lamp is
+/// (`protect_unassigned`), whatever the rooms of its other members (#413).
+#[tokio::test]
+async fn a_group_with_a_member_in_no_room_is_held_as_that_member() {
+    for protect in [true, false] {
+        let mut opts = guarded_hub();
+        opts.guard.protect_unassigned = protect;
+        let hub = Hub::new(opts).unwrap();
+        let cancel = CancellationToken::new();
+        spawn_driver(
+            &hub,
+            InstanceId::from("fake"),
+            Arc::new(MixedGroup),
+            cancel.clone(),
+        );
+        wait_running(&hub).await;
+        let held = |point: &str| {
+            hub.would_hold(
+                &PointId::from(point.to_owned()),
+                Some(&Value::Bool(true)),
+                Origin::Mcp,
+            )
+        };
+        assert_eq!(
+            hub.rooms_of(&"fake:group".into()),
+            vec!["Couloir".to_owned()]
+        );
+        assert!(hub.unassigned_member(&"fake:group".into()));
+        assert!(!hub.unassigned_member(&"fake:corridor".into()));
+        assert!(!hub.unassigned_member(&"fake:hall".into()), "no members");
+        assert_eq!(held("fake:hall/state"), None);
+        assert_eq!(held("fake:corridor/state"), None);
+        assert_eq!(held("fake:loose/state").is_some(), protect);
+        assert_eq!(
+            held("fake:group/state").is_some(),
+            protect,
+            "protect: {protect}"
+        );
+        assert_eq!(hub.protected_room(&"fake:group".into()).is_some(), protect);
+        // A person is obeyed.
+        assert_eq!(
+            hub.would_hold(
+                &PointId::from("fake:group/state".to_owned()),
+                Some(&Value::Bool(true)),
+                Origin::Ui
+            ),
+            None
+        );
+        cancel.cancel();
+    }
+}
+
+/// The code asked each time for a lamp's point is asked for the same point
+/// of a group that reaches it (#413).
+#[tokio::test]
+async fn the_code_each_time_of_a_member_holds_its_groups_too() {
+    let mut opts = guarded_hub();
+    opts.guard.code_each_time = vec![moli_runtime::guard::CodeEachTime {
+        point: "fake:hall/state".into(),
+        values: vec!["true".into()],
+    }];
+    let hub = Hub::new(opts).unwrap();
+    let cancel = CancellationToken::new();
+    spawn_driver(
+        &hub,
+        InstanceId::from("fake"),
+        Arc::new(MixedGroup),
+        cancel.clone(),
+    );
+    wait_running(&hub).await;
+    for device in ["fake:hall", "fake:corridor", "fake:group"] {
+        let point = PointId::from(format!("{device}/state"));
+        assert!(hub.wants_code(&point, Some(&Value::Bool(true))), "{device}");
+        assert!(
+            !hub.wants_code(&point, Some(&Value::Bool(false))),
+            "{device}"
+        );
+        assert!(hub.wants_code(&point, None), "{device}: a toggle");
+        assert!(
+            hub.would_hold(&point, Some(&Value::Bool(true)), Origin::Ui)
+                .is_some(),
+            "{device}"
+        );
+    }
+    let loose = PointId::from("fake:loose/state".to_owned());
+    assert!(!hub.wants_code(&loose, Some(&Value::Bool(true))));
+    cancel.cancel();
+}
+
 #[tokio::test]
 async fn unassigned_devices_are_protected_for_images_when_asked() {
     let plug = moli_core::DeviceId::from("fake:plug1");
@@ -1074,6 +1210,7 @@ async fn groups_are_guarded_by_their_members_rooms_and_lost_rooms_are_reported()
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         },
         ..HubOptions::default()
     })
@@ -1634,6 +1771,7 @@ fn quiet_all_day() -> HubOptions {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         },
         ..HubOptions::default()
     }
@@ -2498,4 +2636,18 @@ async fn a_copied_value_keeps_the_time_it_was_read_at() {
     assert_eq!(copied_events, 2);
     assert_eq!(own_events, 1);
     cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_mirror_commands_the_devices_it_is_told_to() {
+    let (hub, _cancel) = start_with(HubOptions {
+        mirror: true,
+        mirror_except: vec!["fake:plug1".into()],
+        ..HubOptions::default()
+    })
+    .await;
+    hub.command(&point("state"), Value::Bool(true), Origin::Ui, None)
+        .await
+        .unwrap();
+    assert_eq!(hub.state(&point("state")).unwrap().value, Value::Bool(true));
 }

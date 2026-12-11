@@ -7,6 +7,7 @@
   import RadiatorTile from '../ui/RadiatorTile.svelte';
   import WeekSchedule from '../ui/WeekSchedule.svelte';
   import ScheduleEditor from '../ui/ScheduleEditor.svelte';
+  import HouseCalendar from '../ui/HouseCalendar.svelte';
   import { isValve } from '../lib/capabilities.js';
   import { DAYS, scheduleSpec, writeDays } from '../lib/schedule.js';
   import { copyWeek } from '../lib/week.js';
@@ -91,6 +92,13 @@
 
   {#if !heaters.length && !rooms.length && !sources.length}
     <p class="muted">{t('maison.chauffage.aucun')}</p>
+  {/if}
+
+  {#if device('chauffage:maison')}
+    <!-- The house's own calendar: its modes and week, written as the engine
+    reads them. It stands on its own card, head of the page — every room
+    keeps its own week and its editor, whatever programme plays. -->
+    <HouseCalendar id="chauffage:maison" />
   {/if}
 
   {#if sources.length}

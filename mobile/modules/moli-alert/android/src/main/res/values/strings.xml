@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="moli_alert_channel">House alerts</string>
+  <string name="moli_alert_channel_about">The alarm went off: Moli opens by itself.</string>
+  <string name="moli_alert_open">Open Moli</string>
+  <string name="moli_alert_dismiss">Dismiss</string>
+</resources>

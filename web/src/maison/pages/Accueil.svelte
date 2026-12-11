@@ -23,6 +23,9 @@
   import { pageShown as pageOn } from '../lib/bricks.js';
   import FirstSteps from '../ui/FirstSteps.svelte';
   import AlarmCard from '../ui/AlarmCard.svelte';
+  import { listedApps, appName as tvAppName, nowPlaying, remotePlace } from '../lib/tv.js';
+  import { homeSlots, customCard } from '../lib/home-cards.js';
+  import CustomCard from '../ui/CustomCard.svelte';
 
   const cfg = $derived(home.config ?? {});
   const alarms = $derived(alarmDevices());
@@ -31,6 +34,10 @@
   const robots = $derived(Object.values(hub.devices).filter((d) => deviceKind(d) === 'vacuum' && !hidden(d.id)));
 
   const lights = $derived(cfg.favorites?.lights ?? []);
+  // Which cards, in what order (home.json `home`; without it, all of them).
+  // The house's own cards (`cards`): first in the grid, or where `home` puts them.
+  const cards = $derived(Array.isArray(cfg.cards) ? cfg.cards : []);
+  const slots = $derived(homeSlots(cfg.home, cards.map((c) => c.id)));
   const litCount = $derived(lights.filter((l) => [l.id, ...(l.also ?? [])].some((i) => isOn(i))).length);
 
   // Ambiances, room by room (the last room chosen is remembered here).
@@ -157,6 +164,21 @@
   const speaker = $derived(cfg.salon?.speaker);
   const tvOn = $derived(value(tv, 'power') === true);
   const playing = $derived(value(speaker, 'playing') === true);
+  // What the TV shows (Cast, or the app on screen), as on the Salon page.
+  const tvShows = $derived(
+    nowPlaying({
+      on: tvOn,
+      title: value(tv, 'media_title'),
+      castApp: value(tv, 'media_app'),
+      app: tvAppName(value(tv, 'app'), listedApps(value(tv, 'apps')), t),
+      paused: value(tv, 'media_state') === 'paused',
+    }),
+  );
+  // More than one TV: the card says which one it drives (the Salon page's).
+  const tvs = $derived(Object.values(hub.devices).filter((d) => deviceKind(d) === 'tv' && !hidden(d.id)).map((d) => d.id));
+  const tvPlace = $derived(remotePlace(tvs, tv, roomOf(device(tv)), device(tv)?.label?.name || device(tv)?.native_name));
+  const tvImage = $derived(tvOn ? value(tv, 'media_image') : null);
+  let tvImageFailed = $state(null);
   const aqi = $derived(value(out.air, 'aqi'));
   const aqiWord = $derived(
     aqi == null
@@ -284,97 +306,128 @@
     <AlarmCard id={a.id} />
   {/each}
 
-  <div class="grid">
-    <section class="card lights">
-      <div class="card-head">
-        <h2><Icon name="light" size={18} />{t('maison.accueil.lumieres')} <span class="count">{litCount ? t('maison.accueil.allumees', { count: litCount }) : t('maison.accueil.tout_eteint')}</span></h2>
-        <a class="more" href="#/pieces" aria-label={t('maison.accueil.toutes_pieces')}><Icon name="arrow-top-right" size={18} /></a>
-      </div>
-      <div class="tiles">
-        {#each lights as l (l.id)}
-          <LightTile id={l.id} name={l.name} icon={l.icon} also={l.also ?? []} />
-        {/each}
-      </div>
-      <ScenePicker />
-      {#if mood}
-        <div class="moods">
-          <div class="moods-head">
-            <span class="moods-title"><Icon name="palette" size={16} />{t('maison.accueil.ambiance')}</span>
-            <div class="rooms" role="group" aria-label={t('maison.accueil.piece')}>
-              {#each moodRooms as r (r.name)}
-                <button class:on={r.name === mood.name} onclick={() => pickRoom(r.name)} aria-pressed={r.name === mood.name}>{r.name}</button>
-              {/each}
-            </div>
-          </div>
-          <AmbiancePicker lights={mood.lamps} label={mood.name} />
+  <!-- The cards, in home.json's `home` order when it has one (lib/home-cards.js). -->
+  {#snippet card(name)}
+    {#if name === 'lights'}
+      <section class="card lights">
+        <div class="card-head">
+          <h2><Icon name="light" size={18} />{t('maison.accueil.lumieres')} <span class="count">{litCount ? t('maison.accueil.allumees', { count: litCount }) : t('maison.accueil.tout_eteint')}</span></h2>
+          <a class="more" href="#/pieces" aria-label={t('maison.accueil.toutes_pieces')}><Icon name="arrow-top-right" size={18} /></a>
         </div>
+        <div class="tiles">
+          {#each lights as l (l.id)}
+            <LightTile id={l.id} name={l.name} icon={l.icon} also={l.also ?? []} />
+          {/each}
+        </div>
+        <ScenePicker />
+        {#if mood}
+          <div class="moods">
+            <div class="moods-head">
+              <span class="moods-title"><Icon name="palette" size={16} />{t('maison.accueil.ambiance')}</span>
+              <div class="rooms" role="group" aria-label={t('maison.accueil.piece')}>
+                {#each moodRooms as r (r.name)}
+                  <button class:on={r.name === mood.name} onclick={() => pickRoom(r.name)} aria-pressed={r.name === mood.name}>{r.name}</button>
+                {/each}
+              </div>
+            </div>
+            <AmbiancePicker lights={mood.lamps} label={mood.name} />
+          </div>
+        {/if}
+      </section>
+    {:else if name === 'climate'}
+      {#if (cfg.favorites?.climate ?? []).length}
+        <section class="card climate">
+          <div class="card-head"><h2><Icon name="air-conditioner" size={18} />{t('maison.accueil.clim')}</h2></div>
+          <div class="clims">
+            {#each cfg.favorites?.climate ?? [] as c (c.id)}
+              {#if heatsOnly(device(c.id))}<ValveCard id={c.id} name={c.name} />{:else}<ClimateCard id={c.id} name={c.name} />{/if}
+            {/each}
+          </div>
+        </section>
       {/if}
-    </section>
+    {:else if name === 'robot'}
+      {#each robots as robot (robot.id)}
+        <div class="robot-slot"><VacuumCard id={robot.id} /></div>
+      {/each}
+    {:else if name === 'doorbell'}
+      {#if bell}
+        <section class="card doorbell">
+          <div class="card-head">
+            <h2><Icon name="bell" size={18} />{t('maison.accueil.devant_porte')}</h2>
+            <a class="more" href="#/cameras" aria-label={t('maison.accueil.toutes_cameras')}><Icon name="arrow-top-right" size={18} /></a>
+          </div>
+          {#if liveShown}
+            <div class="cam-live"><LiveVideo id={bell.id} onfail={() => (noLive = bell.id)} /></div>
+          {:else}
+            <CameraTile id={bell.id} name={bell.name} refresh={15} />
+          {/if}
+          <p class="muted small">{passage ? t('maison.accueil.dernier_passage', { when: relative(passage, home.now) }) : t('maison.accueil.personne')}</p>
+        </section>
+      {/if}
+    {:else if name === 'remote'}
+      {#if pageOn('salon', home.present, home.config)}<a class="card remote" href="#/salon">
+        <span class="tv-object" aria-hidden="true">
+          <span class="screen" class:lit={tvOn} class:paused={tvShows?.paused}>
+            {#if typeof tvImage === 'string' && tvImage && tvImageFailed !== tvImage}
+              <img src={tvImage} alt="" referrerpolicy="no-referrer" onerror={() => (tvImageFailed = tvImage)} />
+            {/if}
+          </span>
+          <span class="stand"></span>
+        </span>
+        <span class="remote-text">
+          <strong>{t('maison.accueil.telecommande')}{tvPlace ? ` · ${tvPlace}` : ''}</strong>
+          <span class="muted">{tvShows
+              ? `${tvShows.line}${tvShows.paused ? ` · ${t('maison.accueil.tele_pause')}` : ''}`
+              : tvOn
+                ? t('maison.accueil.tele_allumee')
+                : t('maison.accueil.tele_veille')}{playing ? ` · ${t('maison.accueil.son_joue')}` : ''}</span>
+        </span>
+        <span class="go"><Icon name="arrow-top-right" size={20} /></span>
+      </a>{/if}
+    {:else if customCard(name, cards)}
+      <div class="custom-slot"><CustomCard card={customCard(name, cards)} /></div>
+    {:else if name === 'outdoor'}
+      {#if pageOn('dehors', home.present, home.config)}<a class="card outside" href="#/dehors">
+        <div class="card-head"><h2><Icon name="flower-outline" size={18} />{t('maison.accueil.dehors')}</h2><span class="more" aria-hidden="true"><Icon name="arrow-top-right" size={18} /></span></div>
+        <div class="facts">
+          <div><small>{t('maison.accueil.air')}</small><b>{aqiWord}</b></div>
+          <div><small>UV</small><b class="num">{num(readOutside(value, 'uv_index', out.air), 0)}</b></div>
+          <div><small>{t('maison.accueil.humidite')}</small><b class="num">{readOutside(value, 'humidity', out.weather) != null ? `${num(readOutside(value, 'humidity', out.weather))} %` : '—'}</b></div>
+          {#if out.pool}
+            <div><small>{t('maison.accueil.piscine')}</small><b class="num">{value(out.pool, 'temperature') != null ? `${num(value(out.pool, 'temperature'), 1)}°` : '—'}</b></div>
+          {/if}
+        </div>
+      </a>{/if}
+    {/if}
+  {/snippet}
 
-    <div class="side">
+  {#snippet sideCard(name)}
+    {#if name === 'energy'}
       {#if pageOn('energie', home.present, home.config)}
         <EnergyCard />
         <EnergyFlow home />
       {/if}
+    {:else if name === 'charts'}
       {#each cfg.charts ?? [] as c, i (i)}
         <HistoryChart title={c.title} minutes={c.minutes ?? 60} points={c.points ?? []} />
       {/each}
+    {:else if name === 'routines'}
       <Routines />
-    </div>
+    {/if}
+  {/snippet}
 
-    {#if (cfg.favorites?.climate ?? []).length}
-      <section class="card climate">
-        <div class="card-head"><h2><Icon name="air-conditioner" size={18} />{t('maison.accueil.clim')}</h2></div>
-        <div class="clims">
-          {#each cfg.favorites?.climate ?? [] as c (c.id)}
-            {#if heatsOnly(device(c.id))}<ValveCard id={c.id} name={c.name} />{:else}<ClimateCard id={c.id} name={c.name} />{/if}
+  <div class="grid">
+    {#each slots as slot (typeof slot === 'string' ? slot : 'side')}
+      {#if typeof slot === 'string'}
+        {@render card(slot)}
+      {:else}
+        <div class="side">
+          {#each slot.side as name (name)}
+            {@render sideCard(name)}
           {/each}
         </div>
-      </section>
-    {/if}
-
-    {#each robots as robot (robot.id)}
-      <div class="robot-slot"><VacuumCard id={robot.id} /></div>
+      {/if}
     {/each}
-
-    {#if bell}
-      <section class="card doorbell">
-        <div class="card-head">
-          <h2><Icon name="bell" size={18} />{t('maison.accueil.devant_porte')}</h2>
-          <a class="more" href="#/cameras" aria-label={t('maison.accueil.toutes_cameras')}><Icon name="arrow-top-right" size={18} /></a>
-        </div>
-        {#if liveShown}
-          <div class="cam-live"><LiveVideo id={bell.id} onfail={() => (noLive = bell.id)} /></div>
-        {:else}
-          <CameraTile id={bell.id} name={bell.name} refresh={15} />
-        {/if}
-        <p class="muted small">{passage ? t('maison.accueil.dernier_passage', { when: relative(passage, home.now) }) : t('maison.accueil.personne')}</p>
-      </section>
-    {/if}
-
-    {#if pageOn('salon', home.present, home.config)}<a class="card remote" href="#/salon">
-      <span class="tv-object" aria-hidden="true">
-        <span class="screen" class:lit={tvOn}></span>
-        <span class="stand"></span>
-      </span>
-      <span class="remote-text">
-        <strong>{t('maison.accueil.telecommande')}</strong>
-        <span class="muted">{tvOn ? t('maison.accueil.tele_allumee') : t('maison.accueil.tele_veille')}{playing ? ` · ${t('maison.accueil.son_joue')}` : ''}</span>
-      </span>
-      <span class="go"><Icon name="arrow-top-right" size={20} /></span>
-    </a>{/if}
-
-    {#if pageOn('dehors', home.present, home.config)}<a class="card outside" href="#/dehors">
-      <div class="card-head"><h2><Icon name="flower-outline" size={18} />{t('maison.accueil.dehors')}</h2><span class="more" aria-hidden="true"><Icon name="arrow-top-right" size={18} /></span></div>
-      <div class="facts">
-        <div><small>{t('maison.accueil.air')}</small><b>{aqiWord}</b></div>
-        <div><small>UV</small><b class="num">{num(readOutside(value, 'uv_index', out.air), 0)}</b></div>
-        <div><small>{t('maison.accueil.humidite')}</small><b class="num">{readOutside(value, 'humidity', out.weather) != null ? `${num(readOutside(value, 'humidity', out.weather))} %` : '—'}</b></div>
-        {#if out.pool}
-          <div><small>{t('maison.accueil.piscine')}</small><b class="num">{value(out.pool, 'temperature') != null ? `${num(value(out.pool, 'temperature'), 1)}°` : '—'}</b></div>
-        {/if}
-      </div>
-    </a>{/if}
   </div>
   <!-- In the Moli app: its version, and Play's update when one waits. -->
   <AppVersion />
@@ -533,6 +586,11 @@
     grid-column: span 4;
   }
 
+  .custom-slot {
+    grid-column: span 4;
+    display: grid;
+  }
+
   .moods {
     grid-template-columns: minmax(0, 1fr);
     margin-top: 18px;
@@ -631,12 +689,29 @@
   }
 
   .screen {
+    display: block;
+    overflow: hidden;
     width: 96px;
     height: 56px;
     border-radius: 8px;
     background: #171c28;
     box-shadow: inset 0 0 0 3px #2a3142;
     transition: background 0.4s;
+  }
+
+  /* What plays, inside the frame (the gradient shows when there is no image). */
+  .screen img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 3px solid #2a3142;
+    border-radius: 8px;
+    object-fit: cover;
+    transition: opacity 0.4s;
+  }
+
+  .screen.paused img {
+    opacity: 0.55;
   }
 
   .screen.lit {
@@ -737,7 +812,8 @@
     }
 
     .remote,
-    .outside {
+    .outside,
+    .custom-slot {
       grid-column: span 6;
     }
   }

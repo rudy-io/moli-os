@@ -751,6 +751,8 @@ pub(crate) async fn home(
             Err(_) => serde_json::Map::new(),
         },
     };
+    // A card name the dashboard does not know is left out: said in the log.
+    crate::home_layout::log_once(&serde_json::Value::Object(layout.clone()));
     // The house's position is not the dashboard's business (a guest reads this too).
     layout.remove("location");
 
@@ -762,10 +764,13 @@ pub(crate) async fn home(
         None => None,
     };
     // A guest learns no room beyond the devices it sees.
-    let devices = match caller.person.as_ref().filter(|p| p.is_guest()) {
+    let guest = caller.person.as_ref().filter(|p| p.is_guest());
+    let devices = match guest {
         Some(guest) => guest.guest_view(&hub).0.devices,
         None => hub.snapshot().devices,
     };
+    // The house's own cards: bounded, and only what this caller sees.
+    crate::home_layout::cards(&mut layout, &devices, guest.is_some());
     let rooms: Vec<&str> = devices
         .iter()
         .filter_map(|d| d.label.room.as_deref().or(d.device.native_room.as_deref()))

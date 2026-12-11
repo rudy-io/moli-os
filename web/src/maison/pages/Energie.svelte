@@ -1,8 +1,8 @@
 <script>
   import { onMount } from 'svelte';
   import { home, hub, value, isOn, nameOf, deviceKind, doorOpen, act } from '../lib/home.svelte.js';
-  import { isValve } from '../lib/capabilities.js';
-  import { energy, useEnergy, euros, kwh, watts, power, liveLook, billOf } from '../lib/energy-live.svelte.js';
+  import { isValve, voltagePoint } from '../lib/capabilities.js';
+  import { energy, useEnergy, euros, kwh, watts, power, volts, liveLook, billOf } from '../lib/energy-live.svelte.js';
   import { offPeak, nextChange, clockText, minutesText, windowText, baseload, prices, advise } from '../lib/energy-advice.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
   import Icon from '../ui/Icon.svelte';
@@ -65,6 +65,29 @@
   const meterNow = $derived(s?.live ? livePower(s.live.point, s.live.value) : null);
   const look = $derived(liveLook(meterNow, s?.live?.warn));
 
+  // The phase-1 voltage of the live meter's device (semantic `voltage`:
+  // Linky's `voltage_1`, a teleinfo profile's `tension`): what the « En ce moment »
+  // line says, where the plan reference used to be — under load, the volts the
+  // house actually gets say more than the amps it is allowed to ask for.
+  const liveVoltage = $derived.by(() => {
+    const point = s?.live?.point;
+    if (!point) return null;
+    const i = point.indexOf('/');
+    if (i < 0) return null;
+    const device = hub.devices[point.slice(0, i)];
+    const key = voltagePoint(device)?.key;
+    const v = key != null ? device?.state?.[key]?.value : null;
+    return typeof v === 'number' ? v : null;
+  });
+
+  // What the line under the big figure says: the volts measured, or, for a
+  // meter that reports none, the plan it is billed on.
+  const planWord = $derived(
+    liveVoltage != null
+      ? t('energie.now.tension', { value: volts(liveVoltage) })
+      : t('energie.now.plan', { plan: power(s?.live?.max, s?.live?.unit) }),
+  );
+
   // Appliances measured at their plug: shown inside their circuit, or
   // inside what no circuit explains (never added on top).
   const appliances = $derived((s?.meters ?? []).filter((m) => m.role === 'appliance'));
@@ -73,6 +96,9 @@
   const lights = $derived(appliances.filter((a) => a.estimated && !a.within));
   const inside = (row) =>
     row === '__lights' ? lights : appliances.filter((a) => (a.within ?? '__rest') === row && !(a.estimated && !a.within));
+  // Measured appliances outside any circuit: inside « le reste » when the
+  // house's total tells it, a line of their own when nothing does.
+  const alone = $derived(appliances.filter((a) => !a.within && !a.estimated));
 
   // Who draws power right now: each circuit, then what none explains.
   const draws = $derived.by(() => {
@@ -85,6 +111,8 @@
     if (now != null) {
       const rest = Math.max(0, now - list.reduce((t, c) => t + c.w, 0));
       list.push({ id: '__rest', name: t('energie.reste'), w: rest, rest: true });
+    } else {
+      for (const a of alone) list.push({ id: a.id, name: a.name, w: Math.max(0, livePower(a.power, a.power_w) ?? 0) });
     }
     return list
       .filter((c) => c.w >= 1)
@@ -142,6 +170,8 @@
         cost: r.cost != null ? Math.max(0, r.cost - (litCost ?? 0)) : null,
         rest: true,
       });
+    } else {
+      for (const a of alone) list.push({ id: a.id, name: a.name, ...(period.meters[a.id] ?? { kwh: 0 }) });
     }
     return list
       .filter((p) => p.kwh > 0.01)
@@ -301,11 +331,11 @@
         <span class="eyebrow">{t('energie.now.titre')}</span>
         {#if s.live}
           <strong class="big num">{power(meterNow, s.live.unit)}</strong>
-          <div class="meter" title={t('energie.abonnement', { power: power(s.live.max, s.live.unit) })}>
+          <div class="meter">
             <i style:width="{Math.min(100, ((meterNow ?? 0) / s.live.max) * 100)}%"></i>
             <b style:left="{(s.live.warn / s.live.max) * 100}%"></b>
           </div>
-          <span class="muted small">{t(now != null ? 'energie.now.detail_fine' : 'energie.now.detail', { level: look.word, plan: power(s.live.max, s.live.unit), fine: watts(now) })}</span>
+          <span class="muted small">{t(now != null ? 'energie.now.detail_fine' : 'energie.now.detail', { level: look.word, detail: planWord, fine: watts(now) })}</span>
         {:else}
           <strong class="big num">{watts(now)}</strong>
         {/if}

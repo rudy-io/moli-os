@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isAlarm, setupOf, sensorActive, blocking, toneOf, secondsLeft, delay, journal } from './alarm.js';
+import { isAlarm, setupOf, sensorActive, blocking, toneOf, secondsLeft, delay, journal, goingsOff } from './alarm.js';
 
 const device = {
   manufacturer: 'Moli',
@@ -134,4 +134,18 @@ test('a draft that changes nothing is told apart, `immediate: false` or not', ()
   draft.sensors[0].immediate = false;
   draft.modes.night.exit = 30;
   assert.ok(!unchanged(draft, setup));
+});
+
+test('goingsOff counts each passage to triggered, not the same value read again', () => {
+  const count = goingsOff();
+  assert.equal(count('armed'), 0);
+  assert.equal(count('triggered'), 1);
+  // Read again, then a reconnection: the same going-off.
+  assert.equal(count('triggered'), 1);
+  assert.equal(count(null), 1);
+  assert.equal(count('triggered'), 1);
+  assert.equal(count('disarmed'), 1);
+  assert.equal(count('triggered'), 2);
+  // Already going off when the page opens: it counts.
+  assert.equal(goingsOff()('triggered'), 1);
 });

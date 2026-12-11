@@ -225,7 +225,10 @@ impl PersonRef {
             return false;
         }
         let rooms = hub.rooms_of(device);
-        !rooms.is_empty() && rooms.iter().all(|r| self.rooms.contains(r))
+        // A group with a member in no room reaches beyond the guest's rooms.
+        !rooms.is_empty()
+            && rooms.iter().all(|r| self.rooms.contains(r))
+            && !hub.unassigned_member(device)
     }
 }
 

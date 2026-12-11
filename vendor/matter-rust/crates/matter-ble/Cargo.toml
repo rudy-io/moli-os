@@ -1,0 +1,23 @@
+[package]
+name = "matter-ble"
+version = "0.3.4"
+description = "Matter BLE commissioning transport: BTP (Bluetooth Transport Protocol) sans-IO engine"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords = ["matter", "ble", "btp", "commissioning", "iot"]
+categories = ["network-programming", "embedded"]
+readme = "README.md"
+
+[lints]
+workspace = true
+
+# Moli keeps only the sans-IO BTP core (advert, handshake, session). The
+# upstream `central` feature (btleplug, libdbus on Linux) is not vendored: the
+# GATT link is relayed by the phone or browser that shows Moli's interface.
+
+[dependencies]
+thiserror = { workspace = true }

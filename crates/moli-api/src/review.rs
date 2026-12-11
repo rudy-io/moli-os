@@ -142,6 +142,9 @@ pub(crate) struct Stretch {
     end: f64,
     /// Set: the clip is saved under this name rather than played.
     download: Option<String>,
+    /// `true`: the browser cannot play H.265 (converted where possible).
+    #[serde(default)]
+    h264: bool,
 }
 
 /// A name to save a clip under: letters, digits, `-`, `_` and `.`, ending
@@ -169,6 +172,7 @@ pub(crate) async fn recording(
     let media = ReviewMedia::Recording {
         start: stretch.start,
         end: stretch.end,
+        h264: stretch.h264,
     };
     let mut response = stream(&hub, &humans, &caller, &headers, &id, media).await;
     if response.status().is_success()

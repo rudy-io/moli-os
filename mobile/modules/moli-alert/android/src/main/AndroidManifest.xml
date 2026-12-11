@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Alerts from the house that open Moli by themselves (modules/moli-alert):
+     the alarm went off. Like an incoming call: full screen when the phone is
+     locked or asleep, a banner on top when it is in use. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+  <application>
+    <!-- Before expo-notifications' own (priority -1): it gets every push, and
+         passes on all that are not alerts. -->
+    <service
+      android:name="expo.modules.molialert.AlertMessagingService"
+      android:exported="false">
+      <intent-filter android:priority="10">
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+
+    <!-- What the alert opens: over the lock screen, the screen switched on. -->
+    <activity
+      android:name="expo.modules.molialert.AlertActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:launchMode="singleInstance"
+      android:taskAffinity=""
+      android:showWhenLocked="true"
+      android:turnScreenOn="true"
+      android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+  </application>
+</manifest>

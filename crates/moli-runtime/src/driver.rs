@@ -47,6 +47,9 @@ pub struct CommandRequest {
     pub value: Value,
     /// Who gave the order (a person, an automation, an agent…).
     pub origin: Origin,
+    /// An image beside the value ([`crate::Hub::command_with_image`]): a
+    /// driver that sends messages may join it; any other ignores it.
+    pub attachment: Option<Arc<crate::media::Image>>,
     /// When the hub stopped waiting: an order past it must never run (a
     /// lamp switched on hours after « failed » is worse than a refusal).
     pub deadline: Instant,
@@ -286,6 +289,13 @@ impl DriverCtx {
         }
     }
 
+    /// Declares that this driver pairs new devices on a person's request
+    /// ([`crate::pairing`]). The hub holds it weakly: keep `pairing` alive for
+    /// as long as the driver runs; it disappears when the driver stops.
+    pub fn provide_pairing(&self, pairing: &Arc<dyn crate::pairing::Pairing>) {
+        self.hub.provide_pairing(self.instance(), pairing);
+    }
+
     /// Declares that `device` (one of ours) has a past to review (events,
     /// recordings, zones), from its NVR.
     pub fn provide_review(&self, device: &DeviceId, source: Arc<dyn crate::media::ReviewSource>) {
@@ -340,6 +350,16 @@ impl DriverCtx {
         self.hub
             .record_address(&self.instance, device, from, &address.host);
         self.remember_address(address).await;
+    }
+
+    /// The house's quiet hours over one of this instance's devices now
+    /// (`22:00 → 07:00`), `None` outside them.
+    #[must_use]
+    pub fn quiet_hours_now(&self, device: &DeviceId) -> Option<String> {
+        if !self.owns(device) {
+            return None;
+        }
+        self.hub.quiet_hours_now(device)
     }
 
     /// The current value of one of this instance's points (restored from
@@ -511,6 +531,7 @@ mod cancellation_tests {
             }),
             key: "on".into(),
             value: Value::Bool(true),
+            attachment: None,
             origin: Origin::Ui,
             deadline: Instant::now() + std::time::Duration::from_secs(60),
             reply,

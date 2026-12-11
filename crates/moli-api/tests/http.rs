@@ -1215,6 +1215,136 @@ async fn a_guest_reads_and_commands_its_rooms_only() {
     let _ = std::fs::remove_dir_all(&store_dir);
 }
 
+/// Groups (`grp:`): one of the guest room's lamp and a lamp in no room,
+/// and one of the guest room's lamp alone.
+struct GuestGroups;
+
+impl Driver for GuestGroups {
+    fn kind(&self) -> &'static str {
+        "fake"
+    }
+
+    fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let loose = ctx.device_id("loose");
+            let lamp = moli_core::DeviceId::from("fake:lamp");
+            for (id, members) in [
+                (loose.clone(), Vec::new()),
+                (ctx.device_id("mixed"), vec![lamp.clone(), loose.clone()]),
+                (ctx.device_id("room"), vec![lamp.clone()]),
+            ] {
+                ctx.upsert_device(Device {
+                    id: id.clone(),
+                    instance: ctx.instance().clone(),
+                    native_name: id.to_string().into(),
+                    manufacturer: None,
+                    model: None,
+                    description: None,
+                    native_room: None,
+                    members,
+                    points: vec![PointSpec {
+                        key: "state".into(),
+                        label: "State".into(),
+                        kind: Kind::Binary,
+                        access: Access {
+                            read: true,
+                            write: true,
+                        },
+                        unit: None,
+                        semantic: Semantic::OnOff,
+                    }],
+                });
+                ctx.set_state(&id, "state", Value::Bool(false));
+            }
+            ctx.ready();
+            while let Some(cmd) = ctx.next_command().await {
+                ctx.set_state(&cmd.device.id, &cmd.key, cmd.value.clone());
+                cmd.reply(Ok(()));
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A guest commands a group of its room's lamps, never one that also
+/// reaches a lamp in no room (#413).
+#[tokio::test]
+async fn a_guest_never_reaches_beyond_its_rooms_through_a_group() {
+    let house = guest_house("guest-groups", |_| {}).await;
+    let cancel = CancellationToken::new();
+    let _task = spawn_driver(
+        &house.hub,
+        InstanceId::from("grp"),
+        Arc::new(GuestGroups),
+        cancel.clone(),
+    );
+    for _ in 0..200 {
+        if house.hub.stats().drivers_running == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (addr, guest) = (&house.addr, &house.guest);
+    let (status, body) = request_with(addr, "GET", "/api/devices", None, guest).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        device_ids(&serde_json::from_str(&body).unwrap()),
+        ["fake:lamp", "grp:room"]
+    );
+    for (point, expected) in [("grp:room/state", 200), ("grp:mixed/state", 403)] {
+        let order = json!({ "point": point, "value": true });
+        let (status, body) = request_with(addr, "POST", "/api/command", Some(&order), guest).await;
+        assert_eq!(status, expected, "{point}: {body}");
+    }
+    assert_eq!(
+        house.hub.state(&"grp:loose/state".into()).unwrap().value,
+        Value::Bool(false)
+    );
+    cancel.cancel();
+    let _ = std::fs::remove_dir_all(&house.dir);
+}
+
+/// The house's own cards (home.json `cards`, #343): served bounded, and to
+/// a guest without what it does not see, never naming it.
+#[tokio::test]
+async fn a_guest_sees_a_house_card_without_what_it_cannot_see() {
+    let house = guest_house("guest-cards", |_| {}).await;
+    let card = json!({ "cards": [{
+        "id": "entree", "title": "Entrée", "icon": "gate",
+        "rows": [
+            [{ "point": "fake:lamp/state", "name": "Lampe invité" },
+             { "point": "salon:lamp/state", "name": "Lampe du salon" }],
+            [{ "device": "parti:1", "name": "Disparu" }]
+        ]
+    }]});
+    std::fs::write(house.dir.join("home.json"), card.to_string()).unwrap();
+    let (status, body) = request_with(&house.addr, "GET", "/api/home", None, &house.guest).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Lampe invité"), "{body}");
+    assert!(
+        !body.contains("Lampe du salon"),
+        "a room the guest has not: not named"
+    );
+    assert!(
+        !body.contains("Disparu"),
+        "lost or hidden: the guest cannot tell"
+    );
+    let (status, body) = request_with(&house.addr, "GET", "/api/home", None, &house.pin).await;
+    assert_eq!(status, 200, "{body}");
+    let home: Json = serde_json::from_str(&body).unwrap();
+    let rows = &home["cards"][0]["rows"];
+    assert_eq!(
+        rows[0].as_array().unwrap().len(),
+        2,
+        "the house sees it all"
+    );
+    assert_eq!(rows[1][0]["missing"], true, "a lost device: unavailable");
+    for (cancel, _) in &house.drivers {
+        cancel.cancel();
+    }
+    let _ = std::fs::remove_dir_all(&house.dir);
+}
+
 /// A live stream kept open: the connection, and what was read of it.
 struct Live {
     stream: tokio::net::TcpStream,

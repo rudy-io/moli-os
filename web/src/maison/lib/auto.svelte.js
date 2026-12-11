@@ -245,7 +245,8 @@ export function nodeText(node) {
       const where = (node.channels ?? [])
         .map((c) => (c === 'telephone' && node.open_app ? t('automatismes.texte.canal.telephone_ouvert') : t(`automatismes.texte.canal.${SPOKEN_CHANNELS.includes(c) ? c : 'maison'}`)))
         .join(' + ');
-      return t('automatismes.texte.notifier', { canaux: where, message: node.message || '…' });
+      const said = t('automatismes.texte.notifier', { canaux: where, message: node.message || '…' });
+      return node.image ? t('automatismes.texte.avec_image', { texte: said, camera: nameOf(node.image) }) : said;
     }
     case 'write':
       return node.prompt || '…';
