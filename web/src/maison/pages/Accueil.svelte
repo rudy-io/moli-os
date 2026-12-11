@@ -27,6 +27,7 @@
   import { listedApps, appName as tvAppName, nowPlaying, remotePlace } from '../lib/tv.js';
   import { customCard } from '../lib/home-cards.js';
   import CustomCard from '../ui/CustomCard.svelte';
+  import { calendarPresent, reminder, reminderText } from '../lib/calendars.js';
 
   const cfg = $derived(home.config ?? {});
   const out = $derived(cfg.outdoor ?? {});
@@ -301,6 +302,23 @@
       noLive !== bell.id,
   );
 
+  // The next holiday or quiet day (#375), from the calendars: read on
+  // arrival, then every hour (a guest does not read them: no line).
+  let ahead = $state(null);
+  const withCalendar = $derived(calendarPresent(hub.drivers));
+  $effect(() => {
+    if (!withCalendar) return;
+    const load = () =>
+      fetch('/api/calendars')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => (ahead = data))
+        .catch(() => {});
+    load();
+    const timer = setInterval(load, 3_600_000);
+    return () => clearInterval(timer);
+  });
+  const coming = $derived(withCalendar ? reminder(ahead, cfg.reminders) : null);
+
   // The last real passage at the door (the history knows; the live value
   // is refreshed every few seconds whatever happens).
   let passage = $state(null);
@@ -359,6 +377,9 @@
     {:else}
       <span class="chip good"><Icon name="leaf" size={16} />{t('maison.accueil.calme')}</span>
     {/each}
+    {#if coming}
+      <span class="chip reminder"><Icon name="calendar" size={16} />{reminderText(coming, t, locale())}</span>
+    {/if}
   </section>
 
   <FirstSteps />

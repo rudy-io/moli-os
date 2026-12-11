@@ -432,6 +432,15 @@ calendrier (légende en tête), « jour calme » sur un événement d'un calendr
 férié, « en cours » sur ce qui a commencé et n'est pas fini. Un calendrier illisible est dit
 avec sa raison. Lecture seule : ajouter un événement passe encore par le fichier `.ics`.
 
+**Le rappel de l'Accueil** (#375) : une pastille discrète après celles du moment (« Vacances de
+Noël dans 8 jours », « Demain : Noël (férié) », « Vacances de Noël, jusqu'au 3 janv. »,
+« Aujourd'hui : … ») pour le prochain événement qui a commencé ou arrive dans les **21 jours**
+(`reminder`, `reminderText`, `lib/calendars.js`). Par défaut, les jours fériés et les
+événements des calendriers `quiet` ; `home.json` › `reminders` choisit autrement :
+`["Vacances scolaires", "holidays"]` (les calendriers par leur nom, `holidays` pour les
+fériés), ou `false` pour aucun rappel. Lu à l'arrivée puis toutes les heures ; un invité ne
+lit pas les calendriers, il n'a pas de rappel.
+
 ## Programmations TaHoma en lecture seule
 
 La page TaHoma (`#/somfy`), accessible depuis Système, présente les jours, horaires et actions du catalogue
