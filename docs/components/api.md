@@ -902,9 +902,11 @@ Canal de 256 messages ; un abonné en retard **perd silencieusement** les messag
 `crates/moli-api/src/mcp.rs`). Deux routes, un même serveur :
 
 - **`/mcp`** : tous les outils (moins ceux que la maison coupe, voir plus bas).
-- **`/mcp/readonly`** : les lectures seulement. `send_command`, `set_label`,
-  `save_automation_draft`, `approve_automation`, `decide_request` et les écritures du Cellier
-  n'y sont **ni listés ni appelables** : le serveur répond
+- **`/mcp/readonly`** : les outils de portée `lire` seulement (« Portées des outils »,
+  plus bas). Tous les autres
+  (`send_command`, `apply_ambiance`, `set_label`, `rename_room`, `save_automation_draft`,
+  `approve_automation`, `decide_request`, les écritures du Cellier) n'y sont **ni listés ni
+  appelables** : le serveur répond
   `tool not found` (erreur JSON-RPC), quoi que fasse le client. Pour un agent branché pour
   regarder. Mêmes gardes que `/mcp` (foyer, pas de distant, limiteur `mcp`).
 - **Outils coupés par la maison** : `[mcp] disabled_tools = ["camera_snapshot"]` dans
@@ -943,13 +945,14 @@ le serveur et pas seulement par la bonne volonté du client. `/mcp` seulement po
 doit agir.
 
 **Annotations** (MCP `ToolAnnotations`, dans `tools/list`) : `readOnlyHint: true` sur les
-11 lectures ; `readOnlyHint: false, destructiveHint: false` sur `set_label` et
-`save_automation_draft` (un nom se remet, un brouillon n'agit pas) ; `readOnlyHint: false,
+outils de portée `lire`, et sur eux seuls (un test le vérifie) ; `readOnlyHint: false,
+destructiveHint: false` sur `set_label`, `rename_room`, `apply_ambiance` et
+`save_automation_draft` (un nom se remet, une lumière se rallume, un brouillon n'agit pas) ; `readOnlyHint: false,
 destructiveHint: true, openWorldHint: true` sur `send_command` (il agit sur le monde
 physique). Elles aident le client à décider quand demander confirmation ; **elles ne
 gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1.5).
 
-### 4.2 Les 26 outils
+### 4.2 Les 30 outils
 
 | Outil | Paramètres | Renvoie | Notes |
 |---|---|---|---|
@@ -959,6 +962,10 @@ gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1
 | `camera_snapshot` | `device_id` (`device` accepté) | bloc image (base64, type MIME de la caméra) | `unknown device` ; **refusé** pour une pièce protégée : `protected room « … »: images are for humans in the dashboard only` ; délai 20 s |
 | `send_command` | `point`, `value` (booléen, nombre ou texte d'énumération ; objet/tableau → texte JSON), `actor?` (nom de l'agent, journalisé) | `{ok:true, point}` ; retenu : `{ok:false, status:"awaiting_human_approval", request:<id>, reason, message:"Not executed. A human must approve this request from the Moli OS dashboard (it expires in 10 minutes). Do not retry; tell the user."}` | l'ordre retenu n'est **pas** une erreur : l'agent doit relayer, pas réessayer. Erreurs : `unknown point`, `point is read-only`, `invalid value: …`, `driver …` |
 | `set_label` | `device_id` (`device` accepté), `name?`, `room?` (`""` efface), `actor?` | `{ok:true, device, label}` | changer la pièce d'un appareil gardé est refusé (`seul un humain peut changer la pièce de cet appareil (…)`) |
+| `list_rooms` | aucun | `{rooms:[{name, protected, quiet_hours, devices:[{id, name}]}], unassigned:[{id, name}], unassigned_protected}` | pièce de l'étiquette, sinon native, comme `list_devices` ; noms comparés sans casse ni accents ; `protected` : la garde retient tout ordre d'agent dans cette pièce ; `quiet_hours` : heures calmes propres à la pièce |
+| `rename_room` | `from`, `to`, `actor?` | `{room, moved:[id], refused:[{device, reason}]}` | chaque appareil de la pièce reçoit la nouvelle pièce comme par `set_label` : un appareil d'une pièce protégée, d'une pièce à heures calmes propres ou sans pièce (avec `protect_unassigned`) n'est **pas** déplacé (`refused`) ; `to` vide refusé ; pièce sans appareil : `no device in room …` ; refusé en maison démo |
+| `list_ambiances` | aucun | `{ambiances:[{id, name, icon, colors, white, brightness, effect?}]}` | les ambiances intégrées, nom dans la langue de la maison |
+| `apply_ambiance` | `lights?` (ids, un groupe vaut ses membres) **ou** `room?` ; `ambiance?` **ou** `color?` (`#rrggbb`) **ou** `white?` (1500 à 10000 K) ; `actor?` | le rapport `{done, held:[{device, point, approval, reason}], failed, skipped}` ; avec des lampes retenues, `status:"awaiting_human_approval"` et un `message` | comme `POST /api/ambiance` : 1 à 32 lumières, chaque ordre passe par la garde (origine `mcp`), une prise ou une télé est `skipped` ; `lights` et `room` ensemble refusés |
 | `get_journal` | `limit?` (défaut 20) | `[JournalEntry]`, plus récent d'abord | |
 | `history` | `point`, `hours?` (défaut 24, borné 1 min → 20 ans) | `{point, from, to, changes, value_before_window, stats:{min, max, avg}\|null, first, last, series (≤ 60 points, brut ou seaux), truncated}` | moyenne pondérée (seaux pesés par leur nombre d'échantillons, valeur d'avant la fenêtre incluse) ; `history is disabled on this instance` |
 | `energy` | `step?` (`hour`/`day`/`month`), `count?` (défaut 24 / 30 / 12) | sans `step` : `Summary` ; avec : `Report` | jours et mois en heure locale ; `no energy meters are configured on this instance` |
@@ -990,6 +997,22 @@ bord et répond à tout appelant du foyer sur le réseau de la maison (ni aux in
 démo) ; aucune garde ne distingue un humain d'un programme qui l'appellerait. Choisir une option
 (`pantry_choose_option`, ou la route REST `…/choose`) confirme les fiches qu'elle utilise. Le
 skill `cellier` interdit à l'agent l'API REST du Cellier.
+
+### Portées des outils
+
+Chaque outil a une portée, dans la table `SCOPES` de `mcp.rs` (un outil sans portée fait
+échouer un test) : `lire` (rien ne change), `piloter` (ordres et gestes du quotidien, sous la
+garde), `configurer` (noms, pièces, brouillons), et « maison seulement » pour
+`approve_automation` et `decide_request`. Aujourd'hui elles décident de ce que garde
+`/mcp/readonly` ; elles serviront aux accords du connecteur distant
+([conception](../superpowers/specs/2026-12-11-connecteur-distant-design.md), étape C2).
+
+| Portée | Outils |
+|---|---|
+| `lire` | `system_status`, `list_devices`, `get_device`, `camera_snapshot`, `get_journal`, `history`, `energy`, `list_automations`, `get_automation`, `test_automation`, `history_sql`, `list_rooms`, `list_ambiances`, `pantry_overview`, `pantry_purchases` |
+| `piloter` | `send_command`, `apply_ambiance`, `pantry_add_item`, `pantry_remove_item`, `pantry_record_prices`, `pantry_propose_basket`, `pantry_choose_option`, `pantry_set_basket_status`, `pantry_record_purchases` |
+| `configurer` | `set_label`, `rename_room`, `save_automation_draft`, `pantry_save_product` |
+| maison seulement | `approve_automation`, `decide_request` |
 
 ### 4.3 Règles de `history_sql`
 

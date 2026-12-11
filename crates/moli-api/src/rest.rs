@@ -144,7 +144,7 @@ pub(crate) async fn ambiances() -> Response {
 }
 
 /// Most lights one gesture reaches (a whole floor is fine).
-const MAX_AMBIANCE_LIGHTS: usize = 32;
+pub(crate) const MAX_AMBIANCE_LIGHTS: usize = 32;
 
 #[derive(Deserialize)]
 pub(crate) struct AmbianceBody {
@@ -163,6 +163,27 @@ pub(crate) struct AmbianceBody {
     actor: Option<String>,
 }
 
+/// The look asked for: one of an ambiance id, a colour or a white. Shared
+/// with MCP's `apply_ambiance`.
+pub(crate) fn look<'a>(
+    ambiance: Option<&str>,
+    color: Option<&'a str>,
+    white: Option<u32>,
+) -> Result<moli_ambiance::Look<'a>, (StatusCode, &'static str)> {
+    match (ambiance, color, white) {
+        (Some(id), None, None) => moli_ambiance::find(id)
+            .map(moli_ambiance::Look::Ambiance)
+            .ok_or((StatusCode::NOT_FOUND, "unknown ambiance")),
+        (None, Some(hex), None) if moli_core::color::hex_to_xy(hex).is_some() => {
+            Ok(moli_ambiance::Look::Color(hex))
+        }
+        (None, Some(_), None) => Err((StatusCode::BAD_REQUEST, "color: #rrggbb")),
+        (None, None, Some(k)) if (1500..=10_000).contains(&k) => Ok(moli_ambiance::Look::White(k)),
+        (None, None, Some(_)) => Err((StatusCode::BAD_REQUEST, "white: 1500 to 10000 K")),
+        _ => Err((StatusCode::BAD_REQUEST, "one of ambiance, color or white")),
+    }
+}
+
 /// A look for several lights at once: each order goes through the guard.
 pub(crate) async fn ambiance(
     State(hub): State<Hub>,
@@ -177,22 +198,9 @@ pub(crate) async fn ambiance(
             &format!("between 1 and {MAX_AMBIANCE_LIGHTS} lights"),
         );
     }
-    let look = match (&body.ambiance, &body.color, body.white) {
-        (Some(id), None, None) => match moli_ambiance::find(id) {
-            Some(a) => moli_ambiance::Look::Ambiance(a),
-            None => return error(StatusCode::NOT_FOUND, "unknown ambiance"),
-        },
-        (None, Some(hex), None) if moli_core::color::hex_to_xy(hex).is_some() => {
-            moli_ambiance::Look::Color(hex)
-        }
-        (None, Some(_), None) => return error(StatusCode::BAD_REQUEST, "color: #rrggbb"),
-        (None, None, Some(k)) if (1500..=10_000).contains(&k) => moli_ambiance::Look::White(k),
-        (None, None, Some(_)) => {
-            return error(StatusCode::BAD_REQUEST, "white: 1500 to 10000 K");
-        }
-        _ => {
-            return error(StatusCode::BAD_REQUEST, "one of ambiance, color or white");
-        }
+    let look = match look(body.ambiance.as_deref(), body.color.as_deref(), body.white) {
+        Ok(look) => look,
+        Err((status, message)) => return error(status, message),
     };
     for light in &body.lights {
         if let Err(no) = guest_may(&hub, &caller, light) {

@@ -148,4 +148,4 @@ GET    /api/weather/planes                 foyer   oui
 GET    /api/weather/planes/{call}/route     foyer   oui
 GET    /api/weather/land/{z}/{x}/{y}       foyer   oui
 POST   /mcp                                foyer   non
-POST   /mcp/readonly                       foyer   non  # reads only: the 3 writing tools are switched off
+POST   /mcp/readonly                       foyer   non  # reads only: every tool outside the `lire` scope is switched off
