@@ -28,6 +28,7 @@ moli-profile.workspace = true
 moli-enedis.workspace = true
 moli-grdf.workspace = true
 moli-solcast.workspace = true
+moli-navimow.workspace = true
 moli-linky-tic.workspace = true
 moli-energy.workspace = true
 moli-tuya.workspace = true
