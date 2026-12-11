@@ -276,7 +276,7 @@ struct SqlArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct ListDevicesArgs {
-    /// Only devices in this room (case-insensitive).
+    /// Only devices in this room (case and accents ignored).
     #[serde(default)]
     room: Option<String>,
     /// Only devices whose name, model or id contains this text (case-insensitive).
@@ -558,7 +558,7 @@ impl MoliMcp {
         &self,
         Parameters(args): Parameters<ListDevicesArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let room = args.room.map(|r| r.to_lowercase());
+        let room = args.room;
         let search = args.search.map(|s| s.to_lowercase());
         let devices: Vec<Json> = self
             .hub
@@ -567,7 +567,7 @@ impl MoliMcp {
             .iter()
             .filter(|d| {
                 room.as_ref()
-                    .is_none_or(|r| room_of(d).is_some_and(|dr| dr.to_lowercase() == *r))
+                    .is_none_or(|r| room_of(d).is_some_and(|dr| same_room(dr, r)))
             })
             .filter(|d| {
                 search.as_ref().is_none_or(|s| {
@@ -701,7 +701,7 @@ impl MoliMcp {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "The rooms of the house, each with its devices, and whether the guard protects it (a protected room: every order an agent gives there waits for a person) or keeps quiet hours of its own. Devices in no room are listed apart."
+        description = "The rooms of the house (a device's room: its label's, else the one its system gives), each with its devices, whether the room is protected (every order an agent gives there waits for a person) or keeps quiet hours of its own. Each device says `protected` when an agent's orders to it wait for a person whatever its room says (another room of its own, a group member, a protected device). Devices in no room are listed apart."
     )]
     async fn list_rooms(&self) -> Result<CallToolResult, McpError> {
         let snapshot = self.hub.snapshot();
@@ -709,9 +709,15 @@ impl MoliMcp {
         let mut rooms: Vec<(String, Vec<Json>)> = Vec::new();
         let mut unassigned = Vec::new();
         for view in &snapshot.devices {
+            // What the guard does with an agent's order to it: its every room
+            // counts (label, native, a group's members), and protected devices.
+            let id = &view.device.id;
+            let held =
+                self.hub.protected_room(id).is_some() || self.hub.protected_device(id).is_some();
             let device = json!({
-                "id": view.device.id,
+                "id": id,
                 "name": view.label.name.as_deref().unwrap_or(&view.device.native_name),
+                "protected": held,
             });
             let Some(room) = room_of(view) else {
                 unassigned.push(device);
@@ -727,8 +733,10 @@ impl MoliMcp {
         let rooms: Vec<Json> = rooms
             .into_iter()
             .map(|(name, devices)| {
+                let held = devices.iter().any(|d| d["protected"] == json!(true));
                 json!({
                     "protected": guard.protected_rooms.iter().any(|p| same_room(p, &name)),
+                    "some_devices_protected": held,
                     "quiet_hours": quiet.iter().any(|q| same_room(q, &name)),
                     "name": name,
                     "devices": devices,
@@ -772,10 +780,17 @@ impl MoliMcp {
                 .devices
                 .iter()
                 .filter(|v| room_of(v).is_some_and(|r| same_room(r, &room)))
+                // The lights only: a room's sockets and sensors are no lamps.
+                .filter(|v| moli_ambiance::Lamp::of(v).is_some())
                 .map(|v| v.device.id.clone())
                 .collect(),
             _ => return Ok(fail("give `lights` or `room`, not both")),
         };
+        if lights.is_empty() {
+            return Ok(fail(
+                "no light in that room (list_rooms; a socket is no light)",
+            ));
+        }
         let max = crate::rest::MAX_AMBIANCE_LIGHTS;
         if lights.is_empty() || lights.len() > max {
             return Ok(fail(&format!("between 1 and {max} lights")));
@@ -844,7 +859,14 @@ impl MoliMcp {
                 Err(e) => refused.push(json!({ "device": device, "reason": e.to_string() })),
             }
         }
-        ok(&json!({ "room": to, "moved": moved, "refused": refused }))
+        let answer = json!({ "room": to, "moved": moved, "refused": refused });
+        if moved.is_empty() {
+            // Nothing changed: never let an agent tell the user it is done.
+            return Ok(fail(&format!(
+                "nothing moved, a person must move these devices from the dashboard: {answer}"
+            )));
+        }
+        ok(&answer)
     }
 
     #[tool(

@@ -3996,6 +3996,8 @@ async fn mcp_lists_the_rooms_and_which_are_protected() {
     assert_eq!(room("Salon")["protected"], json!(false), "{answer}");
     assert_eq!(room("Salon")["devices"][0]["id"], json!("fake:lamp"));
     assert_eq!(room("Chambre")["devices"][0]["id"], json!("dim:dimmer"));
+    assert_eq!(room("Chambre")["devices"][0]["protected"], json!(true));
+    assert_eq!(room("Salon")["devices"][0]["protected"], json!(false));
 }
 
 /// An ambiance by room: the lamps of an open room take it, a protected
@@ -4032,10 +4034,20 @@ async fn mcp_applies_an_ambiance_under_the_guard() {
         Some(Value::Bool(false))
     );
 
+    // A room with no lamp (a plain switch is none): said so.
     let (answer, error) = mcp_call(
         &addr,
         "apply_ambiance",
         json!({ "room": "Salon", "ambiance": "lecture" }),
+    )
+    .await;
+    assert!(error, "{answer}");
+    assert!(answer.to_string().contains("no light"), "{answer}");
+    // Named, a plain switch is skipped.
+    let (answer, error) = mcp_call(
+        &addr,
+        "apply_ambiance",
+        json!({ "lights": ["fake:lamp"], "ambiance": "lecture" }),
     )
     .await;
     assert!(!error, "{answer}");
@@ -4101,13 +4113,9 @@ async fn mcp_renames_a_room_but_never_takes_a_device_out_of_a_protected_one() {
         json!({ "from": "Chambre", "to": "Bureau" }),
     )
     .await;
-    assert!(!error, "{answer}");
-    assert_eq!(answer["moved"], json!([]), "{answer}");
-    assert_eq!(
-        answer["refused"][0]["device"],
-        json!("dim:dimmer"),
-        "{answer}"
-    );
+    // Nothing moved: an error, so the agent never says it is done.
+    assert!(error, "{answer}");
+    assert!(answer.to_string().contains("dim:dimmer"), "{answer}");
     assert_eq!(room("dim:dimmer").as_deref(), Some("Chambre"));
 
     for wrong in [
