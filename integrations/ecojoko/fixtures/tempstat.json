@@ -1,0 +1,9 @@
+{
+  "stat": {
+    "data": [
+      { "value": 20.4, "ext_value": 9.8 },
+      { "value": 20.9, "ext_value": 10.5 },
+      { "value": 21.3, "ext_value": 11.2 }
+    ]
+  }
+}

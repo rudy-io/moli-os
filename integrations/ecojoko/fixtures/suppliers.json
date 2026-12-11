@@ -1,0 +1,19 @@
+{
+  "suppliers": [
+    {
+      "is_active": 1,
+      "supplier_name": "Fournisseur Exemple",
+      "offer_name": "Offre Exemple HC/HP",
+      "off_peak_timeslot": {
+        "timeslots": [
+          { "start": "22:00", "stop": "06:00" }
+        ]
+      }
+    },
+    {
+      "is_active": 0,
+      "supplier_name": "Ancien Fournisseur",
+      "offer_name": "Offre Base"
+    }
+  ]
+}

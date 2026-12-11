@@ -1,0 +1,41 @@
+[integration]
+id = "ecojoko"
+name = "Ecojoko (conso électrique)"
+brands = ["Ecojoko"]
+models = ["Assistant Ecojoko avec clé Linky et sonde température/humidité"]
+transport = "https"
+driver = "ecojoko"
+crate = "moli-ecojoko"
+
+[discovery]
+# No discovery: a cloud account.
+mdns = []
+ssdp = []
+ports = [443]
+
+[needs]
+secrets = ["username", "password"]
+vars = []
+options = ["poll_seconds"]
+
+[origin]
+reused = "aucun code repris : flux de connexion (POST /login, cookies de session) et endpoints observés sur un compte réel ; little_monkey (jmcruvellier, MIT) lu comme référence du protocole"
+author = "agent"
+
+[[fixture]]
+file = "fixtures/gateways.json"
+
+[[fixture]]
+file = "fixtures/realtime_conso.json"
+
+[[fixture]]
+file = "fixtures/powerstat.json"
+
+[[fixture]]
+file = "fixtures/tempstat.json"
+
+[[fixture]]
+file = "fixtures/humstat.json"
+
+[[fixture]]
+file = "fixtures/suppliers.json"
