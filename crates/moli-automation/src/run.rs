@@ -186,23 +186,27 @@ pub(crate) async fn execute(
         };
     }
     run.ended = Some(moli_core::now_ms());
-    let recent: Vec<Run> = {
+    {
         let mut runs = lock(&autos.0.runs);
         runs.push_back(run.clone());
         while runs.len() > store::KEEP_RUNS {
             runs.pop_front();
         }
-        runs.iter().cloned().collect()
-    };
+    }
     {
         let _one = autos.0.runs_writing.lock().await;
-        store::append_run(autos.0.runs_path.as_deref(), &run, recent).await;
+        store::append_run(autos.0.runs_path.as_deref(), &run, || recent_runs(autos)).await;
     }
     let _ = autos
         .0
         .live
         .send(crate::Live::RunEnded { run: run.clone() });
     run
+}
+
+/// The runs kept in memory, copied (only when the file is rewritten).
+fn recent_runs(autos: &Automations) -> Vec<Run> {
+    lock(&autos.0.runs).iter().cloned().collect()
 }
 
 fn log(autos: &Automations, run: &mut Run, node: &str, status: StepStatus, detail: Option<String>) {

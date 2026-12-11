@@ -1505,6 +1505,7 @@ fn housekeeping(hub: &Hub, cancel: &CancellationToken) -> tokio::task::JoinHandl
                 _ = tick.tick() => {}
             }
             hub.expire_approvals();
+            hub.forget_stale_media();
             rounds = rounds.wrapping_add(1);
             // Logged once per change, not every round.
             let lost = hub.unmatched_protected_rooms();
