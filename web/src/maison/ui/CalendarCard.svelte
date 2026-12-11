@@ -433,7 +433,7 @@
     font-size: 13.5px;
   }
 
-  .add input:not([type='date']) {
+  .add > input {
     flex: 1;
     min-width: 12em;
   }
