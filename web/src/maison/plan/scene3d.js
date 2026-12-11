@@ -627,6 +627,10 @@ export function mount(host, { plan, onTap, shapeOf = () => 'sensor' }) {
     if (!raf) raf = requestAnimationFrame(loop);
   };
   controls.addEventListener('change', wake);
+  // Until someone turns the view, it follows its box: framed again at each
+  // size (the first framing may come before the page has its final layout).
+  let moved = false;
+  controls.addEventListener('start', () => (moved = true));
 
   const resize = () => {
     const w = host.clientWidth || 1;
@@ -636,6 +640,7 @@ export function mount(host, { plan, onTap, shapeOf = () => 'sensor' }) {
     renderer.domElement.style.height = `${h}px`;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (!moved) frame();
     wake();
   };
   const observer = new ResizeObserver(resize);
@@ -714,6 +719,7 @@ export function mount(host, { plan, onTap, shapeOf = () => 'sensor' }) {
       wake();
     },
     reset() {
+      moved = false;
       frame();
       wake();
     },
