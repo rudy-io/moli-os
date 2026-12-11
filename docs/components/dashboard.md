@@ -206,8 +206,14 @@ telles que les appareils les nomment).
     garde comme partout (pièce protégée, code demandé à chaque fois, heures calmes).
   - L'assistant peut montrer une carte de la maison sous sa réponse (`show`, genre `custom`,
     voir [moli.md](moli.md)).
-  - Suites prévues (#343) : « Ajouter à l'accueil » / « Mettre à jour » / « Retirer » par un
-    adulte, les outils MCP.
+  - Une personne (code de la maison) choisit où va une carte de la maison (#343) : sous une
+    carte que l'assistant montre, « Ajouter à l'accueil » ou « Retirer de l'accueil », pour
+    toute la maison (« Personnaliser » sur l'Accueil reste le choix d'un écran). Seule la liste `home`
+    de `home.json` change, réécrite par le serveur à sa place dans le fichier : le reste,
+    écrit à la main, garde son ordre et sa mise en forme. Sans liste, retirer une carte en
+    écrit une : l'Accueil tel qu'il était, sans elle. La carte reste dans `cards`.
+    Journalisé (réglage `home.home`). `POST` / `DELETE /api/home/cards/{name}`.
+  - Suites prévues (#343) : les outils MCP.
 - `live_outside` (facultatif, `true`) : le direct des caméras aussi **hors de la maison** (carte « Devant la porte » de l'accueil, visionneuse des caméras). Seulement si la maison a ouvert le port WebRTC de ses caméras vers Internet (Frigate : redirection du port 8555 TCP et UDP, et l'adresse publique dans `go2rtc.webrtc.candidates`) : sans lui, le direct échouerait après 15 s et retomberait sur les images. Le port ne sert que les flux négociés par Moli (même contrôle que les images : pas d'invité, pièce protégée derrière le code). Le passé reste à la maison.
 - `scenes` : les scènes de la maison (`[[scene]]` dans `moli.toml`, voir [pilotes.md](pilotes.md))
   montrées sur l'Accueil, sous les lumières, dans cet ordre : nom, icône et couleurs de la pastille.

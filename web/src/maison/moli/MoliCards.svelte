@@ -9,7 +9,11 @@
   import CameraTile from '../ui/CameraTile.svelte';
   import AutomationCard from './AutomationCard.svelte';
   import CustomCard from '../ui/CustomCard.svelte';
-  import { customCard } from '../lib/home-cards.js';
+  import { customCard, homeList } from '../lib/home-cards.js';
+  import { placeCard } from '../lib/home.svelte.js';
+  import { hub as liveHub } from '../../lib/hub.svelte.js';
+  import { t } from '../../lib/i18n.svelte.js';
+  import Icon from '../ui/Icon.svelte';
 
   /** What Moli chose to show, laid out: one column in the bubble, a
    *  board on Moli's page. */
@@ -20,6 +24,17 @@
   // The house's own cards (#343), as the server resolved them for this
   // person: one a guest may not see is not there.
   const houseCards = $derived(Array.isArray(home.config?.cards) ? home.config.cards : []);
+  // Without a `home` list, the house's own cards are all on the Accueil.
+  const onAccueil = (id) => {
+    const list = homeList(home.config?.home, houseCards.map((c) => c.id));
+    return list === null || list.includes(`custom:${id}`);
+  };
+  let placing = $state(false);
+  async function place(id, on) {
+    placing = true;
+    await placeCard(`custom:${id}`, on);
+    placing = false;
+  }
   const wide = (c) => !compact && (c.kind === 'remote' || c.kind === 'cameras' || c.kind === 'room');
 </script>
 
@@ -45,7 +60,14 @@
         </div>
       {:else if card.kind === 'custom'}
         {@const own = customCard(`custom:${card.id}`, houseCards)}
-        {#if own}<CustomCard card={own} />{/if}
+        {#if own}
+          <CustomCard card={own} />
+          {#if liveHub.session?.human}
+            <button class="place" disabled={placing} onclick={() => place(card.id, !onAccueil(card.id))}>
+              <Icon name={onAccueil(card.id) ? 'minus' : 'home'} size={16} />{onAccueil(card.id) ? t('maison.carte.retirer_accueil') : t('maison.carte.ajouter_accueil')}
+            </button>
+          {/if}
+        {/if}
       {:else if card.kind === 'automation'}
         <AutomationCard id={card.id} />
       {:else if card.kind === 'history'}
@@ -95,5 +117,19 @@
     .slot.wide {
       grid-column: auto;
     }
+  }
+  .place {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    justify-self: start;
+    margin-top: 6px;
+    padding: 6px 12px;
+    border: none;
+    border-radius: 999px;
+    background: var(--cool-soft);
+    color: var(--cool);
+    font-weight: 600;
+    cursor: pointer;
   }
 </style>

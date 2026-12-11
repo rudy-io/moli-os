@@ -45,6 +45,7 @@ pub mod airzone_setup;
 mod appli;
 mod bricks;
 pub mod device_setup;
+mod home_edit;
 pub mod home_layout;
 mod matter_pairing;
 mod outside;
@@ -249,6 +250,11 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
         .and_then(std::path::Path::parent)
         .map(|dir| dir.join("infra.json"));
     Router::new()
+        // Which of the house's cards the Accueil shows (home.json `home`).
+        .route(
+            "/api/home/cards/{name}",
+            human_only(post(home_edit::add).delete(home_edit::remove), humans),
+        )
         .merge(weather::routes(options.weather.clone()))
         .merge(pantry::routes(options.pantry.clone(), humans))
         // The family's chores, routines, meals, countdowns and own events.

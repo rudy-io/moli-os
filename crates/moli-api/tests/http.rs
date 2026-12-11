@@ -4318,3 +4318,72 @@ name = \"Essai\"
     assert!(!error, "{answer}");
     assert_eq!(answer["ok"], json!(false), "{answer}");
 }
+
+/// #343: a person puts one of the house's cards on the Accueil, or takes a
+/// card off; only `home` changes in the file written by hand; journaled.
+/// Without the code, nothing changes.
+#[tokio::test]
+async fn a_person_chooses_the_cards_of_the_accueil() {
+    let dir = std::env::temp_dir().join(format!("moli-http-home-cards-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("home.json");
+    let written = "{\n  \"cards\": [{ \"id\": \"entrees\", \"title\": \"Entrées\", \"rows\": [] }],\n  \"outdoor\": \"z2m:x\"\n}\n";
+    std::fs::write(&file, written).unwrap();
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    let options = moli_api::Options {
+        ui_pin: Some(moli_api::UiPin::new("482915")),
+        home_path: Some(file.clone()),
+        ..moli_api::Options::default()
+    };
+    let addr = serve(&hub, &options).await;
+    let pin = pin_session(&addr, "482915").await;
+
+    let (status, _) = request_with(&addr, "DELETE", "/api/home/cards/lights", None, "").await;
+    assert_eq!(status, 403, "a person with the code only");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+
+    // No list yet: taking the lights off writes the Accueil as it was, less them.
+    let (status, body) = request_with(&addr, "DELETE", "/api/home/cards/lights", None, &pin).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "{\n  \"cards\": [{ \"id\": \"entrees\", \"title\": \"Entrées\", \"rows\": [] }],\n  \"outdoor\": \"z2m:x\",\n  \"home\": [\"custom:entrees\",\"warmth\",\"energy\",\"charts\",\"routines\",\"climate\",\"robot\",\"doorbell\",\"remote\",\"outdoor\"]\n}\n"
+    );
+    let (status, _) = request_with(
+        &addr,
+        "DELETE",
+        "/api/home/cards/custom:entrees",
+        None,
+        &pin,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, body) =
+        request_with(&addr, "POST", "/api/home/cards/custom:entrees", None, &pin).await;
+    assert_eq!(status, 200, "{body}");
+    let home =
+        serde_json::from_str::<Json>(&std::fs::read_to_string(&file).unwrap()).unwrap()["home"]
+            .clone();
+    assert_eq!(
+        home.as_array().unwrap().last().unwrap(),
+        "custom:entrees",
+        "back, at the end"
+    );
+    for unknown in ["custom:garage", "nimporte"] {
+        let (status, _) = request_with(
+            &addr,
+            "POST",
+            &format!("/api/home/cards/{unknown}"),
+            None,
+            &pin,
+        )
+        .await;
+        assert_eq!(status, 422, "{unknown}");
+    }
+    assert!(
+        hub.journal(10).iter().any(|e| matches!(&e.action,
+            moli_core::Action::Setting { name, .. } if name == "home.home")),
+        "journaled"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
