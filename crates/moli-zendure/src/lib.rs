@@ -169,19 +169,80 @@ fn describe(ctx: &DriverCtx, id: &DeviceId, product: &str) -> Device {
         native_room: None,
         members: Vec::new(),
         points: vec![
-            ro(SOC, "Niveau de charge", Some(Unit::Percent), Semantic::Battery),
-            ro(BAT_CHARGE, "Puissance de charge", Some(Unit::Watt), Semantic::Power),
-            ro(BAT_DISCHARGE, "Puissance de décharge", Some(Unit::Watt), Semantic::Power),
-            ro(SOLAR, "Production solaire", Some(Unit::Watt), Semantic::Power),
+            ro(
+                SOC,
+                "Niveau de charge",
+                Some(Unit::Percent),
+                Semantic::Battery,
+            ),
+            ro(
+                BAT_CHARGE,
+                "Puissance de charge",
+                Some(Unit::Watt),
+                Semantic::Power,
+            ),
+            ro(
+                BAT_DISCHARGE,
+                "Puissance de décharge",
+                Some(Unit::Watt),
+                Semantic::Power,
+            ),
+            ro(
+                SOLAR,
+                "Production solaire",
+                Some(Unit::Watt),
+                Semantic::Power,
+            ),
             ro(GRID, "Puissance réseau", Some(Unit::Watt), Semantic::Power),
-            ro(HOME, "Sortie vers la maison", Some(Unit::Watt), Semantic::Power),
-            ro(REMAIN, "Autonomie estimée", Some(Unit::Minute), Semantic::Other),
-            ro(TEMP, "Température", Some(Unit::Celsius), Semantic::Temperature),
-            ro(VOLTAGE, "Tension batterie", Some(Unit::Volt), Semantic::Voltage),
-            ro(SIGNAL, "Signal Wi-Fi", Some(Unit::Other("dBm".into())), Semantic::SignalStrength),
-            ro(PACK1_SOC, "Batterie 1 — charge", Some(Unit::Percent), Semantic::Battery),
-            ro(PACK2_SOC, "Batterie 2 — charge", Some(Unit::Percent), Semantic::Battery),
-            rw(OUTPUT_LIMIT, "Limite de sortie (décharge)", Unit::Watt, 0.0, 1200.0),
+            ro(
+                HOME,
+                "Sortie vers la maison",
+                Some(Unit::Watt),
+                Semantic::Power,
+            ),
+            ro(
+                REMAIN,
+                "Autonomie estimée",
+                Some(Unit::Minute),
+                Semantic::Other,
+            ),
+            ro(
+                TEMP,
+                "Température",
+                Some(Unit::Celsius),
+                Semantic::Temperature,
+            ),
+            ro(
+                VOLTAGE,
+                "Tension batterie",
+                Some(Unit::Volt),
+                Semantic::Voltage,
+            ),
+            ro(
+                SIGNAL,
+                "Signal Wi-Fi",
+                Some(Unit::Other("dBm".into())),
+                Semantic::SignalStrength,
+            ),
+            ro(
+                PACK1_SOC,
+                "Batterie 1 — charge",
+                Some(Unit::Percent),
+                Semantic::Battery,
+            ),
+            ro(
+                PACK2_SOC,
+                "Batterie 2 — charge",
+                Some(Unit::Percent),
+                Semantic::Battery,
+            ),
+            rw(
+                OUTPUT_LIMIT,
+                "Limite de sortie (décharge)",
+                Unit::Watt,
+                0.0,
+                1200.0,
+            ),
             rw(INPUT_LIMIT, "Limite de charge", Unit::Watt, 0.0, 1200.0),
             rw(SOC_SET, "SOC cible max", Unit::Percent, 70.0, 100.0),
             rw(MIN_SOC, "SOC minimum", Unit::Percent, 0.0, 50.0),
@@ -208,13 +269,29 @@ fn publish(ctx: &DriverCtx, id: &DeviceId, report: &serde_json::Value) {
     ctx.set_state(id, GRID, num(prop(report, "gridInputPower")));
     ctx.set_state(id, HOME, num(prop(report, "outputHomePower")));
     ctx.set_state(id, REMAIN, num(prop(report, "remainOutTime")));
-    ctx.set_state(id, TEMP, num(prop(report, "hyperTmp").map(|t| (t / 100.0 * 10.0).round() / 10.0)));
-    ctx.set_state(id, VOLTAGE, num(prop(report, "BatVolt").map(|v| (v / 100.0 * 100.0).round() / 100.0)));
+    ctx.set_state(
+        id,
+        TEMP,
+        num(prop(report, "hyperTmp").map(|t| (t / 100.0 * 10.0).round() / 10.0)),
+    );
+    ctx.set_state(
+        id,
+        VOLTAGE,
+        num(prop(report, "BatVolt").map(|v| (v / 100.0 * 100.0).round() / 100.0)),
+    );
     ctx.set_state(id, SIGNAL, num(prop(report, "rssi")));
     ctx.set_state(id, OUTPUT_LIMIT, num(prop(report, "outputLimit")));
     ctx.set_state(id, INPUT_LIMIT, num(prop(report, "inputLimit")));
-    ctx.set_state(id, SOC_SET, num(prop(report, "socSet").map(|v| (v / 10.0).round())));
-    ctx.set_state(id, MIN_SOC, num(prop(report, "minSoc").map(|v| (v / 10.0).round())));
+    ctx.set_state(
+        id,
+        SOC_SET,
+        num(prop(report, "socSet").map(|v| (v / 10.0).round())),
+    );
+    ctx.set_state(
+        id,
+        MIN_SOC,
+        num(prop(report, "minSoc").map(|v| (v / 10.0).round())),
+    );
     let packs = report.get("packData").and_then(serde_json::Value::as_array);
     let pack_soc = |i: usize| {
         packs
@@ -228,6 +305,9 @@ fn publish(ctx: &DriverCtx, id: &DeviceId, report: &serde_json::Value) {
 
 /// Turns a command on a writable point into a `(native property, JSON value)`.
 /// Values are already range-checked by the hub (the point's `min`/`max`).
+// Watts and tenths-of-a-percent: finite, bounded by the point's min/max, so the
+// rounded value fits an i64 without truncation.
+#[allow(clippy::cast_possible_truncation)]
 fn order(key: &str, value: &Value) -> Option<(&'static str, serde_json::Value)> {
     let n = value.as_f64()?;
     match key {
@@ -240,11 +320,7 @@ fn order(key: &str, value: &Value) -> Option<(&'static str, serde_json::Value)> 
     }
 }
 
-async fn handle_command(
-    config: &Config,
-    sn: Option<&str>,
-    command: CommandRequest,
-) {
+async fn handle_command(config: &Config, sn: Option<&str>, command: CommandRequest) {
     if command.abandoned() {
         command.reply(Err("trop tard".to_owned()));
         return;
@@ -335,7 +411,10 @@ mod tests {
     #[test]
     fn a_real_report_gives_every_reading() {
         let r = report();
-        assert_eq!(r.get("sn").and_then(serde_json::Value::as_str), Some("HEDEXAMPLE00001"));
+        assert_eq!(
+            r.get("sn").and_then(serde_json::Value::as_str),
+            Some("HEDEXAMPLE00001")
+        );
         assert_eq!(prop(&r, "electricLevel"), Some(30.0));
         assert_eq!(prop(&r, "outputLimit"), Some(107.0));
         assert_eq!(prop(&r, "inputLimit"), Some(0.0));
@@ -350,20 +429,41 @@ mod tests {
         );
         assert_eq!(prop(&r, "rssi"), Some(-76.0));
         // Two battery packs, each with its own state of charge.
-        let packs = r.get("packData").and_then(serde_json::Value::as_array).unwrap();
+        let packs = r
+            .get("packData")
+            .and_then(serde_json::Value::as_array)
+            .unwrap();
         assert_eq!(packs.len(), 2);
-        assert_eq!(packs[0].get("socLevel").and_then(serde_json::Value::as_f64), Some(30.0));
-        assert_eq!(packs[1].get("socLevel").and_then(serde_json::Value::as_f64), Some(31.0));
+        assert_eq!(
+            packs[0].get("socLevel").and_then(serde_json::Value::as_f64),
+            Some(30.0)
+        );
+        assert_eq!(
+            packs[1].get("socLevel").and_then(serde_json::Value::as_f64),
+            Some(31.0)
+        );
     }
 
     #[test]
     fn writable_points_map_to_the_device_properties() {
         // Power limits pass through as whole watts.
-        assert_eq!(order(OUTPUT_LIMIT, &Value::from(125.0)), Some(("outputLimit", json!(125))));
-        assert_eq!(order(INPUT_LIMIT, &Value::from(300.0)), Some(("inputLimit", json!(300))));
+        assert_eq!(
+            order(OUTPUT_LIMIT, &Value::from(125.0)),
+            Some(("outputLimit", json!(125)))
+        );
+        assert_eq!(
+            order(INPUT_LIMIT, &Value::from(300.0)),
+            Some(("inputLimit", json!(300)))
+        );
         // SOC bounds are sent in tenths of a percent.
-        assert_eq!(order(SOC_SET, &Value::from(90.0)), Some(("socSet", json!(900))));
-        assert_eq!(order(MIN_SOC, &Value::from(20.0)), Some(("minSoc", json!(200))));
+        assert_eq!(
+            order(SOC_SET, &Value::from(90.0)),
+            Some(("socSet", json!(900)))
+        );
+        assert_eq!(
+            order(MIN_SOC, &Value::from(20.0)),
+            Some(("minSoc", json!(200)))
+        );
         // A read-only reading is never writable.
         assert!(order(SOC, &Value::from(50.0)).is_none());
     }
