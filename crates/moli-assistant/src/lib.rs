@@ -84,6 +84,10 @@ use crate::proposals::Proposals;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// `false`: no assistant at all in this house (nothing started, nothing
+    /// kept in memory: no voice, no recap, no conversation history).
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
     /// OpenAI-compatible API (`http://` for a model on the local network).
     #[serde(default = "default_base_url")]
     pub base_url: String,
@@ -160,10 +164,15 @@ pub struct Config {
     pub hermes: Option<moli_hermes::Config>,
 }
 
+fn default_enabled() -> bool {
+    true
+}
+
 impl Default for Config {
     /// No `[assistant]` in moli.toml: Moli is there anyway, waiting for a key.
     fn default() -> Self {
         Self {
+            enabled: true,
             base_url: default_base_url(),
             model: default_model(),
             builder_model: default_builder(),

@@ -21,6 +21,10 @@ transcribe_model = "gpt-4o-mini-transcribe"   # voix → texte ; "" = pas de voi
 
 L'heure que Moli connaît est celle de la maison : `[server] timezone`.
 
+`enabled = false` : pas d'assistant du tout dans cette maison. Rien ne démarre et rien n'est gardé en
+mémoire : ni voix, ni récapitulatif, ni historique des échanges. Sans section `[assistant]`, Moli est
+là quand même, en attente d'une clé.
+
 `quiet_during_tv = true` : un boîtier vocal se tait tant qu'un écran joue dans sa pièce, sauf s'il a fait
 quelque chose (voir [satellite-vocal.md](satellite-vocal.md)).
 

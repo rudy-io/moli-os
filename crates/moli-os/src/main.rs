@@ -796,8 +796,8 @@ fn home_layout_warnings(path: &std::path::Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The home's own assistant: always there (without `[assistant]`, with its
-/// defaults), waiting for a key given from the dashboard if it has none.
+/// The home's own assistant: there unless switched off (without `[assistant]`,
+/// with its defaults), waiting for a key given from the dashboard if it has none.
 fn start_assistant(
     config: &Config,
     hub: &Hub,
@@ -805,6 +805,11 @@ fn start_assistant(
     history: Option<&moli_history::History>,
 ) -> anyhow::Result<Option<moli_assistant::Assistant>> {
     let mut settings = config.assistant.clone().unwrap_or_default();
+    // Switched off (`[assistant] enabled = false`): not started at all.
+    if !settings.enabled {
+        tracing::info!("assistant switched off ([assistant] enabled = false)");
+        return Ok(None);
+    }
     // Without [assistant], its defaults: but the house's clock, always.
     settings.timezone.clone_from(&config.zone.name);
     // The forecast's location: the one the automations already know.
