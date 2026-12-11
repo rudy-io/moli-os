@@ -542,6 +542,12 @@ struct Model {
     /// Drivers that pair new devices on request, held weakly: a stopped
     /// driver drops its own and disappears from here.
     pairings: Vec<(InstanceId, std::sync::Weak<dyn crate::pairing::Pairing>)>,
+    /// Drivers that administer their devices on request, held weakly like
+    /// [`Self::pairings`].
+    matter_admins: Vec<(
+        InstanceId,
+        std::sync::Weak<dyn crate::matter_admin::MatterAdmin>,
+    )>,
 }
 
 #[derive(Debug)]
@@ -3273,6 +3279,38 @@ impl Hub {
     ) -> Option<(InstanceId, Arc<dyn crate::pairing::Pairing>)> {
         let model = self.read();
         model.pairings.iter().find_map(|(id, held)| {
+            let running = model.drivers.get(id)?;
+            if running.kind != kind || instance.is_some_and(|wanted| wanted != id) {
+                return None;
+            }
+            Some((id.clone(), held.upgrade()?))
+        })
+    }
+
+    pub(crate) fn provide_matter_admin(
+        &self,
+        instance: &InstanceId,
+        admin: &Arc<dyn crate::matter_admin::MatterAdmin>,
+    ) {
+        let mut model = self.write();
+        model
+            .matter_admins
+            .retain(|(id, held)| id != instance && held.strong_count() > 0);
+        model
+            .matter_admins
+            .push((instance.clone(), Arc::downgrade(admin)));
+    }
+
+    /// A running driver of `kind` that administers its devices: the one of
+    /// `instance` when given, otherwise the first one running.
+    #[must_use]
+    pub fn matter_admin(
+        &self,
+        kind: &str,
+        instance: Option<&InstanceId>,
+    ) -> Option<(InstanceId, Arc<dyn crate::matter_admin::MatterAdmin>)> {
+        let model = self.read();
+        model.matter_admins.iter().find_map(|(id, held)| {
             let running = model.drivers.get(id)?;
             if running.kind != kind || instance.is_some_and(|wanted| wanted != id) {
                 return None;

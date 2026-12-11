@@ -491,6 +491,9 @@
       {#await import('./pages/Somfy.svelte') then { default: Somfy }}<Somfy />{/await}
     {:else if page === 'systeme'}
       <Systeme />
+    {:else if page === 'ajouter' && route.startsWith('ajouter/matter/gestion')}
+      <!-- Administering Matter devices: loaded only when visited. -->
+      {#await import('./pages/GererMatter.svelte') then { default: GererMatter }}<GererMatter />{/await}
     {:else if page === 'ajouter' && route.startsWith('ajouter/matter')}
       <!-- Adding a Matter device by its code: loaded only when visited. -->
       {#await import('./pages/AjouterMatter.svelte') then { default: AjouterMatter }}<AjouterMatter />{/await}
