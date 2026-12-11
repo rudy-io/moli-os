@@ -5,7 +5,10 @@
   import { flip } from 'svelte/animate';
   import { scale } from 'svelte/transition';
   import { home, hub, start, value, readPref, savePref, watches, hidden, reloadLayout, deviceKind } from './lib/home.svelte.js';
-  import { t } from '../lib/i18n.svelte.js';
+  import { personOf, aheadFor, mayGreet, spoken, join } from './lib/greeting.js';
+  import { asAgenda } from './lib/famille.js';
+  import { famille, loadFamille } from './lib/famille.svelte.js';
+  import { t, locale } from '../lib/i18n.svelte.js';
   import Icon from './ui/Icon.svelte';
   import PinSheet from './ui/PinSheet.svelte';
   import ThemeSheet from './ui/ThemeSheet.svelte';
@@ -21,6 +24,7 @@
   import Alarme from './pages/Alarme.svelte';
   import { isAlarm } from './lib/alarm.js';
   import Energie from './pages/Energie.svelte';
+  import Tableau from './pages/Tableau.svelte';
   import Impression from './pages/Impression.svelte';
   import Pac from './pages/Pac.svelte';
   import Dehors from './pages/Dehors.svelte';
@@ -85,6 +89,8 @@
     { path: 'parler', label: 'commun.nav.parler', icon: 'talk', shown: () => speakersPresent(hub.devices) },
     // No meter configured (the API answers 404): no empty page.
     { path: 'energie', label: 'commun.nav.energie', icon: 'bolt', shown: () => !energy.missing },
+    // The house at a glance (the TV's dashboard), for the wall in the day.
+    { path: 'tableau', label: 'commun.nav.tableau', icon: 'tablet-dashboard' },
     { path: 'pac', label: 'commun.nav.pac', icon: 'fire', shown: () => !!home.config?.heatpump?.device },
     { path: 'chauffage', label: 'commun.nav.chauffage', icon: 'fire', shown: () => Object.values(hub.devices).some((d) => ['heating', 'source'].includes(deviceKind(d)) || (isValve(d) && scheduleSpec(d))) },
     { path: 'impression', label: 'commun.nav.impression', icon: 'printer3d', shown: () => printersPresent(hub.devices) },
@@ -170,6 +176,54 @@
     return () => (doorTimer = setTimeout(() => (doorOpen = false), 60_000));
   });
 
+  // The greeting: the camera beside the screen recognises someone (a face
+  // point, `?salut=frigate:salon/face`) and the mascot says what is ahead for
+  // them today, once a day, only when there is something (greeting.js).
+  let greetPoint = $state(readPref('maison-salut', ''));
+  let greeting = $state(null);
+  let greetTimer;
+  let heard = Date.now();
+  $effect(() => {
+    if (!greetPoint) return;
+    const ts = hub.changed[greetPoint];
+    const at = greetPoint.lastIndexOf('/');
+    const name = value(greetPoint.slice(0, at), greetPoint.slice(at + 1));
+    if (!ts || ts <= heard || typeof name !== 'string') return;
+    heard = ts;
+    greet(name);
+  });
+  async function greet(name) {
+    try {
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      const [agenda] = await Promise.all([fetch(`/api/agenda?from=${day}&days=1`).then((r) => (r.ok ? r.json() : null)), famille.loaded ? null : loadFamille()]);
+      const calendars = agenda?.calendars ?? [];
+      const person = personOf(name, calendars);
+      let said = {};
+      try {
+        said = JSON.parse(readPref('maison-salut-dit', '{}')) ?? {};
+      } catch {
+        /* a memory gone bad: start again */
+      }
+      if (!person || !mayGreet(person, said, now)) return;
+      const ahead = aheadFor(person, calendars, [...(agenda?.events ?? []), ...asAgenda(famille.book?.events, calendars)], now);
+      if (!ahead.length) return;
+      savePref('maison-salut-dit', JSON.stringify(spoken(person, said, now)));
+      greeting = join(greeting, person, ahead);
+      wake();
+      clearTimeout(greetTimer);
+      greetTimer = setTimeout(() => (greeting = null), 40_000);
+    } catch {
+      /* no greeting this time */
+    }
+  }
+  const names = (list) => new Intl.ListFormat(locale(), { type: 'conjunction' }).format(list);
+  const hourText = (hm) => {
+    const [h, m] = hm.split(':').map(Number);
+    return new Date(2000, 0, 1, h, m).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' });
+  };
+
   onMount(() => {
     const asked = homeFromQuery(location.search);
     if (asked) setHome(asked.page ?? homeText, asked.idle ?? homeIdle);
@@ -177,6 +231,7 @@
     if (asked?.presence !== undefined) savePref('maison-presence', (presencePoints = asked.presence));
     if (asked?.wake !== undefined) savePref('maison-reveil', (wakePoints = asked.wake));
     if (asked?.door !== undefined) savePref('maison-sonnette', (doorbell = asked.door));
+    if (asked?.greet !== undefined) savePref('maison-salut', (greetPoint = asked.greet));
     // Opened on the house's home: this screen's own instead. Only when the
     // page opens: the menu's « Accueil » still leads to the house's.
     if (homePage && /^#?\/?$/.test(location.hash)) location.replace(`#/${homePage}`);
@@ -385,7 +440,7 @@
     </div>
   </nav>
 
-  <main class="content" class:wide={page === 'calendrier' || page === 'famille'}>
+  <main class="content" class:wide={page === 'calendrier' || page === 'famille' || page === 'tableau'}>
     {#key page}<div class="page-in">
     {#if page === 'salon'}
       <Salon />
@@ -414,6 +469,8 @@
       <Energie />
     {:else if page === 'pac'}
       <Pac />
+    {:else if page === 'tableau'}
+      <Tableau />
     {:else if page === 'impression'}
       <Impression />
     {:else if page === 'dehors'}
@@ -526,6 +583,18 @@
       </div>
       <CameraTile id={doorbell} name={t('maison.accueil.sonnette')} refresh={1} big />
     </div>
+  {/if}
+
+  {#if greeting}
+    <button class="greeting" onclick={() => (clearTimeout(greetTimer), (greeting = null))} aria-live="polite">
+      <span class="bubble">
+        <b>{t('maison.salut.coucou', { names: names(greeting.names) })}</b>
+        {#each greeting.items as item (item.name + item.time)}
+          <span>{item.time ? t('maison.salut.a', { name: item.name, time: hourText(item.time) }) : t('maison.salut.aujourdhui', { name: item.name })}</span>
+        {/each}
+      </span>
+      <Mascot size={84} state="idle" />
+    </button>
   {/if}
 
   {#if asleep}
@@ -1192,6 +1261,52 @@
     background: #000;
     cursor: none;
   }
+  /* The mascot's word, bottom right: big enough to read from the sofa. */
+  .greeting {
+    position: fixed;
+    right: 28px;
+    bottom: 28px;
+    z-index: 8000;
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    animation: greet-in 420ms var(--ease) both;
+  }
+  .greeting .bubble {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-width: min(460px, 70vw);
+    margin-bottom: 46px;
+    padding: 16px 20px;
+    border-radius: 22px 22px 6px 22px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    font-size: 20px;
+    line-height: 1.3;
+  }
+  .greeting .bubble b {
+    font-size: 24px;
+  }
+  @keyframes greet-in {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .greeting {
+      animation: none;
+    }
+  }
+
   .door {
     position: fixed;
     inset: 0;

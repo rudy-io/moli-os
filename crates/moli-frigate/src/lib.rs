@@ -473,6 +473,14 @@ fn camera_device(ctx: &DriverCtx, camera: &str) -> Device {
             Kind::Binary,
             false,
         ),
+        // Who Frigate recognised (its face library): one event per
+        // recognition, the same name twice is two arrivals.
+        spec(
+            "face",
+            &moli_i18n::tr!("pilotes.frigate.visage"),
+            Kind::Text,
+            false,
+        ),
     ];
     points.extend(OBJECTS.iter().map(|(key, label)| {
         spec(
@@ -775,6 +783,21 @@ fn parse<'a>(rest: &'a str, payload: &str) -> Option<Update<'a>> {
     }
 }
 
+/// A recognised face (`tracked_object_update` of type `face`): the camera
+/// and the name, or None (another update, no name, an unknown face).
+fn face(payload: &str) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(payload).ok()?;
+    if v["type"] != "face" {
+        return None;
+    }
+    let name = v["name"].as_str()?.trim();
+    let camera = v["camera"].as_str()?;
+    if name.is_empty() || name.eq_ignore_ascii_case("unknown") || name.len() > 60 {
+        return None;
+    }
+    Some((camera.to_owned(), name.to_owned()))
+}
+
 /// Topics that carry what the driver uses — never the retained JPEG
 /// snapshots (`<cam>/<label>/snapshot`).
 fn subscriptions(base: &str) -> [String; 9] {
@@ -956,6 +979,14 @@ impl Seen {
                 );
             }
             return;
+        }
+        if rest == "tracked_object_update" {
+            if let Some((camera, name)) = face(payload) {
+                if self.cameras.contains(&camera) {
+                    ctx.pulse_state(&ctx.device_id(&camera), "face", Value::Text(name.into()));
+                }
+                return;
+            }
         }
         if rest == "events" || rest == "tracked_object_update" {
             let now = tokio::time::Instant::now();
@@ -1229,6 +1260,29 @@ mod tests {
             parse("allee/person", "1"),
             Some(Update::Value("allee", "person", Value::Int(1)))
         );
+    }
+
+    #[test]
+    fn a_recognised_face_names_its_camera() {
+        assert_eq!(
+            face(
+                r#"{"type":"face","id":"1.2-x","name":"Alice","score":0.93,"camera":"salon","timestamp":1.0}"#
+            ),
+            Some(("salon".into(), "Alice".into()))
+        );
+        assert_eq!(
+            face(r#"{"type":"face","name":null,"camera":"salon"}"#),
+            None
+        );
+        assert_eq!(
+            face(r#"{"type":"face","name":"unknown","camera":"salon"}"#),
+            None
+        );
+        assert_eq!(
+            face(r#"{"type":"lpr","name":"AB-123-CD","camera":"salon"}"#),
+            None
+        );
+        assert_eq!(face("not json"), None);
     }
 
     #[test]

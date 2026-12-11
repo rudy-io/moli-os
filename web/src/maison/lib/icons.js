@@ -291,6 +291,7 @@ export const icons = {
   'light-group': mdiLightbulbGroupOutline,
   light: mdiLightbulbOutline,
   bolt: mdiLightningBolt,
+  'tablet-dashboard': mdiTabletDashboard,
   lock: mdiLock,
   fingerprint: mdiFingerprint,
   mic: mdiMicrophoneOutline,
