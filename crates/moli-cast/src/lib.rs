@@ -37,7 +37,7 @@ pub struct Config {
     pub host: String,
     #[serde(default = "default_port")]
     pub port: u16,
-    /// Moli as the speaker reaches it (`http://192.168.1.97:8790`): the
+    /// Moli as the speaker reaches it (`http://192.0.2.20:8790`): the
     /// speaker fetches the sound from there.
     pub media_base: String,
     /// The Wyoming speech server (Piper), `host:port`.
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn a_speaker_needs_its_address_and_moli_s() {
         let config: Config = serde_json::from_value(serde_json::json!({
-            "host": "192.168.1.13", "media_base": "http://192.168.1.97:8790" }))
+            "host": "192.0.2.50", "media_base": "http://192.0.2.20:8790" }))
         .unwrap();
         assert_eq!(
             (
