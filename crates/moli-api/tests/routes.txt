@@ -78,6 +78,24 @@ PUT    /api/people/{id}                    foyer   oui
 DELETE /api/people/{id}                    humain  oui   # owner
 POST   /api/people/{id}/invite             humain  oui   # owner
 PUT    /api/people/{id}/password           foyer   oui
+GET    /api/people/{id}/photo              foyer   oui   # a person's photo; not for a stranger
+PUT    /api/people/{id}/photo              foyer   oui   # the household but a guest, a guest their own (checked after the body)
+DELETE /api/people/{id}/photo              foyer   oui   # the household but a guest, a guest their own
+GET    /api/famille                        foyer   oui   # the family's chores, routines, meals, countdowns, events
+PUT    /api/famille/listes/{kind}          foyer   oui   # the household but a guest (checked after the body)
+POST   /api/famille/taches/{id}/fait       foyer   oui   # the household but a guest
+POST   /api/famille/routines/{id}/etapes/{step}  foyer   oui   # the household but a guest
+POST   /api/famille/recompenses/{id}/prendre  foyer   oui   # the household but a guest
+PUT    /api/famille/repas/{day}            foyer   oui   # the household but a guest (checked after the body)
+GET    /api/famille/vacances               foyer   oui   # school holidays of the house's zone
+PUT    /api/famille/zone                   foyer   oui   # the household but a guest (checked after the body)
+POST   /api/famille/evenements             foyer   oui   # the household but a guest (checked after the body)
+PUT    /api/famille/evenements/{id}        foyer   oui   # the household but a guest (checked after the body)
+DELETE /api/famille/evenements/{id}        foyer   oui   # the household but a guest
+GET    /api/famille/photos/{who}           foyer   oui   # the photo of someone of the calendar without an account
+PUT    /api/famille/photos/{who}           foyer   oui   # the household but a guest (checked after the body)
+DELETE /api/famille/photos/{who}           foyer   oui   # the household but a guest
+POST   /api/famille/lire                   humain  oui   # photos of a document read by the assistant: a person only
 PUT    /api/zones                          foyer   oui
 POST   /api/invitation                     public  oui
 POST   /api/session/setup                  foyer   non
