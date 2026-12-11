@@ -231,6 +231,7 @@
     if (asked?.presence !== undefined) savePref('maison-presence', (presencePoints = asked.presence));
     if (asked?.wake !== undefined) savePref('maison-reveil', (wakePoints = asked.wake));
     if (asked?.door !== undefined) savePref('maison-sonnette', (doorbell = asked.door));
+    if (asked?.photos !== undefined) savePref('maison-photos', asked.photos);
     if (asked?.greet !== undefined) savePref('maison-salut', (greetPoint = asked.greet));
     // Opened on the house's home: this screen's own instead. Only when the
     // page opens: the menu's « Accueil » still leads to the house's.

@@ -9,7 +9,8 @@
 // what keeps it awake; `&reveil=…`: what wakes it, by default the same),
 // and show the doorbell when someone rings or stands at the door
 // (`&sonnette=<device>`), and greet whom its camera recognises
-// (`&salut=<device>/<face point>`, greeting.js).
+// (`&salut=<device>/<face point>`, greeting.js), and read the family's
+// photos from its own copy (`&photos=http://127.0.0.1:8797`, the dashboard's).
 // Pure functions, tested in screen-home.test.js.
 
 /** The return delays offered, in minutes (0: never). */
@@ -67,7 +68,7 @@ export const pointList = (text) =>
 /** A device id, or null. */
 const devicePath = (text) => (/^\w[\w:.-]{0,79}$/.test(text) && !text.includes('..') ? text : null);
 
-/** What the address asks for, or null: `{ page?, idle?, sleep?, presence?, wake?, door?, greet? }`
+/** What the address asks for, or null: `{ page?, idle?, sleep?, presence?, wake?, door?, greet?, photos? }`
  *  (`page`: the home, one page or pages by the hour). */
 export function homeFromQuery(search) {
   const query = new URLSearchParams(search ?? '');
@@ -81,6 +82,10 @@ export function homeFromQuery(search) {
   if (query.has('presence')) out.presence = pointList(query.get('presence'));
   if (query.has('reveil')) out.wake = pointList(query.get('reveil'));
   if (query.has('sonnette')) out.door = devicePath((query.get('sonnette') ?? '').trim()) ?? '';
+  if (query.has('photos')) {
+    const u = (query.get('photos') ?? '').trim();
+    out.photos = /^https?:\/\/[\w.-]+(:\d{1,5})?$/.test(u) ? u : '';
+  }
   if (query.has('salut')) out.greet = pointList(query.get('salut')).split(',')[0];
   return Object.keys(out).length ? out : null;
 }
