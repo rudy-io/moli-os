@@ -97,4 +97,10 @@ quiet = false     # le calendrier entier ne fait pas de jours calmes ; chaque é
 managed = true
 ```
 
+**Remplacer un calendrier par un fichier** : depuis la carte, une personne envoie un `.ics`
+(4 Mo au plus) pour un calendrier déclaré, autre que celui de la maison (le calendrier scolaire
+de la nouvelle année). Le fichier est lu avant tout : pas un calendrier ou aucun événement lu,
+il est refusé et l'ancien reste. Écrit à côté puis renommé ; à la maison seulement (pas depuis
+l'accès à distance) ; journalisé. Un nouveau calendrier se déclare toujours dans `moli.toml`.
+
 Fixture : un extrait du calendrier scolaire de la zone A tel que publié (données publiques ; les `UID` en `@example.com`).

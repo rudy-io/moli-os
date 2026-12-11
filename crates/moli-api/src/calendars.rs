@@ -11,12 +11,14 @@
 //!   the driver's name, and never sent back (`GET /api/agenda` only says
 //!   whether one is given);
 //! - a person (house code) adds or removes an event of the house's own
-//!   calendar (`managed`, #375). Each change is journaled.
+//!   calendar (`managed`, #375), or replaces a declared calendar's file by
+//!   an `.ics` (at home only). Each change is journaled.
 
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -290,5 +292,38 @@ pub(crate) async fn remove(
             StatusCode::NO_CONTENT.into_response()
         }
         Err(why) => error(StatusCode::NOT_FOUND, &why.0),
+    }
+}
+
+/// `PUT /api/calendars/{instance}/{id}`: a person replaces a declared
+/// calendar's file by an `.ics` (the body), once it reads (a person only,
+/// at home only, journaled).
+pub(crate) async fn import(
+    State(hub): State<Hub>,
+    Extension(Calendars(drivers)): Extension<Calendars>,
+    caller: Caller,
+    Path((instance, id)): Path<(String, String)>,
+    body: Bytes,
+) -> Response {
+    let Some(calendar) = driver(&drivers, &instance) else {
+        return not_found();
+    };
+    match calendar.import(&id, &body).await {
+        Ok(read) => {
+            journal(
+                &hub,
+                &caller,
+                &instance,
+                &id,
+                moli_i18n::tr!("serveur.calendriers.importe", evenements = read.events),
+            );
+            Json(json!({
+                "events": read.events,
+                "skipped": read.skipped,
+                "unrepeated": read.unrepeated,
+            }))
+            .into_response()
+        }
+        Err(why) => error(StatusCode::UNPROCESSABLE_ENTITY, &why.0),
     }
 }

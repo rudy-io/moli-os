@@ -256,6 +256,10 @@ fn calendar_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router
             "/api/calendars/{instance}/events/{uid}",
             human_only(axum::routing::delete(calendars::remove), humans),
         )
+        .route(
+            "/api/calendars/{instance}/{id}",
+            upload(put(calendars::import), BIG_BODY, humans),
+        )
         .layer(Extension(calendars::Calendars(Arc::new(
             options.calendars.clone(),
         ))))

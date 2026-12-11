@@ -411,6 +411,7 @@ Légende « Accès » : **libre** = aucune condition au-delà de la garde `Host`
 | GET | `/api/calendars` | foyer (pas un invité) | aucune | les 12 mois à venir des pilotes `calendar` : `{today, until, calendars:[{instance, id, name, quiet, read, managed, problem?, events:[{name, first, last, uid?}], more}], holidays:[{day, name}]}` (dates `AAAA-MM-JJ`, jours inclus ; 200 événements au plus par calendrier ; `uid` pour le calendrier de la maison seulement) ; listes vides sans pilote | aucune |
 | POST | `/api/calendars/{instance}/events` | **humain** | `{name, first, last}` (`AAAA-MM-JJ`) | `{uid}` : l'événement ajouté au calendrier de la maison (`managed`), journalisé | `403` sans personne ; `404` pilote inconnu ; `422` refusé (raison) |
 | DELETE | `/api/calendars/{instance}/events/{uid}` | **humain** | aucune | `204` : l'événement retiré, journalisé | `403` ; `404` pilote ou événement inconnu |
+| PUT | `/api/calendars/{instance}/{id}` | **humain**, à la maison seulement | le fichier `.ics` (4 Mo au plus) | `{events, skipped, unrepeated}` : le fichier du calendrier déclaré remplacé une fois lu, journalisé | `403` ; `404` pilote inconnu ; `422` calendrier inconnu ou de la maison, pas un calendrier, aucun événement |
 | GET | `/api/system` | libre | aucune | `{version, timezone, stats, drivers, bricks, surfaces, perf, coverage}` (carte du système, § 2.3) | aucune |
 | GET | `/api/bench` | libre | aucune | `data/bench.json` tel quel (comparaison avec Home Assistant, écrite par un script côté hôte, hors de ce dépôt) | `404` no comparison available yet |
 

@@ -3947,6 +3947,33 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// A raw body (an `.ics` file), with the headers given.
+async fn request_raw(
+    addr: &str,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    extra: &str,
+) -> (u16, String) {
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+         Content-Type: text/calendar\r\n{extra}Content-Length: {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(body).await.unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.unwrap();
+    let raw = String::from_utf8_lossy(&raw).to_string();
+    let status = raw[9..12].parse().unwrap();
+    let body = raw
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
 /// A house with a `calendar` driver: the house's own calendar (`maison`)
 /// and a declared one (`vacances`); its data folder.
 async fn calendar_house(name: &str) -> (GuestHouse, std::path::PathBuf) {
@@ -4063,6 +4090,44 @@ async fn a_person_adds_and_removes_the_houses_events() {
     assert_eq!(status, 204);
     let (status, _) = request_with(&house.addr, "DELETE", &path, None, &house.pin).await;
     assert_eq!(status, 404, "already gone");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// #375: a person replaces a declared calendar by an `.ics`, once it reads;
+/// a file that is no calendar is refused and the old one kept.
+#[tokio::test]
+async fn a_person_replaces_a_calendar_by_a_file() {
+    let (house, data) = calendar_house("calendar-import").await;
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Vacances\r\n\
+        DTSTART;VALUE=DATE:20990302\r\nDTEND;VALUE=DATE:20990307\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let (status, _) = request_raw(&house.addr, "PUT", "/api/calendars/cal/vacances", ics, "").await;
+    assert_eq!(status, 403, "a person with the code only");
+    let (status, body) = request_raw(
+        &house.addr,
+        "PUT",
+        "/api/calendars/cal/vacances",
+        ics,
+        &house.pin,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(serde_json::from_str::<Json>(&body).unwrap()["events"], 1);
+    assert_eq!(
+        std::fs::read(data.join("calendars/vacances.ics")).unwrap(),
+        ics
+    );
+    for (path, bytes) in [
+        ("/api/calendars/cal/vacances", b"oops".as_slice()),
+        ("/api/calendars/cal/maison", ics.as_slice()),
+    ] {
+        let (status, _) = request_raw(&house.addr, "PUT", path, bytes, &house.pin).await;
+        assert_eq!(status, 422, "{path}");
+    }
+    assert_eq!(
+        std::fs::read(data.join("calendars/vacances.ics")).unwrap(),
+        ics,
+        "kept"
+    );
     let _ = std::fs::remove_dir_all(&data);
 }
 

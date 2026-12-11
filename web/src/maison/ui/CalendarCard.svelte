@@ -8,7 +8,8 @@
   /** Système › Calendrier: the house's calendars and the public holidays,
    *  the twelve months ahead (`/api/calendars`). Shown in a house with a
    *  `calendar` driver. Three months first, the twelve on request. A person
-   *  (house code) adds and removes the house's own events (`managed`, #375). */
+   *  (house code) adds and removes the house's own events (`managed`) and
+   *  replaces a declared calendar by an `.ics` (#375). */
   const FIRST_MONTHS = 3;
 
   let data = $state(null);
@@ -71,6 +72,7 @@
   const present = $derived(calendarPresent(hub.drivers));
   const person = $derived(!!hub.session?.human);
   const own = $derived(data?.calendars?.find((c) => c.managed) ?? null);
+  const others = $derived(data?.calendars?.filter((c) => !c.managed) ?? []);
 
   let name = $state('');
   let first = $state('');
@@ -118,6 +120,21 @@
       () => t('systeme.calendrier.retire', { nom: item.name }),
     );
   }
+
+  async function replace(calendar, input) {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (!confirm(t('systeme.calendrier.remplacer_question', { nom: calendar.name, fichier: file.name }))) return;
+    change(
+      `/api/calendars/${encodeURIComponent(calendar.instance)}/${encodeURIComponent(calendar.id)}`,
+      { method: 'PUT', headers: { 'Content-Type': 'text/calendar' }, body: await file.arrayBuffer() },
+      (read) => t('systeme.calendrier.remplace', { nom: calendar.name, n: read.events ?? 0 }),
+    );
+  }
+  const months = $derived(byMonth(entries(data)));
+  const shown = $derived(all ? months : months.slice(0, FIRST_MONTHS));
+  const dot = (index) => (index < 0 ? 'var(--warm-ink)' : DOTS[index % DOTS.length]);
 </script>
 
 {#if present}
@@ -215,6 +232,17 @@
             {all ? t('systeme.calendrier.moins') : t('systeme.calendrier.tout_voir')}
           </button>
         {/if}
+      {/if}
+
+      {#if person && others.length}
+        <div class="imports">
+          {#each others as c (`${c.instance}:${c.id}`)}
+            <label class="ghost file">
+              <Icon name="calendar" size={16} />{t('systeme.calendrier.remplacer', { nom: c.name })}
+              <input type="file" accept=".ics,text/calendar" disabled={busy} onchange={(e) => replace(c, e.currentTarget)} />
+            </label>
+          {/each}
+        </div>
       {/if}
     {/if}
   </section>
@@ -477,6 +505,22 @@
     background: none;
     color: var(--ink-3);
     cursor: pointer;
+  }
+
+  .imports {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+  }
+
+  .file {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .file input {
+    display: none;
   }
 
   .ghost {

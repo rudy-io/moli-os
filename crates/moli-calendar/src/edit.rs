@@ -1,10 +1,12 @@
-//! The house's own calendar changed from the dashboard (#375): events added
-//! to or removed from the one Moli keeps (`managed = true`). The driver reads
-//! the file again as soon as it changes.
+//! The house's calendars changed from the dashboard (#375): events added to
+//! or removed from the one Moli keeps (`managed = true`), and a declared
+//! calendar's file replaced by an `.ics` a person sends (the school
+//! calendar each year). The driver reads a file again as soon as it changes.
 //!
-//! Bounded: a whole day or a few, at most a year ahead, [`MAX_EVENTS`]
-//! events. Never written in place: a temporary file next to it, then
-//! renamed.
+//! Bounded: a whole day or a few, at most a year ahead, [`MAX_EVENTS`] in the
+//! house's calendar, [`MAX_FILE`] for a file. A file sent is read by
+//! [`ics::parse`] before it replaces anything, and never written in place:
+//! a temporary file next to it, then renamed.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -14,7 +16,7 @@ use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 
 use crate::upcoming::{MAX_EVENTS, MONTHS};
-use crate::{Calendar, ics};
+use crate::{Calendar, MAX_FILE, ics};
 
 /// An event of the house's calendar lasts this many days at most.
 const MAX_DAYS: i32 = 366;
@@ -39,6 +41,14 @@ pub fn day_of(text: &str) -> Option<Date> {
 
 fn refused(key: &str) -> Refused {
     Refused(moli_i18n::tr(&format!("pilotes.calendar.{key}")))
+}
+
+/// What an import read: how many events, and those it could not follow.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Imported {
+    pub events: usize,
+    pub skipped: usize,
+    pub unrepeated: usize,
 }
 
 impl Calendar {
@@ -119,6 +129,41 @@ impl Calendar {
         let gone = events.remove(at);
         write(path, &calendar_text(&events)).await?;
         Ok(gone.name)
+    }
+
+    /// Replaces a declared calendar's file by `bytes` (an `.ics`), once read.
+    /// The house's own calendar is not replaced: its events are added one by
+    /// one.
+    ///
+    /// # Errors
+    /// An unknown calendar, the house's own one, a file too large, not an
+    /// iCalendar file or with no event read, or not written.
+    pub async fn import(&self, id: &str, bytes: &[u8]) -> Result<Imported, Refused> {
+        let Some(index) = self.config.calendars.iter().position(|c| c.id == id) else {
+            return Err(refused("calendrier_inconnu"));
+        };
+        if self.config.calendars[index].managed {
+            return Err(refused("calendrier_maison"));
+        }
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(refused("fichier_trop_gros"));
+        }
+        let text = String::from_utf8_lossy(bytes);
+        if !text.contains("BEGIN:VCALENDAR") {
+            return Err(refused("pas_un_calendrier"));
+        }
+        let (tz, _) = self.today();
+        let parsed = ics::parse(&text, &tz);
+        if parsed.events.is_empty() {
+            return Err(refused("aucun_evenement"));
+        }
+        let _writing = self.writing.lock().await;
+        write(&self.files[index], &text).await?;
+        Ok(Imported {
+            events: parsed.events.len(),
+            skipped: parsed.skipped,
+            unrepeated: parsed.unrepeated,
+        })
     }
 
     fn managed_index(&self) -> Result<(usize, &crate::CalendarConfig), Refused> {
@@ -366,6 +411,48 @@ mod tests {
         );
         // Begun yesterday, not over: still a coming event.
         assert!(cal.add("En cours", soon(-1), soon(2), false).await.is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_import_replaces_a_declared_calendar_once_it_reads() {
+        let dir = dir("import");
+        let cal = calendar(&dir);
+        let fixture = std::fs::read(format!(
+            "{}/../../integrations/calendar/fixtures/zone-a.ics",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        assert_eq!(
+            cal.import("vacances", &fixture).await.unwrap(),
+            Imported {
+                events: 10,
+                skipped: 0,
+                unrepeated: 0
+            }
+        );
+        let written = std::fs::read(dir.join("calendars/vacances.ics")).unwrap();
+        assert_eq!(written, fixture);
+        // A broken file, a file with no event, an unknown calendar, the
+        // house's own one: refused, the calendar in place untouched.
+        for (id, bytes) in [
+            ("vacances", b"<html>oops</html>".as_slice()),
+            (
+                "vacances",
+                b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+                    .as_slice(),
+            ),
+            ("inconnu", fixture.as_slice()),
+            ("maison", fixture.as_slice()),
+        ] {
+            assert!(cal.import(id, bytes).await.is_err(), "{id}");
+        }
+        assert_eq!(
+            std::fs::read(dir.join("calendars/vacances.ics")).unwrap(),
+            fixture
+        );
+        let too_big = vec![b'x'; usize::try_from(MAX_FILE).unwrap() + 1];
+        assert!(cal.import("vacances", &too_big).await.is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
