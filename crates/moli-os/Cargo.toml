@@ -7,64 +7,64 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-moli-matter.workspace = true
+moli-matter = { workspace = true, optional = true }
 moli-core.workspace = true
 moli-i18n.workspace = true
 moli-runtime.workspace = true
-moli-voltalis.workspace = true
-moli-z2m.workspace = true
+moli-voltalis = { workspace = true, optional = true }
+moli-z2m = { workspace = true, optional = true }
 moli-zigbee.workspace = true
-moli-zwave.workspace = true
-moli-rfxcom2mqtt.workspace = true
+moli-zwave = { workspace = true, optional = true }
+moli-rfxcom2mqtt = { workspace = true, optional = true }
 moli-api.workspace = true
 moli-weather.workspace = true
-moli-hue.workspace = true
-moli-homeassistant.workspace = true
+moli-hue = { workspace = true, optional = true }
+moli-homeassistant = { workspace = true, optional = true }
 moli-overkiz.workspace = true
-moli-dirigera.workspace = true
+moli-dirigera = { workspace = true, optional = true }
 moli-host.workspace = true
 moli-history.workspace = true
 moli-profile.workspace = true
-moli-enedis.workspace = true
-moli-grdf.workspace = true
-moli-solcast.workspace = true
-moli-navimow.workspace = true
-moli-linky-tic.workspace = true
+moli-enedis = { workspace = true, optional = true }
+moli-grdf = { workspace = true, optional = true }
+moli-solcast = { workspace = true, optional = true }
+moli-navimow = { workspace = true, optional = true }
+moli-linky-tic = { workspace = true, optional = true }
 moli-energy.workspace = true
 moli-tuya.workspace = true
-moli-reolink.workspace = true
-moli-sonos.workspace = true
-moli-airplay.workspace = true
-moli-cast.workspace = true
+moli-reolink = { workspace = true, optional = true }
+moli-sonos = { workspace = true, optional = true }
+moli-airplay = { workspace = true, optional = true }
+moli-cast = { workspace = true, optional = true }
 moli-airzone.workspace = true
-moli-bambu.workspace = true
-moli-esphome.workspace = true
-moli-alexa.workspace = true
-moli-moonraker.workspace = true
-moli-frigate.workspace = true
-moli-victron.workspace = true
-moli-philips.workspace = true
-moli-androidtv.workspace = true
-moli-appletv.workspace = true
-moli-melcloud.workspace = true
-moli-kasa.workspace = true
-moli-recycleapp.workspace = true
+moli-bambu = { workspace = true, optional = true }
+moli-esphome = { workspace = true, optional = true }
+moli-alexa = { workspace = true, optional = true }
+moli-moonraker = { workspace = true, optional = true }
+moli-frigate = { workspace = true, optional = true }
+moli-victron = { workspace = true, optional = true }
+moli-philips = { workspace = true, optional = true }
+moli-androidtv = { workspace = true, optional = true }
+moli-appletv = { workspace = true, optional = true }
+moli-melcloud = { workspace = true, optional = true }
+moli-kasa = { workspace = true, optional = true }
+moli-recycleapp = { workspace = true, optional = true }
 moli-calendar.workspace = true
-moli-engie.workspace = true
-moli-tapo.workspace = true
-moli-lifx.workspace = true
-moli-govee.workspace = true
-moli-shelly.workspace = true
-moli-izypower.workspace = true
-moli-solarman.workspace = true
-moli-jackery.workspace = true
-moli-vicare.workspace = true
-moli-synology.workspace = true
-moli-proxmox.workspace = true
-moli-igd.workspace = true
-moli-freebox.workspace = true
-moli-ipp.workspace = true
-moli-alarm.workspace = true
+moli-engie = { workspace = true, optional = true }
+moli-tapo = { workspace = true, optional = true }
+moli-lifx = { workspace = true, optional = true }
+moli-govee = { workspace = true, optional = true }
+moli-shelly = { workspace = true, optional = true }
+moli-izypower = { workspace = true, optional = true }
+moli-solarman = { workspace = true, optional = true }
+moli-jackery = { workspace = true, optional = true }
+moli-vicare = { workspace = true, optional = true }
+moli-synology = { workspace = true, optional = true }
+moli-proxmox = { workspace = true, optional = true }
+moli-igd = { workspace = true, optional = true }
+moli-freebox = { workspace = true, optional = true }
+moli-ipp = { workspace = true, optional = true }
+moli-alarm = { workspace = true, optional = true }
 moli-helpers.workspace = true
 moli-demo.workspace = true
 jiff.workspace = true
@@ -72,9 +72,9 @@ moli-lights.workspace = true
 moli-outdoor.workspace = true
 moli-scenes.workspace = true
 moli-heating.workspace = true
-moli-presence.workspace = true
-moli-pushover.workspace = true
-moli-telegram.workspace = true
+moli-presence = { workspace = true, optional = true }
+moli-pushover = { workspace = true, optional = true }
+moli-telegram = { workspace = true, optional = true }
 moli-phones.workspace = true
 moli-vehicles.workspace = true
 moli-assistant.workspace = true
@@ -93,6 +93,108 @@ tokio-util.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[features]
+# Every brick by default. A smaller build keeps only some, e.g.
+# `cargo build --no-default-features --features hue,z2m`: a kind left out is
+# refused at start, with its name (see docs/BRIQUES.md).
+default = ["toutes-les-briques"]
+toutes-les-briques = [
+    "airplay",
+    "alarm",
+    "alexa",
+    "androidtv",
+    "appletv",
+    "bambu",
+    "cast",
+    "dirigera",
+    "enedis",
+    "engie",
+    "esphome",
+    "freebox",
+    "frigate",
+    "govee",
+    "grdf",
+    "homeassistant",
+    "hue",
+    "igd",
+    "ipp",
+    "izypower",
+    "jackery",
+    "kasa",
+    "lifx",
+    "linky-tic",
+    "matter",
+    "melcloud",
+    "moonraker",
+    "navimow",
+    "philips",
+    "presence",
+    "proxmox",
+    "pushover",
+    "recycleapp",
+    "reolink",
+    "rfxcom2mqtt",
+    "shelly",
+    "solarman",
+    "solcast",
+    "sonos",
+    "synology",
+    "tapo",
+    "telegram",
+    "vicare",
+    "victron",
+    "voltalis",
+    "z2m",
+    "zwave",
+]
+airplay = ["dep:moli-airplay"]
+alarm = ["dep:moli-alarm"]
+alexa = ["dep:moli-alexa"]
+androidtv = ["dep:moli-androidtv"]
+appletv = ["dep:moli-appletv"]
+bambu = ["dep:moli-bambu"]
+cast = ["dep:moli-cast"]
+dirigera = ["dep:moli-dirigera"]
+enedis = ["dep:moli-enedis"]
+engie = ["dep:moli-engie"]
+esphome = ["dep:moli-esphome"]
+freebox = ["dep:moli-freebox"]
+frigate = ["dep:moli-frigate"]
+govee = ["dep:moli-govee"]
+grdf = ["dep:moli-grdf"]
+homeassistant = ["dep:moli-homeassistant"]
+hue = ["dep:moli-hue"]
+igd = ["dep:moli-igd"]
+ipp = ["dep:moli-ipp"]
+izypower = ["dep:moli-izypower"]
+jackery = ["dep:moli-jackery"]
+kasa = ["dep:moli-kasa"]
+lifx = ["dep:moli-lifx"]
+linky-tic = ["dep:moli-linky-tic"]
+matter = ["dep:moli-matter"]
+melcloud = ["dep:moli-melcloud"]
+moonraker = ["dep:moli-moonraker"]
+navimow = ["dep:moli-navimow"]
+philips = ["dep:moli-philips"]
+presence = ["dep:moli-presence"]
+proxmox = ["dep:moli-proxmox"]
+pushover = ["dep:moli-pushover"]
+recycleapp = ["dep:moli-recycleapp"]
+reolink = ["dep:moli-reolink"]
+rfxcom2mqtt = ["dep:moli-rfxcom2mqtt"]
+shelly = ["dep:moli-shelly"]
+solarman = ["dep:moli-solarman"]
+solcast = ["dep:moli-solcast"]
+sonos = ["dep:moli-sonos"]
+synology = ["dep:moli-synology"]
+tapo = ["dep:moli-tapo"]
+telegram = ["dep:moli-telegram"]
+vicare = ["dep:moli-vicare"]
+victron = ["dep:moli-victron"]
+voltalis = ["dep:moli-voltalis"]
+z2m = ["dep:moli-z2m"]
+zwave = ["dep:moli-zwave"]
 
 [dev-dependencies]
 # The fake Meross plug of the tests checks signatures like a real one.
