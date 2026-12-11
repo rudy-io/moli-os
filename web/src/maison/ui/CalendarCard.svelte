@@ -75,6 +75,7 @@
   let name = $state('');
   let first = $state('');
   let last = $state('');
+  let calm = $state(false);
   let said = $state('');
 
   /** A change asked of Moli: the answer's error said, then the list read again. */
@@ -97,13 +98,16 @@
 
   async function add(event) {
     event.preventDefault();
-    const body = { name, first, last: last || first };
+    const body = { name, first, last: last || first, quiet: calm };
     const ok = await change(
       `/api/calendars/${encodeURIComponent(own.instance)}/events`,
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
       () => t('systeme.calendrier.ajoute', { nom: name.trim() }),
     );
-    if (ok) name = first = last = '';
+    if (ok) {
+      name = first = last = '';
+      calm = false;
+    }
   }
 
   function remove(item) {
@@ -131,6 +135,7 @@
         <input bind:value={name} maxlength="80" required placeholder={t('systeme.calendrier.nom_evenement')} aria-label={t('systeme.calendrier.nom_evenement')} />
         <label>{t('systeme.calendrier.du')} <input type="date" bind:value={first} required /></label>
         <label>{t('systeme.calendrier.au')} <input type="date" bind:value={last} min={first} /></label>
+        <label class="calm"><input type="checkbox" bind:checked={calm} />{t('systeme.calendrier.jour_calme')}</label>
         <button disabled={busy}><Icon name="plus" size={16} />{t('systeme.calendrier.ajouter', { nom: own.name })}</button>
       </form>
     {/if}
@@ -443,6 +448,12 @@
     background: var(--cool-soft);
     color: var(--cool);
     font-weight: 600;
+  }
+
+  .calm {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .said {

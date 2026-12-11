@@ -111,3 +111,15 @@ test('an event of the house’s own calendar keeps its uid, to be removed', () =
   });
   assert.deepEqual(list.map((e) => [e.name, e.uid, e.instance]), [['Noël', null, 'cal'], ['Congés', '1-2@moli', 'cal']]);
 });
+
+test('an event quiet by itself makes a quiet line, its calendar or not', () => {
+  const list = entries({
+    today: '2026-12-11',
+    calendars: [{ instance: 'cal', id: 'maison', name: 'Maison', managed: true, quiet: false, events: [
+      { name: 'Congés', first: '2026-12-21', last: '2026-12-24', uid: 'a', quiet: true },
+      { name: 'Visite', first: '2026-12-15', last: '2026-12-15', uid: 'b' },
+    ] }],
+    holidays: [],
+  });
+  assert.deepEqual(list.map((e) => [e.name, e.quiet]), [['Visite', false], ['Congés', true]]);
+});

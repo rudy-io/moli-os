@@ -226,6 +226,9 @@ pub(crate) struct NewEvent {
     /// `AAAA-MM-JJ`, both included.
     first: String,
     last: String,
+    /// Its days are quiet days, whatever the calendar.
+    #[serde(default)]
+    quiet: bool,
 }
 
 /// `POST /api/calendars/{instance}/events`: a person adds a whole-day event
@@ -250,14 +253,18 @@ pub(crate) async fn add(
         );
     };
     let id = calendar.managed().map(|c| c.id.clone()).unwrap_or_default();
-    match calendar.add(&body.name, first, last).await {
+    match calendar.add(&body.name, first, last, body.quiet).await {
         Ok(uid) => {
             journal(
                 &hub,
                 &caller,
                 &instance,
                 &id,
-                format!("+ {} ({first} → {last})", body.name.trim()),
+                format!(
+                    "+ {} ({first} → {last}){}",
+                    body.name.trim(),
+                    if body.quiet { " · quiet" } else { "" }
+                ),
             );
             Json(json!({ "uid": uid })).into_response()
         }

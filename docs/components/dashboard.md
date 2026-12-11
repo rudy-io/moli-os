@@ -433,7 +433,7 @@ groupés par mois, d'abord les trois premiers mois puis tous sur demande. Une pa
 calendrier (légende en tête), « jour calme » sur un événement d'un calendrier `quiet` et sur un
 férié, « en cours » sur ce qui a commencé et n'est pas fini. Un calendrier illisible est dit
 avec sa raison. Une personne (code de la maison) ajoute un événement au calendrier de la maison
-(`managed`, nom, du … au …) et en retire un (croix) ; chaque changement est journalisé, et la
+(`managed`, nom, du … au …, « jour calme » ou non) et en retire un (croix) ; chaque changement est journalisé, et la
 carte se relit. Voir
 [integrations/calendar](../../integrations/calendar/README.md).
 

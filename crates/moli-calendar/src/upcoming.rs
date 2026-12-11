@@ -59,6 +59,9 @@ pub struct EventView {
     /// The event's `UID`, in the house's own calendar only (to remove it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uid: Option<String>,
+    /// This event makes its days quiet by itself (its calendar may not).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -166,12 +169,12 @@ fn view(calendar: &CalendarConfig, file: Read, today: Date, until: Date) -> Cale
             let managed = calendar.managed;
             let uid =
                 move |e: &'_ ics::Event| -> Option<String> { e.uid.clone().filter(|_| managed) };
-            let mut times: Vec<(Date, Date, &str, Option<String>)> = events
+            let mut times: Vec<(Date, Date, &str, Option<String>, bool)> = events
                 .iter()
                 .flat_map(|e| {
                     e.during(today, until)
                         .into_iter()
-                        .map(move |(from, to)| (from, to, e.name.as_str(), uid(e)))
+                        .map(move |(from, to)| (from, to, e.name.as_str(), uid(e), e.quiet))
                 })
                 .collect();
             times.sort_unstable();
@@ -180,9 +183,10 @@ fn view(calendar: &CalendarConfig, file: Read, today: Date, until: Date) -> Cale
             times.truncate(MAX_EVENTS);
             let events = times
                 .into_iter()
-                .map(|(from, to, name, uid)| EventView {
+                .map(|(from, to, name, uid, quiet)| EventView {
                     name: name.to_owned(),
                     uid,
+                    quiet,
                     first: from.to_string(),
                     // `to` is the day after the last one; a one-day event
                     // has `to` = `from` + 1.
@@ -250,6 +254,7 @@ mod tests {
     fn event(name: &str, from: Date, until: Date) -> ics::Event {
         ics::Event {
             uid: None,
+            quiet: false,
             name: name.into(),
             from,
             until,
@@ -298,6 +303,7 @@ mod tests {
                 first: "2026-12-01".into(),
                 last: "2026-12-07".into(),
                 uid: None,
+                quiet: false,
             }]
         );
         // Over before today: gone.

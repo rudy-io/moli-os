@@ -2,7 +2,8 @@
 //!
 //! - « Jours »: `weekend`, `holiday` (and `holiday_name`), `workday`
 //!   (neither), and `quiet_day`: weekend, holiday, or an event today in a
-//!   calendar marked `quiet`. The French public holidays are worked out
+//!   calendar marked `quiet` (or an event marked so by itself, in the
+//!   house's own calendar). The French public holidays are worked out
 //!   here, with no network ([`holidays`]).
 //! - One device per calendar declared (`[[driver.options.calendar]]`): its
 //!   events come from an iCalendar file in the data folder ([`ics`]), put
@@ -438,16 +439,20 @@ fn publish_days(ctx: &DriverCtx, id: &DeviceId, day: &Day, quiet_event: Option<b
     ctx.set_state(id, "quiet_day", quiet_day(day, quiet_event));
 }
 
-/// Whether a quiet calendar has an event today: `None` while one of them
-/// has never been read and none says yes.
-fn quiet_event<'a>(quiet: impl Iterator<Item = &'a Loaded> + Clone, day: Date) -> Option<bool> {
-    if quiet.clone().any(|l| {
+/// Whether a quiet event happens today: one of a `quiet` calendar (`true`
+/// with its events), or one marked quiet by itself. `None` while one of
+/// these calendars has never been read and none says yes.
+fn quiet_event<'a>(
+    calendars: impl Iterator<Item = (bool, &'a Loaded)> + Clone,
+    day: Date,
+) -> Option<bool> {
+    if calendars.clone().any(|(all, l)| {
         l.events
             .as_ref()
-            .is_some_and(|e| !ics::on(e, day).is_empty())
+            .is_some_and(|e| e.iter().any(|event| (all || event.quiet) && event.on(day)))
     }) {
         Some(true)
-    } else if quiet.into_iter().all(|l| l.events.is_some()) {
+    } else if calendars.into_iter().all(|(_, l)| l.events.is_some()) {
         Some(false)
     } else {
         None
@@ -514,8 +519,8 @@ async fn run(driver: &Calendar, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             .calendars
             .iter()
             .zip(&loaded)
-            .filter(|(c, _)| c.quiet)
-            .map(|(_, l)| l);
+            .filter(|(c, _)| c.quiet || c.managed)
+            .map(|(c, l)| (c.quiet, l));
         publish_days(
             ctx,
             &days_id,
@@ -643,7 +648,7 @@ mod tests {
         let quiet = |day: Date, calendars: &[&Loaded]| {
             quiet_day(
                 &Day::of(day, false),
-                quiet_event(calendars.iter().copied(), day),
+                quiet_event(calendars.iter().map(|l| (true, *l)), day),
             )
         };
         // A Friday at school, then a Tuesday in the Christmas holidays.
@@ -658,6 +663,34 @@ mod tests {
         assert_eq!(
             quiet(date(2026, 12, 22), &[&never_read, &school]),
             Value::Bool(true)
+        );
+        // The house's own calendar (not quiet as a whole): only the events
+        // marked quiet by themselves count.
+        let house = Loaded {
+            events: Some(ics::parse(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Congés\r\nX-MOLI-QUIET:TRUE\r\n\
+                 DTSTART;VALUE=DATE:20261130\r\nDTEND;VALUE=DATE:20261201\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nSUMMARY:Visite\r\n\
+                 DTSTART;VALUE=DATE:20261201\r\nDTEND;VALUE=DATE:20261202\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+                &tz,
+            ).events),
+            ..Loaded::default()
+        };
+        let own = |day: Date| {
+            quiet_day(
+                &Day::of(day, false),
+                quiet_event([(false, &house)].into_iter(), day),
+            )
+        };
+        assert_eq!(
+            own(date(2026, 11, 30)),
+            Value::Bool(true),
+            "time off: quiet"
+        );
+        assert_eq!(
+            own(date(2026, 12, 1)),
+            Value::Bool(false),
+            "a visit: not quiet"
         );
     }
 }

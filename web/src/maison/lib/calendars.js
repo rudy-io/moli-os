@@ -22,7 +22,7 @@ export function entries(data) {
   (data.calendars ?? []).forEach((c, index) => {
     for (const e of c.events ?? []) {
       // `uid`: an event of the house's own calendar, that a person removes.
-      out.push({ name: e.name, first: e.first, last: e.last, calendar: c.name, index, quiet: !!c.quiet, holiday: false, uid: e.uid ?? null, instance: c.instance });
+      out.push({ name: e.name, first: e.first, last: e.last, calendar: c.name, index, quiet: !!c.quiet || !!e.quiet, holiday: false, uid: e.uid ?? null, instance: c.instance });
     }
   });
   for (const h of data.holidays ?? []) {

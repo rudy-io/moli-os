@@ -54,13 +54,19 @@ impl Calendar {
         (tz, today)
     }
 
-    /// Adds an event to the house's calendar: `first` to `last`, whole days.
-    /// Returns its `UID`.
+    /// Adds an event to the house's calendar: `first` to `last`, whole days;
+    /// `quiet`: its days are quiet days (`X-MOLI-QUIET`). Returns its `UID`.
     ///
     /// # Errors
     /// No house calendar, a name empty or too long, days out of order, past,
     /// too far or too long, a calendar full, or the file not written.
-    pub async fn add(&self, name: &str, first: Date, last: Date) -> Result<String, Refused> {
+    pub async fn add(
+        &self,
+        name: &str,
+        first: Date,
+        last: Date,
+        quiet: bool,
+    ) -> Result<String, Refused> {
         let (index, _) = self.managed_index()?;
         let name = name.trim();
         if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control)
@@ -89,6 +95,7 @@ impl Calendar {
             name: name.to_owned(),
             first,
             last,
+            quiet,
         });
         events.sort_by(|a, b| (a.first, a.last, &a.name).cmp(&(b.first, b.last, &b.name)));
         write(path, &calendar_text(&events)).await?;
@@ -127,6 +134,7 @@ impl Calendar {
 /// An event of the house's calendar, as Moli writes it.
 #[derive(Debug, PartialEq, Eq)]
 struct Own {
+    quiet: bool,
     uid: String,
     name: String,
     first: Date,
@@ -145,6 +153,7 @@ async fn own_events(path: &Path, tz: &TimeZone) -> Result<Vec<Own>, Refused> {
         .events
         .into_iter()
         .map(|e| Own {
+            quiet: e.quiet,
             uid: e.uid.unwrap_or_else(new_uid),
             last: e.until.yesterday().unwrap_or(e.from).max(e.from),
             first: e.from,
@@ -207,11 +216,12 @@ fn calendar_text(events: &[Own]) -> String {
         let _ = write!(
             out,
             "BEGIN:VEVENT\r\nUID:{}\r\nDTSTAMP:{stamp}\r\nDTSTART;VALUE=DATE:{}\r\n\
-             DTEND;VALUE=DATE:{}\r\nSUMMARY:{}\r\nEND:VEVENT\r\n",
+             DTEND;VALUE=DATE:{}\r\nSUMMARY:{}\r\n{}END:VEVENT\r\n",
             e.uid,
             day(e.first),
             day(end),
-            escaped(&e.name)
+            escaped(&e.name),
+            if e.quiet { "X-MOLI-QUIET:TRUE\r\n" } else { "" }
         );
     }
     out.push_str("END:VCALENDAR\r\n");
@@ -262,10 +272,13 @@ mod tests {
         let dir = dir("add");
         let cal = calendar(&dir);
         let uid = cal
-            .add(" Congés ; été, \\ ", soon(3), soon(7))
+            .add(" Congés ; été, \\ ", soon(3), soon(7), true)
             .await
             .unwrap();
-        let other = cal.add("Belle-famille", soon(1), soon(1)).await.unwrap();
+        let other = cal
+            .add("Belle-famille", soon(1), soon(1), false)
+            .await
+            .unwrap();
         let ahead = cal.upcoming().await;
         let house = &ahead.calendars[0];
         assert!(house.managed && house.read, "{house:?}");
@@ -303,6 +316,11 @@ mod tests {
                 ),
             ]
         );
+        // Quiet days of its own: the time off, not the visit.
+        assert_eq!(
+            house.events.iter().map(|e| e.quiet).collect::<Vec<_>>(),
+            [false, true]
+        );
         // The school calendar names no event to remove.
         assert!(ahead.calendars[1].events.iter().all(|e| e.uid.is_none()));
         assert_eq!(cal.remove(&uid).await.unwrap(), "Congés ; été, \\");
@@ -315,24 +333,46 @@ mod tests {
     async fn the_house_calendar_keeps_to_its_bounds() {
         let dir = dir("bounds");
         let cal = calendar(&dir);
-        assert!(cal.add("", soon(1), soon(1)).await.is_err(), "no name");
         assert!(
-            cal.add(&"x".repeat(81), soon(1), soon(1)).await.is_err(),
+            cal.add("", soon(1), soon(1), false).await.is_err(),
+            "no name"
+        );
+        assert!(
+            cal.add(&"x".repeat(81), soon(1), soon(1), false)
+                .await
+                .is_err(),
             "too long"
         );
-        assert!(cal.add("Ligne\nautre", soon(1), soon(1)).await.is_err());
-        assert!(cal.add("À l'envers", soon(5), soon(1)).await.is_err());
-        assert!(cal.add("Passé", soon(-9), soon(-2)).await.is_err());
-        assert!(cal.add("Trop loin", soon(400), soon(401)).await.is_err());
-        assert!(cal.add("Trop long", soon(1), soon(400)).await.is_err());
+        assert!(
+            cal.add("Ligne\nautre", soon(1), soon(1), false)
+                .await
+                .is_err()
+        );
+        assert!(
+            cal.add("À l'envers", soon(5), soon(1), false)
+                .await
+                .is_err()
+        );
+        assert!(cal.add("Passé", soon(-9), soon(-2), false).await.is_err());
+        assert!(
+            cal.add("Trop loin", soon(400), soon(401), false)
+                .await
+                .is_err()
+        );
+        assert!(
+            cal.add("Trop long", soon(1), soon(400), false)
+                .await
+                .is_err()
+        );
         // Begun yesterday, not over: still a coming event.
-        assert!(cal.add("En cours", soon(-1), soon(2)).await.is_ok());
+        assert!(cal.add("En cours", soon(-1), soon(2), false).await.is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_house_calendar_is_written_as_icalendar() {
         let text = calendar_text(&[Own {
+            quiet: true,
             uid: "1-1@moli".into(),
             name: "Congés, été".into(),
             first: d(2027, 3, 3),
@@ -348,5 +388,6 @@ mod tests {
             (d(2027, 3, 3), d(2027, 3, 8))
         );
         assert_eq!(parsed.events[0].uid.as_deref(), Some("1-1@moli"));
+        assert!(parsed.events[0].quiet, "a quiet day of its own");
     }
 }

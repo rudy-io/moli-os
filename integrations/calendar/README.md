@@ -76,9 +76,12 @@ repos »). Pour un écran que personne ne règle à la main, l'adresse suffit :
 
 **Le calendrier de la maison** (#375) : un calendrier déclaré avec `managed = true` (un seul)
 est écrit par Moli. Une personne (code de la maison) y **ajoute** un événement à la journée
-(nom, premier et dernier jour) et en **retire** un, depuis la carte ; tant qu'il est vide, son
+(nom, premier et dernier jour, et **jour calme** ou non) et en **retire** un, depuis la carte ; tant qu'il est vide, son
 fichier peut manquer. Bornes : 80 caractères pour le nom, un an au plus, finir aujourd'hui ou
-plus tard et commencer dans les douze mois, 200 événements. Chaque changement est journalisé
+plus tard et commencer dans les douze mois, 200 événements. « Jour calme » est noté dans
+l'événement (`X-MOLI-QUIET:TRUE`, ignoré des autres agendas) : ses jours comptent dans
+`quiet_day` comme ceux d'un calendrier `quiet`, sans que tout le calendrier le soit (des congés
+oui, une visite non). Chaque changement est journalisé
 (réglage `calendar.<instance>.<id>`).
 
 ```toml
@@ -86,7 +89,7 @@ plus tard et commencer dans les douze mois, 200 événements. Chaque changement 
 id = "maison"
 name = "Maison"
 file = "calendars/maison.ics"
-quiet = true      # ses événements font des jours calmes (congés, invités)
+quiet = false     # le calendrier entier ne fait pas de jours calmes ; chaque événement le peut
 managed = true
 ```
 

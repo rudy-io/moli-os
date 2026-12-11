@@ -36,6 +36,9 @@ pub struct Event {
     /// Its `UID`, if the file gives one (the house's calendar names its
     /// events by it, to remove one).
     pub uid: Option<String>,
+    /// `X-MOLI-QUIET:TRUE`: this event makes its days quiet, whatever its
+    /// calendar (an event of the house's calendar chosen so).
+    pub quiet: bool,
 }
 
 /// What a file held.
@@ -347,6 +350,7 @@ struct Draft {
     rule: Option<String>,
     cancelled: bool,
     uid: Option<String>,
+    quiet: bool,
 }
 
 /// `days` and `seconds` after `at`, if the calendar goes that far.
@@ -419,6 +423,7 @@ impl Draft {
             until,
             yearly,
             uid: self.uid,
+            quiet: self.quiet,
         });
     }
 }
@@ -456,6 +461,7 @@ pub fn parse(text_in: &str, tz: &TimeZone) -> Parsed {
                 "RRULE" => event.rule = Some(prop.value.trim().to_owned()),
                 "STATUS" => event.cancelled = value == "CANCELLED",
                 "UID" => event.uid = Some(prop.value.trim().to_owned()),
+                "X-MOLI-QUIET" => event.quiet = value == "TRUE",
                 _ => {}
             },
             _ => {}
