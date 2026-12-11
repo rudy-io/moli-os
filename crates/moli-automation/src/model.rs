@@ -389,11 +389,14 @@ pub enum Op {
 /// constant: `{"from": "<device>/<key>", "add": -0.5}` (`add` is optional,
 /// numbers only). Wherever a `set` or a `state` rule expects a value, so a
 /// setting the household tunes (a target temperature…) drives the automation
-/// without editing it.
+/// without editing it. `"plus": "<device>/<key>"` adds what a second point
+/// holds: a shift the household turns (« warmer, cooler ») over every setting.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FromPoint<'a> {
     pub point: &'a str,
     pub add: Option<f64>,
+    /// A second point whose number is added too.
+    pub plus: Option<&'a str>,
 }
 
 impl<'a> FromPoint<'a> {
@@ -402,14 +405,26 @@ impl<'a> FromPoint<'a> {
     pub fn of(value: &'a Json) -> Option<Self> {
         let fields = value.as_object()?;
         let point = fields.get("from")?.as_str()?;
-        if fields.keys().any(|k| k != "from" && k != "add") {
+        if fields
+            .keys()
+            .any(|k| k != "from" && k != "add" && k != "plus")
+        {
             return None;
         }
         let add = match fields.get("add") {
             None => None,
             Some(n) => Some(n.as_f64()?),
         };
-        Some(Self { point, add })
+        let plus = match fields.get("plus") {
+            None => None,
+            Some(p) => Some(p.as_str()?),
+        };
+        Some(Self { point, add, plus })
+    }
+
+    /// The points it reads: its source, then what it adds.
+    pub fn points(&self) -> impl Iterator<Item = &'a str> {
+        std::iter::once(self.point).chain(self.plus)
     }
 
     /// Looks like a reference (an object with `from`) but is not a valid one.
