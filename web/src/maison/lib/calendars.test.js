@@ -100,3 +100,14 @@ test('the reminder in words', () => {
 });
 
 const pick = (r) => (r ? { name: r.name, days: r.days } : r);
+test('an event of the house’s own calendar keeps its uid, to be removed', () => {
+  const list = entries({
+    today: '2026-12-11',
+    calendars: [
+      { instance: 'cal', id: 'maison', name: 'Maison', managed: true, events: [{ name: 'Congés', first: '2026-12-21', last: '2026-12-24', uid: '1-2@moli' }] },
+      { instance: 'cal', id: 'vacances', name: 'Vacances', quiet: true, events: [{ name: 'Noël', first: '2026-12-19', last: '2027-01-03' }] },
+    ],
+    holidays: [],
+  });
+  assert.deepEqual(list.map((e) => [e.name, e.uid, e.instance]), [['Noël', null, 'cal'], ['Congés', '1-2@moli', 'cal']]);
+});

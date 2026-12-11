@@ -1122,6 +1122,7 @@ RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR\r\nEND:VEVENT\r\n";
                         online: true,
                         color: Some("#e4572e".into()),
                         person: None,
+                        managed: false,
                     },
                     crate::CalendarConfig {
                         id: "ecole".into(),
@@ -1131,6 +1132,7 @@ RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR\r\nEND:VEVENT\r\n";
                         online: false,
                         color: None,
                         person: None,
+                        managed: false,
                     },
                 ],
             },

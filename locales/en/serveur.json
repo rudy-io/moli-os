@@ -212,5 +212,6 @@
   "serveur.famille.trop": "Too many items at once",
   "serveur.famille.zone": "A school holidays zone: A, B or C",
   "serveur.famille.pas_assez": "Not enough stars for this reward",
-  "serveur.famille.photo": "A JPEG, PNG or WebP photo"
+  "serveur.famille.photo": "A JPEG, PNG or WebP photo",
+  "serveur.calendriers.pilote_absent": "The house has no such calendar."
 }

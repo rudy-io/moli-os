@@ -74,4 +74,20 @@ au bout duquel il y revient quand personne n'y touche (réglages de l'écran, «
 repos »). Pour un écran que personne ne règle à la main, l'adresse suffit :
 `http://<maison>:8790/?accueil=calendrier&retour=5#/calendrier`.
 
+**Le calendrier de la maison** (#375) : un calendrier déclaré avec `managed = true` (un seul)
+est écrit par Moli. Une personne (code de la maison) y **ajoute** un événement à la journée
+(nom, premier et dernier jour) et en **retire** un, depuis la carte ; tant qu'il est vide, son
+fichier peut manquer. Bornes : 80 caractères pour le nom, un an au plus, finir aujourd'hui ou
+plus tard et commencer dans les douze mois, 200 événements. Chaque changement est journalisé
+(réglage `calendar.<instance>.<id>`).
+
+```toml
+[[driver.options.calendar]]
+id = "maison"
+name = "Maison"
+file = "calendars/maison.ics"
+quiet = true      # ses événements font des jours calmes (congés, invités)
+managed = true
+```
+
 Fixture : un extrait du calendrier scolaire de la zone A tel que publié (données publiques ; les `UID` en `@example.com`).

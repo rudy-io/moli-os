@@ -17,6 +17,7 @@
 //! `timezone`: the points are worked out again every minute.
 
 pub mod agenda;
+pub mod edit;
 pub mod holidays;
 pub mod ics;
 pub mod online;
@@ -70,6 +71,10 @@ pub struct CalendarConfig {
     /// An event of this calendar makes the day quiet (`quiet_day`).
     #[serde(default)]
     pub quiet: bool,
+    /// The house's own calendar (#375): Moli writes it, a person adds and
+    /// removes events from the dashboard. One at most; absent, it is empty.
+    #[serde(default)]
+    pub managed: bool,
     /// Fetched from its secret iCalendar address (given in the dashboard)
     /// into `file`, every [`FETCH_EVERY`].
     #[serde(default)]
@@ -111,6 +116,8 @@ pub struct Calendar {
     config: Config,
     /// Each calendar's file, in the data folder.
     files: Vec<PathBuf>,
+    /// One change of a file at a time ([`edit`]).
+    writing: tokio::sync::Mutex<()>,
 }
 
 /// A file of the data folder: a relative path that stays in it.
@@ -167,7 +174,15 @@ impl Calendar {
                     .with_context(|| format!("calendar {id:?}"))?,
             );
         }
-        Ok(Self { config, files })
+        anyhow::ensure!(
+            config.calendars.iter().filter(|c| c.managed).count() <= 1,
+            "one calendar at most is the house's own (managed = true)"
+        );
+        Ok(Self {
+            config,
+            files,
+            writing: tokio::sync::Mutex::new(()),
+        })
     }
 
     /// The calendars declared, in order.
@@ -310,6 +325,13 @@ async fn refresh(
 ) {
     let meta = match tokio::fs::metadata(path).await {
         Ok(meta) => meta,
+        // The house's own calendar before its first event: empty.
+        Err(e) if calendar.managed && e.kind() == std::io::ErrorKind::NotFound => {
+            loaded.events = Some(Vec::new());
+            loaded.problem = None;
+            loaded.read = None;
+            return;
+        }
         Err(e) => {
             // An online calendar not fetched yet: no file until then.
             let key = if calendar.online {
@@ -527,6 +549,7 @@ mod tests {
             online: false,
             color: None,
             person: None,
+            managed: false,
         }
     }
 
