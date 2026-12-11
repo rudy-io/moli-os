@@ -44,7 +44,8 @@
   import { themeList, pickTheme, applyTheme } from './lib/themes.js';
   import { readSaved, menuSettings, orderTabs, moveTab } from './lib/menu.js';
   import { calendarPresent } from './lib/calendars.js';
-  import { homeFromQuery, IDLE_CHOICES, readIdle, idleDue, homeAt, sleepDue } from './lib/screen-home.js';
+  import { homeFromQuery, IDLE_CHOICES, readIdle, idleDue, homeAt, sleepDue, anyTrue } from './lib/screen-home.js';
+  import CameraTile from './ui/CameraTile.svelte';
 
   let { route } = $props();
   $effect(() => {
@@ -147,19 +148,35 @@
   // Sleep: a black page when nobody is in the room (the wall screen; its Pi
   // lowers the backlight too), back at the first presence or touch.
   let sleepAfter = $state(readIdle(readPref('maison-veille', '0')));
-  let presencePoint = $state(readPref('maison-presence', ''));
+  let presencePoints = $state(readPref('maison-presence', ''));
+  let wakePoints = $state(readPref('maison-reveil', ''));
   let asleep = $state(false);
-  const present = $derived.by(() => {
-    if (!presencePoint) return false;
-    const at = presencePoint.lastIndexOf('/');
-    return hub.devices[presencePoint.slice(0, at)]?.state?.[presencePoint.slice(at + 1)]?.value === true;
+  // Keeps it awake: anyone seen by any of them. Wakes it: those asked (a
+  // camera's person rather than any movement), else the same.
+  const present = $derived(anyTrue(presencePoints, hub.devices));
+  const waking = $derived(anyTrue(wakePoints || presencePoints, hub.devices));
+
+  // The doorbell, shown big when someone rings or stands at the door, for
+  // a minute after.
+  let doorbell = $state(readPref('maison-sonnette', ''));
+  let doorOpen = $state(false);
+  let doorTimer;
+  const ringing = $derived(!!doorbell && anyTrue(`${doorbell}/doorbell,${doorbell}/person`, hub.devices));
+  $effect(() => {
+    if (!ringing) return;
+    doorOpen = true;
+    wake();
+    clearTimeout(doorTimer);
+    return () => (doorTimer = setTimeout(() => (doorOpen = false), 60_000));
   });
 
   onMount(() => {
     const asked = homeFromQuery(location.search);
     if (asked) setHome(asked.page ?? homeText, asked.idle ?? homeIdle);
     if (asked?.sleep !== undefined) savePref('maison-veille', String((sleepAfter = asked.sleep)));
-    if (asked?.presence !== undefined) savePref('maison-presence', (presencePoint = asked.presence));
+    if (asked?.presence !== undefined) savePref('maison-presence', (presencePoints = asked.presence));
+    if (asked?.wake !== undefined) savePref('maison-reveil', (wakePoints = asked.wake));
+    if (asked?.door !== undefined) savePref('maison-sonnette', (doorbell = asked.door));
     // Opened on the house's home: this screen's own instead. Only when the
     // page opens: the menu's « Accueil » still leads to the house's.
     if (homePage && /^#?\/?$/.test(location.hash)) location.replace(`#/${homePage}`);
@@ -177,7 +194,7 @@
         touched = now;
         location.hash = `#/${homePage}`;
       }
-      if (!asleep && sleepDue({ sleep: sleepAfter, seen, touched, now, present, busy })) asleep = true;
+      if (!asleep && sleepDue({ sleep: sleepAfter, seen, touched, now, present: present || doorOpen, busy })) asleep = true;
     };
     wake = () => {
       seen = Date.now();
@@ -248,7 +265,7 @@
 
   let wake = () => {};
   $effect(() => {
-    if (present) wake();
+    if (waking) wake();
   });
 
   onMount(() => {
@@ -499,6 +516,16 @@
 
   {#if hub.session?.setup && !home.setupLater}
     <Setup onlater={() => (home.setupLater = true)} />
+  {/if}
+
+  {#if doorOpen && doorbell}
+    <div class="door" role="dialog" aria-modal="true" aria-label={t('maison.accueil.sonnette')}>
+      <div class="doorbar">
+        <h2>{t('maison.accueil.sonnette')}</h2>
+        <button class="close" onclick={() => (clearTimeout(doorTimer), (doorOpen = false))} aria-label={t('commun.fermer')}><Icon name="close" size={26} /></button>
+      </div>
+      <CameraTile id={doorbell} name={t('maison.accueil.sonnette')} refresh={1} big />
+    </div>
   {/if}
 
   {#if asleep}
@@ -1164,5 +1191,44 @@
     border: 0;
     background: #000;
     cursor: none;
+  }
+  .door {
+    position: fixed;
+    inset: 0;
+    z-index: 9000;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 12px;
+    padding: 16px 24px 24px;
+    background: rgb(0 0 0 / 0.88);
+    color: #fff;
+  }
+  .doorbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .doorbar h2 {
+    margin: 0;
+    font-size: 1.6rem;
+  }
+  .door .close {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border: 0;
+    border-radius: 50%;
+    background: rgb(255 255 255 / 0.16);
+    color: #fff;
+  }
+  .door :global(.cam),
+  .door :global(.frame) {
+    height: 100%;
+    min-height: 0;
+    aspect-ratio: auto;
+  }
+  .door :global(.frame img) {
+    object-fit: contain;
   }
 </style>

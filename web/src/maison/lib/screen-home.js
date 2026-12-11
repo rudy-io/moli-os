@@ -5,7 +5,10 @@
 // `?accueil=calendrier&retour=5`. The home may change with the hour
 // (`?accueil=calendrier,10h:energie,18h:calendrier`: the calendar in the
 // morning, the energy in the day), and the screen may sleep (a black page)
-// when nobody is in the room (`&veille=10&presence=<device>/<point>`).
+// when nobody is in the room (`&veille=10&presence=<device>/<point>,…`:
+// what keeps it awake; `&reveil=…`: what wakes it, by default the same),
+// and show the doorbell when someone rings or stands at the door
+// (`&sonnette=<device>`).
 // Pure functions, tested in screen-home.test.js.
 
 /** The return delays offered, in minutes (0: never). */
@@ -51,7 +54,19 @@ export function homeAt(text, date) {
 /** A presence point (`<device>/<key>`), or null. */
 const pointPath = (text) => (/^\w[\w:.-]{0,79}\/\w[\w.-]{0,39}$/.test(text) && !text.includes('..') ? text : null);
 
-/** What the address asks for, or null: `{ page?, idle?, sleep?, presence? }`
+/** Points, comma separated: the valid ones, joined again. */
+export const pointList = (text) =>
+  String(text ?? '')
+    .split(',')
+    .map((x) => pointPath(x.trim()))
+    .filter(Boolean)
+    .slice(0, 8)
+    .join(',');
+
+/** A device id, or null. */
+const devicePath = (text) => (/^\w[\w:.-]{0,79}$/.test(text) && !text.includes('..') ? text : null);
+
+/** What the address asks for, or null: `{ page?, idle?, sleep?, presence?, wake?, door? }`
  *  (`page`: the home, one page or pages by the hour). */
 export function homeFromQuery(search) {
   const query = new URLSearchParams(search ?? '');
@@ -62,7 +77,9 @@ export function homeFromQuery(search) {
   }
   if (query.has('retour')) out.idle = readIdle(query.get('retour'));
   if (query.has('veille')) out.sleep = readIdle(query.get('veille'));
-  if (query.has('presence')) out.presence = pointPath((query.get('presence') ?? '').trim()) ?? '';
+  if (query.has('presence')) out.presence = pointList(query.get('presence'));
+  if (query.has('reveil')) out.wake = pointList(query.get('reveil'));
+  if (query.has('sonnette')) out.door = devicePath((query.get('sonnette') ?? '').trim()) ?? '';
   return Object.keys(out).length ? out : null;
 }
 
@@ -80,4 +97,15 @@ export function idleDue({ idle, touched, now, route, home, busy }) {
   if (now - touched < idle * 60_000) return false;
   const page = String(route ?? '').split('/')[0] ?? '';
   return page !== (home ?? '') || String(route ?? '').includes('/');
+}
+
+/** Whether any of these points (`a/b,c/d`) is true in the devices. */
+export function anyTrue(list, devices) {
+  return String(list ?? '')
+    .split(',')
+    .filter(Boolean)
+    .some((p) => {
+      const at = p.lastIndexOf('/');
+      return devices?.[p.slice(0, at)]?.state?.[p.slice(at + 1)]?.value === true;
+    });
 }

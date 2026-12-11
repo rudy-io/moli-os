@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { homeFromQuery, readIdle, idleDue, homeAt, homeSchedule, sleepDue } from './screen-home.js';
+import { homeFromQuery, readIdle, idleDue, homeAt, homeSchedule, sleepDue, anyTrue } from './screen-home.js';
 
 test('the address may set the home page and the delay', () => {
   assert.deepEqual(homeFromQuery('?accueil=calendrier&retour=5'), { page: 'calendrier', idle: 5 });
@@ -51,6 +51,15 @@ test('the home may change with the hour', () => {
 test('the address may make the screen sleep when nobody is there', () => {
   assert.deepEqual(homeFromQuery('?veille=10&presence=z2m:0xab/occupancy'), { sleep: 10, presence: 'z2m:0xab/occupancy' });
   assert.deepEqual(homeFromQuery('?presence=../x'), { presence: '' });
+  assert.deepEqual(homeFromQuery('?presence=a:1/occupancy,cam:2/person,../x&reveil=cam:2/person&sonnette=reolink:X1'), {
+    presence: 'a:1/occupancy,cam:2/person',
+    wake: 'cam:2/person',
+    door: 'reolink:X1',
+  });
+  const devices = { 'a:1': { state: { occupancy: { value: false } } }, 'cam:2': { state: { person: { value: true } } } };
+  assert.equal(anyTrue('a:1/occupancy,cam:2/person', devices), true);
+  assert.equal(anyTrue('a:1/occupancy', devices), false);
+  assert.equal(anyTrue('', devices), false);
   const base = { sleep: 10, seen: 0, touched: 0, now: 11 * 60_000, present: false, busy: false };
   assert.equal(sleepDue(base), true);
   assert.equal(sleepDue({ ...base, present: true }), false, 'someone there');
