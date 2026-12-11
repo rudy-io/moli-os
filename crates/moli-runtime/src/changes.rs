@@ -395,8 +395,22 @@ impl Changes {
             return Ok(());
         };
         let ts = now_ms();
-        let after_change = self.lock().next_id - 1;
-        let id = ts.to_string();
+        // Two sessions opened in the same millisecond each get their own
+        // point (`begin` serializes the openings, so no race here).
+        let (after_change, id) = {
+            let state = self.lock();
+            let taken = |id: &str| {
+                state.points.iter().any(|p| p.id == id)
+                    || o.data_dir.join(POINTS_DIR).join(id).exists()
+            };
+            let mut id = ts.to_string();
+            let mut n = 1;
+            while taken(&id) {
+                id = format!("{ts}-{n}");
+                n += 1;
+            }
+            (state.next_id - 1, id)
+        };
         let point = RestorePoint {
             id: id.clone(),
             ts,
@@ -515,7 +529,7 @@ fn load_points(dir: &Path) -> Vec<RestorePoint> {
             Some(point)
         })
         .collect();
-    points.sort_by_key(|p| p.ts);
+    points.sort_by(|a, b| (a.ts, a.id.len(), &a.id).cmp(&(b.ts, b.id.len(), &b.id)));
     points
 }
 
