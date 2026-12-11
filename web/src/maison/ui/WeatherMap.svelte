@@ -6,13 +6,14 @@
 <script>
   // The weather map around the house (lib/windmap.js) in a box of any
   // size: the house at (tx, ty) of the box, the hour shown (0 = now).
+  // quiet: behind words (a lighter veil of clouds).
   import { onMount } from 'svelte';
   import { mdiAirplane } from '@mdi/js';
   import { WindMap, viewAround, loadLand } from '../lib/windmap.js';
 
   // `planes`: the planes to show over the map (their place on it, 0..1);
   // with `onpick` each one is a button, `picked` the id of the chosen one.
-  let { map, hour = 0, tx = 0.5, ty = 0.5, house = true, planes = [], picked = null, onpick = null } = $props();
+  let { map, hour = 0, tx = 0.5, ty = 0.5, house = true, quiet = false, planes = [], picked = null, onpick = null } = $props();
 
   let W = $state(0);
   let H = $state(0);
@@ -36,7 +37,7 @@
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // A plain copy: the drawing reads it thousands of times a frame.
     lastMap = map;
-    wm = new WindMap(land, air, map ? $state.snapshot(map) : null, { still });
+    wm = new WindMap(land, air, map ? $state.snapshot(map) : null, { still, quiet });
     wm.start();
     const visibility = () => (document.hidden ? wm.stop() : wm.start());
     document.addEventListener('visibilitychange', visibility);

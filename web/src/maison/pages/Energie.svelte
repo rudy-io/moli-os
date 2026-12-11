@@ -447,21 +447,6 @@
 
     </div>
 
-    <EnergyFlow />
-
-    <!-- The day hour by hour: used, from the sun, bought, the usual day, and
-         with panels what they made against the forecast (solcast driver). -->
-    {#if week && !(late && !hasCircuits)}
-      <DayEnergy
-        {week}
-        {windows}
-        {base}
-        cost={s.today.total.cost}
-        currency={cur}
-        foot={windows.length ? t('energie.journee.creuses', { windows: windows.map(windowText).join(t('energie.et')) }) : ''}
-      />
-    {/if}
-
     {#if tips.length}
       <section class="card tips">
         <div class="card-head"><h2><Icon name="sparkles" size={18} />{t('energie.conseils.titre')}</h2></div>
@@ -544,6 +529,23 @@
 
     <!-- Peak and off-peak only for a house with such a tariff ([energy.tariff]). -->
     {#if s?.period_point}<TariffPie {windows} />{/if}
+
+    <!-- The day hour by hour: used, from the sun, bought, the usual day, and
+         with panels what they made against the forecast (solcast driver). -->
+    {#if week && !(late && !hasCircuits)}
+      <DayEnergy
+        {week}
+        {windows}
+        {base}
+        cost={s.today.total.cost}
+        currency={cur}
+        foot={windows.length ? t('energie.journee.creuses', { windows: windows.map(windowText).join(t('energie.et')) }) : ''}
+      />
+    {/if}
+
+    <!-- The live flow: after the day, as the page always read (advice and what
+         draws now first). -->
+    <EnergyFlow />
 
     <section class="card">
       <div class="card-head">
