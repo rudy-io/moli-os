@@ -316,6 +316,40 @@ pub enum Action {
         from: Option<Value>,
         to: Value,
     },
+    /// A remote connector (an assistant reaching the house from the
+    /// Internet): a grant given, used the first time, removed; the remote
+    /// access switched off or back on. Never a token.
+    Connector {
+        event: ConnectorEvent,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grant: Option<String>,
+        /// The assistant, as it registered (`Claude`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
+        /// `lire`, `piloter` or `configurer`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
+    },
+}
+
+/// What happened to a remote connector's grant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectorEvent {
+    /// A person gave it, with the house's code.
+    Granted,
+    /// The assistant used it for the first time.
+    FirstUse,
+    /// A person removed it (or all of them).
+    Revoked,
+    /// A refresh token came back once used: the grant is removed.
+    Replayed,
+    /// Its person left the house: removed with them.
+    PersonGone,
+    /// The remote access was switched off: every grant suspended.
+    Suspended,
+    /// Switched back on by a person.
+    Resumed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

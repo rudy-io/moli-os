@@ -655,6 +655,16 @@ impl People {
         }
     }
 
+    /// When a person still of the house was added (ms): someone removed and
+    /// added again under the same name is another person.
+    pub(crate) fn since(&self, id: &str) -> Option<u64> {
+        lock(&self.book)
+            .people
+            .iter()
+            .find(|p| p.id == id && active(p))
+            .map(|p| p.created)
+    }
+
     pub(crate) fn get(&self, id: &str) -> Option<PersonRef> {
         lock(&self.book)
             .people

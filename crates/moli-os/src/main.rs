@@ -600,6 +600,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         demo: config.server.demo,
         mcp_disabled_tools: config.mcp.disabled_tools()?,
         mcp_admin_openings: config.mcp.admin.openings,
+        connector: config.mcp.connector(),
         household: Some(household),
         phones: gates.phones,
         vehicles: gates.vehicles,

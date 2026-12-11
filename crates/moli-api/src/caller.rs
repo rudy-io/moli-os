@@ -48,6 +48,9 @@ pub(crate) enum Via {
     Visitor,
     /// From the Internet, a person signed in with their password.
     Person,
+    /// A remote connector (an assistant's server): it reaches its own
+    /// route only (`/connector/mcp`), where its OAuth token is checked.
+    Connector,
 }
 
 /// What [`identify`] needs: the Access verifier, and whether this house is
@@ -157,6 +160,22 @@ fn guest_allowed(method: &Method, path: &str) -> bool {
         || (path.starts_with("/api/people/") && path.ends_with("/password"))
 }
 
+/// A remote connector's request: its OAuth token is all that counts
+/// (checked by the route), never a cookie nor where it comes from.
+fn as_connector(path: &str, caller: &mut Caller) -> bool {
+    if path != crate::connector::MCP_PATH {
+        return false;
+    }
+    *caller = Caller {
+        remote: caller.remote,
+        admin_agent: None,
+        key: format!("connector:{}", caller.key),
+        via: Via::Connector,
+        person: None,
+    };
+    true
+}
+
 /// What a stranger may reach: the dashboard's files (its sign-in page) and
 /// signing in. Nothing that reads or changes the house.
 fn public(method: &Method, path: &str) -> bool {
@@ -167,6 +186,9 @@ fn public(method: &Method, path: &str) -> bool {
         // The app's Google sign-in handoff: its one-time code and secret are
         // the proof (appli.rs).
         || (path == "/api/phones/handoff" && method == Method::POST)
+        // The remote connector's OAuth: what the assistants' servers call
+        // before any grant (connector.rs). Off without `[mcp.remote]`.
+        || (matches!(path, "/oauth/register" | "/oauth/token") && method == Method::POST)
 }
 
 /// What a visitor may not change in a demo house: everything but playing
@@ -255,6 +277,7 @@ impl Caller {
             Via::Outside => "outside",
             Via::Phone => "phone",
             Via::Vehicle => "vehicle",
+            Via::Connector => "connector",
             Via::Visitor => "visitor",
             Via::Person => "person",
         }
@@ -475,9 +498,11 @@ pub(crate) async fn identify(
         // checks the token before spending a vehicle's own budget.
         caller.via = Via::Vehicle;
     }
+    let connector = as_connector(request.uri().path(), &mut caller);
     // Who it is, when Access named nobody: the person signed in on this
     // browser (from anywhere: a phone moves).
-    if caller.person.is_none()
+    if !connector
+        && caller.person.is_none()
         && let Some(person) = gate.people.signed_in(request.headers())
     {
         if caller.via == Via::Outside {

@@ -113,6 +113,53 @@ pub struct McpConfig {
     /// What an admin key (`moli-os admin-key`) may do beyond the default.
     #[serde(default)]
     pub admin: McpAdminConfig,
+    /// The remote connector: an assistant (Claude, ChatGPT…) reaches the
+    /// house from the Internet with a grant a person gives in the dashboard.
+    /// Absent: off.
+    #[serde(default)]
+    pub remote: Option<McpRemoteConfig>,
+}
+
+/// `[mcp.remote]` (docs/components/connecteur.md).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpRemoteConfig {
+    /// The connector's public address, `https://<host>/connector/mcp`,
+    /// behind the house's tunnel or proxy. Its host is allowed.
+    pub url: String,
+    /// The longest grant a person may give, in days.
+    #[serde(default = "McpRemoteConfig::default_max_days")]
+    pub max_days: u32,
+    /// More hosts an assistant may be sent back to after a grant
+    /// (`claude.ai` and `chatgpt.com` always may).
+    #[serde(default)]
+    pub redirect_hosts: Vec<String>,
+    /// `camera_snapshot` on the connector: the image leaves for the
+    /// assistant's provider (protected rooms stay refused).
+    #[serde(default)]
+    pub cameras: bool,
+    /// `history_sql` on the connector: all the history, without the rooms'
+    /// filter.
+    #[serde(default)]
+    pub history_sql: bool,
+}
+
+impl McpRemoteConfig {
+    fn default_max_days() -> u32 {
+        365
+    }
+
+    /// As the API takes it.
+    #[must_use]
+    pub fn options(&self) -> moli_api::ConnectorOptions {
+        moli_api::ConnectorOptions {
+            url: self.url.trim().to_owned(),
+            max_days: self.max_days,
+            redirect_hosts: self.redirect_hosts.clone(),
+            cameras: self.cameras,
+            history_sql: self.history_sql,
+        }
+    }
 }
 
 /// `[mcp.admin]`.
@@ -139,6 +186,11 @@ impl McpConfig {
             }
         }
         Ok(self.disabled_tools.clone())
+    }
+
+    /// `[mcp.remote]`, as the API takes it.
+    pub fn connector(&self) -> Option<moli_api::ConnectorOptions> {
+        self.remote.as_ref().map(McpRemoteConfig::options)
     }
 }
 
@@ -538,6 +590,9 @@ impl Config {
 
     fn check(&self) -> anyhow::Result<()> {
         self.mcp.disabled_tools()?;
+        if let Some(remote) = &self.mcp.remote {
+            remote.options().check().map_err(anyhow::Error::msg)?;
+        }
         if !moli_i18n::languages().contains(&self.server.language.as_str()) {
             bail!(
                 "[server] language = {:?}: Moli speaks {}",
@@ -744,6 +799,51 @@ mod tests {
         let config: Config = toml::from_str("[mcp.admin]\nopenings = true\n").unwrap();
         assert!(config.mcp.admin.openings);
         assert!(toml::from_str::<Config>("[mcp.admin]\nopening = true\n").is_err());
+    }
+
+    #[test]
+    fn the_remote_connector_is_off_unless_declared_and_its_url_is_checked() {
+        let config: Config = toml::from_str(
+            "[mcp]
+",
+        )
+        .unwrap();
+        assert!(config.mcp.remote.is_none());
+        let config: Config = toml::from_str(
+            "[mcp.remote]
+url = \"https://maison.example/connector/mcp\"
+",
+        )
+        .unwrap();
+        config.check().unwrap();
+        let remote = config.mcp.remote.as_ref().unwrap().options();
+        assert_eq!(remote.max_days, 365);
+        assert!(!remote.cameras && !remote.history_sql);
+        for wrong in [
+            "url = \"http://maison.example/connector/mcp\"",
+            "url = \"https://maison.example/mcp\"",
+            "url = \"https://maison.example/connector/mcp\"
+max_days = 0",
+            "url = \"https://maison.example/connector/mcp\"
+redirect_hosts = [\"https://x\"]",
+        ] {
+            let config: Config = toml::from_str(&format!(
+                "[mcp.remote]
+{wrong}
+"
+            ))
+            .unwrap();
+            assert!(config.check().is_err(), "{wrong}");
+        }
+        assert!(
+            toml::from_str::<Config>(
+                "[mcp.remote]
+url = \"https://a/connector/mcp\"
+camera = true
+"
+            )
+            .is_err()
+        );
     }
 
     #[test]

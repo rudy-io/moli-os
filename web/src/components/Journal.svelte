@@ -51,6 +51,11 @@
       const target = SETTINGS.includes(a.name) ? t(`systeme.journal.reglage.${a.name}`) : a.name;
       return { target, detail: t('systeme.journal.reglage_change', { from: a.from ?? '—', to: a.to }) };
     }
+    if (a.kind === 'connector') {
+      const EVENTS = ['granted', 'first_use', 'revoked', 'replayed', 'person_gone', 'suspended', 'resumed'];
+      const scope = a.scope ? ` (${t(`connecteur.portee.${a.scope}`)})` : '';
+      return { target: a.client ?? t('systeme.journal.connecteur.distant'), detail: `${word(EVENTS, 'connecteur', a.event)}${scope}` };
+    }
     const d = hub.devices[a.device];
     const parts = [a.label.name, a.label.room].filter(Boolean).join(' · ');
     return { target: d ? deviceName(d) : a.device, detail: t('systeme.journal.etiquette', { value: parts || t('systeme.journal.effacee') }) };

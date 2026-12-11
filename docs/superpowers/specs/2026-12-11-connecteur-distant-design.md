@@ -410,7 +410,7 @@ joindre.
 |---|---|---|
 | Jeton volé ou rejoué | 1 h, `aud` vérifiée, famille révoquée au rejeu d'un rafraîchissement | batterie d'attaque (C4) |
 | Relais compromis | ne crée ni n'élargit d'accord (signés par la box) ; peut se servir des accords existants dans leur portée, comme un tunnel compromis (limite assumée) ; bouton qui coupe la liaison ; journal | test : accord inconnu ou portée élargie refusés |
-| Hameçonnage de l'accord | code tapé dans la maison, hôte de retour affiché tel quel, code de la maison | test : demande expirée, code faux, essais limités |
+| Hameçonnage de l'accord | code tapé dans la maison par une personne connectée à son nom, code de la maison ; l'hôte de retour ne prouve rien (il se recopie) : la carte montre l'âge et l'origine de la demande et met en garde, toute la maison est prévenue de chaque accord. Risque résiduel assumé (RFC 8628 § 5.4) en mode direct, fermé plus tard par une confirmation dans le navigateur même qui a ouvert la page | test : demande expirée, code faux, essais limités (C4) |
 | Injection de prompt dans l'assistant | portée, garde, retenue pour une personne, débits | tests existants de la garde + portée par outil |
 | Client malveillant (DCR, CIMD) | adresses de retour fermées par défaut, CIMD vers Internet public seulement | test : adresse privée refusée, hôte non listé refusé |
 | Sortie d'une pièce protégée par une étiquette | refus déjà tenu par la garde pour tout agent | test de `rename_room` (C1) |

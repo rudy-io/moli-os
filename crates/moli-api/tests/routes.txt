@@ -149,3 +149,15 @@ GET    /api/weather/planes/{call}/route     foyer   oui
 GET    /api/weather/land/{z}/{x}/{y}       foyer   oui
 POST   /mcp                                foyer   non
 POST   /mcp/readonly                       foyer   non  # reads only: every tool outside the `lire` scope is switched off
+GET    /.well-known/oauth-protected-resource                  public  oui   # remote connector ([mcp.remote]; 404 without): its metadata
+GET    /.well-known/oauth-protected-resource/connector/mcp    public  oui   # the same, suffixed with the connector's path
+GET    /.well-known/oauth-authorization-server                public  oui   # the box as authorization server (direct mode)
+POST   /oauth/register                     public  oui   # DCR: return addresses on the closed list, bounded
+GET    /oauth/authorize                    public  oui   # shows a code to type in the dashboard, nothing else
+POST   /oauth/token                        public  oui   # one-time code + PKCE, or a rotating refresh token
+POST   /connector/mcp                      jeton   oui   # an OAuth access token of a live grant; nothing else opens it
+GET    /api/connectors                     foyer   oui   # the grants (never a token)
+POST   /api/connectors/claim               humain  oui   # the page's code, then the house's code; configurer: an owner
+PUT    /api/connectors/suspended           foyer   oui   # off: anyone of the household; back on: a person with the code, from home (checked after the body)
+DELETE /api/connectors                     foyer   oui   # every grant (safe: it only takes away)
+DELETE /api/connectors/{id}                foyer   oui   # its person or an owner
