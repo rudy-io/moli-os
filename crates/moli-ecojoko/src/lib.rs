@@ -23,15 +23,18 @@ use serde::Deserialize;
 use serde_json::json;
 
 const API_HOST: &str = "service.ecojoko.com";
-/// Ecojoko serves degraded data to a browser-like or HA User-Agent, so a
-/// little_monkey-style one is kept.
-const UA: &str = "Mozilla/5.0 (compatible; moli-ecojoko/1.0)";
+/// Ecojoko serves degraded data without a browser-like User-Agent, so a
+/// little_monkey-style one is kept; the project URL is added so the service
+/// knows who is calling.
+const UA: &str = "Mozilla/5.0 (compatible; moli-ecojoko/1.0; +https://github.com/rudy-io/moli-os)";
 const USERNAME: &str = "username";
 const PASSWORD: &str = "password";
 const MAX_RESPONSE: usize = 1 << 20;
-const TIMEOUT: Duration = Duration::from_secs(20);
+const TIMEOUT: Duration = Duration::from_secs(10);
 /// Failed polls in a row before the monitor is shown as unreachable.
 const PATIENCE: u32 = 3;
+/// Longest wait between sign-in attempts after a connection failure.
+const BACKOFF_CAP: Duration = Duration::from_secs(300);
 /// How long the cloud keeps feeding live data after `/gateways` is read.
 const KEEP_LIVE: Duration = Duration::from_secs(270);
 
@@ -157,12 +160,17 @@ fn cookie_header(headers: &http::HeaderMap) -> anyhow::Result<HeaderValue> {
 }
 
 /// A gateway id or device id, as a string whether the API sends it as a number
-/// or a string.
+/// or a string. These ids go straight into request paths, so an id that is not
+/// made of letters, digits and `-` is refused rather than left to rewrite the
+/// path with a `?`, `#` or `..`.
 fn id_of(value: &serde_json::Value) -> Option<String> {
-    if let Some(text) = value.as_str() {
-        return Some(text.to_owned());
-    }
-    value.as_i64().map(|n| n.to_string())
+    let text = match value.as_str() {
+        Some(text) => text.to_owned(),
+        None => value.as_i64()?.to_string(),
+    };
+    text.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        .then_some(text)
 }
 
 /// Reads `/gateways`: the first gateway, its POWER_METER and TEMP_HUM devices.
@@ -189,7 +197,9 @@ fn parse_gateways(body: &[u8]) -> anyhow::Result<(String, String, Option<String>
     let mut temp_hum = None;
     if let Some(devices) = first.get("devices").and_then(serde_json::Value::as_array) {
         for device in devices {
-            let kind = device.get("device_type").and_then(serde_json::Value::as_str);
+            let kind = device
+                .get("device_type")
+                .and_then(serde_json::Value::as_str);
             let id = device.get("device_id").and_then(id_of);
             match kind {
                 Some("POWER_METER") => power_meter = id,
@@ -198,14 +208,16 @@ fn parse_gateways(body: &[u8]) -> anyhow::Result<(String, String, Option<String>
             }
         }
     }
-    let power_meter = power_meter
-        .context("aucun compteur (POWER_METER) sur la passerelle")?;
+    let power_meter = power_meter.context("aucun compteur (POWER_METER) sur la passerelle")?;
     Ok((gateway, power_meter, temp_hum))
 }
 
 /// The active contract: its off-peak slots and a short label. A failure here
 /// must not stop the session: the tariff period and contract are then unknown.
-async fn read_contract(cookie: &HeaderValue, gateway: &str) -> (Vec<(String, String)>, Option<String>) {
+async fn read_contract(
+    cookie: &HeaderValue,
+    gateway: &str,
+) -> (Vec<(String, String)>, Option<String>) {
     let Ok(body) = get(&format!("/gateway/{gateway}/suppliers"), cookie).await else {
         return (Vec::new(), None);
     };
@@ -239,7 +251,9 @@ fn parse_contract(body: &[u8]) -> (Vec<(String, String)>, Option<String>) {
             }
         }
     }
-    let supplier = active.get("supplier_name").and_then(serde_json::Value::as_str);
+    let supplier = active
+        .get("supplier_name")
+        .and_then(serde_json::Value::as_str);
     let offer = active.get("offer_name").and_then(serde_json::Value::as_str);
     let contract = match (supplier, offer) {
         (Some(s), Some(o)) => Some(format!("{s} — {o}")),
@@ -264,10 +278,13 @@ async fn open(username: &str, password: &str) -> Result<Session, Failure> {
     })
 }
 
-/// `HH:MM` → minutes since midnight.
+/// `HH:MM` → minutes since midnight (`24:00`, the end of an all-day slot,
+/// allowed as 1440). A nonsensical time gives `None` rather than overflowing.
 fn hhmm(text: &str) -> Option<u32> {
     let (h, m) = text.split_once(':')?;
-    Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?)
+    let h = h.parse::<u32>().ok()?;
+    let m = m.parse::<u32>().ok()?;
+    (h <= 24 && m < 60).then_some(h * 60 + m)
 }
 
 /// `"heures_creuses"` when the current Paris time falls in an off-peak slot,
@@ -276,9 +293,10 @@ fn tariff_period(off_peak: &[(String, String)]) -> Option<&'static str> {
     if off_peak.is_empty() {
         return None;
     }
-    let tz = jiff::tz::TimeZone::get("Europe/Paris").unwrap_or_else(|_| jiff::tz::TimeZone::UTC);
+    let tz = jiff::tz::TimeZone::get("Europe/Paris").unwrap_or(jiff::tz::TimeZone::UTC);
     let now = jiff::Timestamp::now().to_zoned(tz);
-    let minutes = u32::from(now.hour().max(0) as u8) * 60 + u32::from(now.minute().max(0) as u8);
+    let minutes = u32::from(now.hour().max(0).unsigned_abs()) * 60
+        + u32::from(now.minute().max(0).unsigned_abs());
     for (start, stop) in off_peak {
         let (Some(a), Some(b)) = (hhmm(start), hhmm(stop)) else {
             continue;
@@ -400,7 +418,12 @@ fn describe(ctx: &DriverCtx, id: &DeviceId) -> Device {
         native_room: None,
         members: Vec::new(),
         points: vec![
-            spec(POWER, "Consommation temps réel", Unit::Watt, Semantic::Power),
+            spec(
+                POWER,
+                "Consommation temps réel",
+                Unit::Watt,
+                Semantic::Power,
+            ),
             spec(
                 TEMP_IN,
                 "Température intérieure",
@@ -425,13 +448,37 @@ fn describe(ctx: &DriverCtx, id: &DeviceId) -> Device {
                 Unit::Percent,
                 Semantic::Humidity,
             ),
-            spec(CONSO_JOUR, "Consommation du jour", Unit::KiloWattHour, Semantic::Energy),
-            spec(CONSO_JOUR_HC, "Consommation du jour (HC)", Unit::KiloWattHour, Semantic::Energy),
-            spec(CONSO_JOUR_HP, "Consommation du jour (HP)", Unit::KiloWattHour, Semantic::Energy),
+            spec(
+                CONSO_JOUR,
+                "Consommation du jour",
+                Unit::KiloWattHour,
+                Semantic::Energy,
+            ),
+            spec(
+                CONSO_JOUR_HC,
+                "Consommation du jour (HC)",
+                Unit::KiloWattHour,
+                Semantic::Energy,
+            ),
+            spec(
+                CONSO_JOUR_HP,
+                "Consommation du jour (HP)",
+                Unit::KiloWattHour,
+                Semantic::Energy,
+            ),
             spec(COUT_JOUR, "Coût du jour", euro(), Semantic::Other),
-            spec(CONSO_SEMAINE, "Consommation de la semaine", Unit::KiloWattHour, Semantic::Energy),
+            spec(
+                CONSO_SEMAINE,
+                "Consommation de la semaine",
+                Unit::KiloWattHour,
+                Semantic::Energy,
+            ),
             spec(COUT_SEMAINE, "Coût de la semaine", euro(), Semantic::Other),
-            spec_enum(PERIODE, "Période tarifaire", &["heures_creuses", "heures_pleines"]),
+            spec_enum(
+                PERIODE,
+                "Période tarifaire",
+                &["heures_creuses", "heures_pleines"],
+            ),
             spec_text(CONTRAT, "Contrat"),
         ],
     }
@@ -468,36 +515,37 @@ async fn read_once(ctx: &DriverCtx, id: &DeviceId, session: &Session) -> Result<
 
     if let Some(th) = &session.temp_hum {
         let date = today_paris();
-        let (temp_in, temp_out) = match get(
-            &format!("/gateway/{}/device/{th}/tempstat/d4/{date}", session.gateway),
+        // Temperature and humidity are optional: a refusal (401/403) or any
+        // other error on these reads leaves the value absent. It must not tear
+        // the session down, or a forbidden optional endpoint would spin the
+        // driver through login → refused → login forever.
+        let (temp_in, temp_out) = get(
+            &format!(
+                "/gateway/{}/device/{th}/tempstat/d4/{date}",
+                session.gateway
+            ),
             &session.cookie,
         )
         .await
-        {
-            Ok(body) => last_in_out(&body),
-            Err(Failure::Refused) => return Err(Failure::Refused),
-            Err(Failure::Other(_)) => (None, None),
-        };
+        .map_or((None, None), |body| last_in_out(&body));
         ctx.set_state(id, TEMP_IN, num(temp_in));
         ctx.set_state(id, TEMP_OUT, num(temp_out));
 
-        let (hum_in, hum_out) = match get(
+        let (hum_in, hum_out) = get(
             &format!("/gateway/{}/device/{th}/humstat/d4/{date}", session.gateway),
             &session.cookie,
         )
         .await
-        {
-            Ok(body) => last_in_out(&body),
-            Err(Failure::Refused) => return Err(Failure::Refused),
-            Err(Failure::Other(_)) => (None, None),
-        };
+        .map_or((None, None), |body| last_in_out(&body));
         ctx.set_state(id, HUM_IN, num(hum_in));
         ctx.set_state(id, HUM_OUT, num(hum_out));
     }
 
     // Daily and weekly grid consumption, with the HC/HP split and the cost.
+    // Optional, like the temperature reads: a failure leaves the figures as
+    // they were, never resets the session.
     let date = today_paris();
-    match get(
+    if let Ok(body) = get(
         &format!(
             "/gateway/{}/device/{}/powerstat/w/{date}",
             session.gateway, session.power_meter
@@ -506,9 +554,7 @@ async fn read_once(ctx: &DriverCtx, id: &DeviceId, session: &Session) -> Result<
     )
     .await
     {
-        Ok(body) => publish_powerstat(ctx, id, &body),
-        Err(Failure::Refused) => return Err(Failure::Refused),
-        Err(Failure::Other(_)) => {}
+        publish_powerstat(ctx, id, &body);
     }
 
     // Current tariff period and the contract, from the cached active contract.
@@ -527,12 +573,12 @@ async fn read_once(ctx: &DriverCtx, id: &DeviceId, session: &Session) -> Result<
 
 /// Today's index in the weekly series (Monday = 0), in Paris time.
 fn weekday_index() -> usize {
-    let tz = jiff::tz::TimeZone::get("Europe/Paris").unwrap_or_else(|_| jiff::tz::TimeZone::UTC);
+    let tz = jiff::tz::TimeZone::get("Europe/Paris").unwrap_or(jiff::tz::TimeZone::UTC);
     let offset = jiff::Timestamp::now()
         .to_zoned(tz)
         .weekday()
         .to_monday_zero_offset();
-    offset.clamp(0, 6) as usize
+    offset.clamp(0, 6).unsigned_abs() as usize
 }
 
 /// The week's total and one day's figures from a `powerstat/w` answer.
@@ -567,7 +613,10 @@ fn parse_powerstat(body: &[u8], day: usize) -> Powerstat {
     };
     out.conso_jour = day.get("kwh").and_then(serde_json::Value::as_f64);
     out.cout_jour = day.get("value").and_then(serde_json::Value::as_f64);
-    if let Some(subs) = day.get("subconsumption").and_then(serde_json::Value::as_array) {
+    if let Some(subs) = day
+        .get("subconsumption")
+        .and_then(serde_json::Value::as_array)
+    {
         for sub in subs {
             let kwh = sub.get("kwh").and_then(serde_json::Value::as_f64);
             match sub.get("id").and_then(serde_json::Value::as_i64) {
@@ -658,12 +707,24 @@ async fn refresh(
     }
 }
 
+/// A sign-in backoff that doubles with each connection failure (15 s, 30 s, …)
+/// and is capped at [`BACKOFF_CAP`], to spare Ecojoko's cloud on an outage.
+fn backoff_delay(step: u32) -> Duration {
+    let secs = 15u64.saturating_mul(1u64 << step.min(8));
+    Duration::from_secs(secs).min(BACKOFF_CAP)
+}
+
 async fn run(driver: &Ecojoko, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     for id in ctx.known_devices() {
         ctx.set_availability(&id, false);
     }
     let (Some(username), Some(password)) = (ctx.secret(USERNAME), ctx.secret(PASSWORD)) else {
-        return park(ctx, None, "compte Ecojoko manquant (username, password)".to_owned()).await;
+        return park(
+            ctx,
+            None,
+            "compte Ecojoko manquant (username, password)".to_owned(),
+        )
+        .await;
     };
     let id = ctx.device_id("maison");
     let every = Duration::from_secs(driver.config.poll_seconds.clamp(5, 3600));
@@ -672,6 +733,10 @@ async fn run(driver: &Ecojoko, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     let mut session: Option<Session> = None;
     let mut failures = 0u32;
     let mut published = false;
+    // Sign-in backoff: how many connection failures in a row, and the soonest
+    // the next sign-in may be attempted.
+    let mut conn_fails = 0u32;
+    let mut next_signin = Instant::now();
     loop {
         tokio::select! {
             order = ctx.next_command() => {
@@ -679,19 +744,41 @@ async fn run(driver: &Ecojoko, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                 order.reply(Err("Ecojoko est en lecture seule".to_owned()));
             }
             _ = tick.tick() => {
-                if session.is_none() {
+                // Only try to sign in once the backoff from the last failure
+                // has elapsed.
+                let opened_now = if session.is_none() && Instant::now() >= next_signin {
                     match open(username.as_str(), password.as_str()).await {
-                        Ok(opened) => session = Some(opened),
+                        Ok(opened) => {
+                            session = Some(opened);
+                            conn_fails = 0;
+                            true
+                        }
                         Err(Failure::Refused) => {
                             return park(ctx, Some(&id), "compte Ecojoko refusé".to_owned()).await;
                         }
                         Err(Failure::Other(error)) => {
                             failures += 1;
+                            conn_fails += 1;
+                            next_signin = Instant::now() + backoff_delay(conn_fails);
                             tracing::warn!(instance = %ctx.instance(), error = %error, "Ecojoko");
+                            false
                         }
                     }
-                }
+                } else {
+                    false
+                };
                 refresh(ctx, &id, &mut session, &mut failures, &mut published).await;
+                // Signed in this tick, yet a read was refused straight away
+                // (refresh cleared the session): the account authenticates but
+                // is refused for reads. Park instead of spinning on login.
+                if opened_now && session.is_none() {
+                    return park(
+                        ctx,
+                        Some(&id),
+                        "compte Ecojoko refusé en lecture".to_owned(),
+                    )
+                    .await;
+                }
                 if failures >= PATIENCE {
                     ctx.set_availability(&id, false);
                 }
