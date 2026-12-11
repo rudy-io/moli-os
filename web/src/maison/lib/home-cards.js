@@ -10,7 +10,6 @@ export const HOME_CARDS = ['warmth', 'lights', 'energy', 'charts', 'routines', '
 /** Stacked in one column beside the lights, as they always were. */
 const SIDE = ['energy', 'charts', 'routines'];
 
-// `warmth` shows only with home.json `favorites.warmth`: first when it does.
 const DEFAULT = ['warmth', 'lights', ...SIDE, 'climate', 'robot', 'doorbell', 'remote', 'outdoor'];
 
 /** A name `home` may list: one of the Accueil's cards, or `custom:<id>` for

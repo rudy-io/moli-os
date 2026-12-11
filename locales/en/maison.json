@@ -105,8 +105,6 @@
   "maison.accueil.air": "Air",
   "maison.accueil.humidite": "Humidity",
   "maison.accueil.piscine": "Pool",
-  "maison.accueil.version_appli": "Moli app {version}",
-  "maison.accueil.mettre_a_jour": "Update",
   "maison.chaleur.titre": "House heating",
   "maison.chaleur.normal": "As usual",
   "maison.chaleur.plus_n": "+{n} °C",
@@ -115,6 +113,8 @@
   "maison.chaleur.plus": "Warmer",
   "maison.chaleur.moins": "Cooler",
   "maison.chaleur.revenir": "Back to usual",
+  "maison.accueil.version_appli": "Moli app {version}",
+  "maison.accueil.mettre_a_jour": "Update",
 
   "maison.air.tres_bon": "Very good",
   "maison.air.bon": "Good",

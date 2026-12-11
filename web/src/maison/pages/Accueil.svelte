@@ -310,7 +310,14 @@
 
   <!-- The cards, in home.json's `home` order when it has one (lib/home-cards.js). -->
   {#snippet card(name)}
-    {#if name === 'lights'}
+    {#if name === 'warmth'}
+      {#if cfg.favorites?.warmth}
+        <section class="card warmth">
+          <div class="card-head"><h2><Icon name="thermometer" size={18} />{t('maison.chaleur.titre')}</h2></div>
+          <WarmthCard point={cfg.favorites.warmth} />
+        </section>
+      {/if}
+    {:else if name === 'lights'}
       <section class="card lights">
         <div class="card-head">
           <h2><Icon name="light" size={18} />{t('maison.accueil.lumieres')} <span class="count">{litCount ? t('maison.accueil.allumees', { count: litCount }) : t('maison.accueil.tout_eteint')}</span></h2>
@@ -336,13 +343,6 @@
           </div>
         {/if}
       </section>
-    {:else if name === 'warmth'}
-      {#if cfg.favorites?.warmth}
-        <section class="card warmth">
-          <div class="card-head"><h2><Icon name="thermometer" size={18} />{t('maison.chaleur.titre')}</h2></div>
-          <WarmthCard point={cfg.favorites.warmth} />
-        </section>
-      {/if}
     {:else if name === 'climate'}
       {#if (cfg.favorites?.climate ?? []).length}
         <section class="card climate">

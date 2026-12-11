@@ -105,8 +105,6 @@
   "maison.accueil.air": "Air",
   "maison.accueil.humidite": "Humidité",
   "maison.accueil.piscine": "Piscine",
-  "maison.accueil.version_appli": "Appli Moli {version}",
-  "maison.accueil.mettre_a_jour": "Mettre à jour",
   "maison.chaleur.titre": "Chauffage de la maison",
   "maison.chaleur.normal": "Comme d’habitude",
   "maison.chaleur.plus_n": "+{n} °C",
@@ -115,6 +113,8 @@
   "maison.chaleur.plus": "Plus chaud",
   "maison.chaleur.moins": "Moins chaud",
   "maison.chaleur.revenir": "Revenir à l’habitude",
+  "maison.accueil.version_appli": "Appli Moli {version}",
+  "maison.accueil.mettre_a_jour": "Mettre à jour",
 
   "maison.air.tres_bon": "Très bon",
   "maison.air.bon": "Bon",

@@ -473,15 +473,14 @@ async fn act(
 }
 
 /// The value a step means: its constant, or what the point it names holds now
-/// (plus `add`, plus what `plus` holds). Never a guessed value: a source
-/// without a value is an error.
+/// (plus `add`). Never a guessed value: a source without a value is an error.
 ///
 /// # Errors
 ///
 /// The reference is malformed, its source point unknown, empty, not read
 /// again since Moli started (a value restored from the cache) or on a device
-/// that stopped answering (its last value would be a guess), or `add` meets
-/// something that is not a number.
+/// that stopped answering (its last value would be a guess), or `add` or the
+/// point added by `plus` meets something that is not a number.
 pub fn resolve(hub: &Hub, value: &Json) -> Result<Value, String> {
     if FromPoint::malformed(value) {
         return Err(tr!("moteur.verif.source_illisible"));
