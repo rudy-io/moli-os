@@ -1,0 +1,149 @@
+#!/usr/bin/python3
+"""Moli au mur : l'écran dort quand personne n'est dans la pièce.
+
+Écoute Moli en direct (/api/events) : SLEEP_AFTER minutes après la dernière présence
+vue par le détecteur de la pièce (PRESENCE_SENSOR, un point de Moli), le rétroéclairage
+descend à 0 ; à la première présence, moli-mur-light remet la luminosité de la pièce. La
+page, elle, devient noire au même moment (adresse `&veille=…&presence=…`, que install.sh
+ajoute) et un toucher la réveille.
+
+Pourquoi pas la veille de l'écran : sans image, l'écran se met en veille, se reconnecte
+et la session le rallume quelques secondes après (vu sur un iiyama ProLite). Le signal
+reste donc là, noir.
+
+Moli injoignable : l'écran reste allumé. Sans PRESENCE_SENSOR, ne fait rien. Réglages
+dans /etc/moli-mur.conf.
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import urllib.request
+
+FLAG = "/run/moli-mur/asleep"
+
+
+def conf():
+    values = {}
+    with open("/etc/moli-mur.conf", encoding="utf-8") as f:
+        for line in f:
+            m = re.match(r"\s*([A-Z_]+)=(.*)$", line)
+            if m:
+                parts = shlex.split(m.group(2), comments=True)
+                values[m.group(1)] = parts[0] if parts else ""
+    return values
+
+
+def log(text):
+    print(text, flush=True)
+
+
+def output(on):
+    """The backlight: the room's again (moli-mur-light), or 0."""
+    if on:
+        for path in (FLAG, "/run/moli-mur-light"):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+        subprocess.run(["/usr/local/bin/moli-mur-light"], check=False)
+    else:
+        open(FLAG, "w").close()
+        subprocess.run(["ddcutil", "--noverify", "setvcp", "10", "0"], check=False)
+        # Asleep at 0: what moli-mur-light set is no longer on the screen.
+        try:
+            os.remove("/run/moli-mur-light")
+        except FileNotFoundError:
+            pass
+
+
+def point_of(event):
+    p = event.get("point")
+    if isinstance(p, dict):
+        return f"{p.get('device')}/{p.get('key')}"
+    return p
+
+
+class Screen:
+    def __init__(self, after):
+        self.after = after
+        self.present = True
+        self.seen = time.monotonic()
+        self.asleep = os.path.exists(FLAG)
+
+    def presence(self, present):
+        self.present = bool(present)
+        if self.present:
+            self.seen = time.monotonic()
+            self.wake("présence")
+
+    def wake(self, why):
+        if self.asleep:
+            output(True)
+            self.asleep = False
+            log(f"écran allumé ({why})")
+
+    def tick(self):
+        if self.asleep or self.present:
+            return
+        if time.monotonic() - self.seen >= self.after:
+            output(False)
+            self.asleep = True
+            log("écran en veille (personne depuis un moment)")
+
+
+def listen(base, sensor, screen):
+    device = sensor.rsplit("/", 1)[0]
+    key = sensor.rsplit("/", 1)[1]
+    with urllib.request.urlopen(f"{base}/api/devices/{device}", timeout=10) as r:
+        state = json.load(r).get("state", {}).get(key, {})
+    screen.presence(state.get("value"))
+    request = urllib.request.Request(f"{base}/api/events", headers={"Accept": "text/event-stream"})
+    # The stream sends a keep-alive every few seconds: 60 s of silence is a dead link.
+    with urllib.request.urlopen(request, timeout=60) as stream:
+        for raw in stream:
+            screen.tick()
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data: {\"type\""):
+                continue
+            try:
+                event = json.loads(line[6:])
+            except ValueError:
+                continue
+            if event.get("type") == "state" and point_of(event) == sensor:
+                screen.presence(event.get("value"))
+
+
+def main():
+    c = conf()
+    sensor = c.get("PRESENCE_SENSOR", "")
+    if not sensor or "/" not in sensor:
+        log("pas de PRESENCE_SENSOR : l'écran reste allumé")
+        # Nothing to do; systemd should not restart in a loop.
+        while True:
+            time.sleep(3600)
+    after = max(1, int(c.get("SLEEP_AFTER", "10") or 10)) * 60
+    m = re.match(r"(https?://[^/?#]+)", c.get("MOLI_URL", ""))
+    if not m:
+        sys.exit("MOLI_URL absent de /etc/moli-mur.conf")
+    base = m.group(1)
+    os.makedirs(os.path.dirname(FLAG), exist_ok=True)
+    screen = Screen(after)
+    screen.wake("démarrage")
+    if os.path.exists(FLAG):
+        output(True)
+        screen.asleep = False
+    while True:
+        try:
+            listen(base, sensor, screen)
+        except Exception as e:  # noqa: BLE001 - any failure: screen on, try again
+            screen.wake("Moli ne répond pas")
+            log(f"Moli injoignable ({e}), nouvel essai dans 10 s")
+        time.sleep(10)
+
+
+if __name__ == "__main__":
+    main()

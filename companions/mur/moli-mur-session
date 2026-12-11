@@ -10,13 +10,24 @@ if [ "${ROTATION:-normal}" != normal ]; then
   [ -n "$output" ] && wlr-randr --output "$output" --transform "$ROTATION"
 fi
 
+# La veille (moli-mur-veille) : la page devient noire en même temps que le rétroéclairage
+# descend, et se réveille au toucher. Elle le sait par l'adresse.
+url=$MOLI_URL
+if [ -n "${PRESENCE_SENSOR:-}" ]; then
+  extra="veille=${SLEEP_AFTER:-10}&presence=$PRESENCE_SENSOR"
+  base=${url%%#*}
+  hash=
+  [ "$base" != "$url" ] && hash="#${url#*#}"
+  case "$base" in *\?*) url="$base&$extra$hash" ;; *) url="$base?$extra$hash" ;; esac
+fi
+
 profile="$HOME/.local/share/moli-mur/navigateur"
 mkdir -p "$profile"
 while :; do
   # Une coupure de courant laisse le profil « mal fermé » : on efface la trace pour que le
   # navigateur ne propose pas de restaurer la session.
   sed -i 's/"exit_type":"Crashed"/"exit_type":"Normal"/' "$profile/Default/Preferences" 2>/dev/null
-  "${BROWSER:-chromium}" "$MOLI_URL" \
+  "${BROWSER:-chromium}" "$url" \
     --kiosk \
     --ozone-platform=wayland \
     --user-data-dir="$profile" \

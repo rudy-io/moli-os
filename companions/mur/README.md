@@ -16,7 +16,16 @@ Ce que fait l'installation :
 - luminosité réglée par le câble HDMI (DDC/CI), qui suit la lumière de la pièce si un
   capteur de luminosité est connu de Moli, sinon l'heure : l'écran baisse dans le noir
   mais ne s'éteint jamais (un écran éteint ne se rallume pas toujours au toucher) ;
+- veille quand personne n'est dans la pièce, si un détecteur de présence est connu de Moli
+  (`PRESENCE_SENSOR`, `SLEEP_AFTER` minutes) : la page devient noire et le rétroéclairage
+  descend à 0, puis tout revient à la première présence ou au premier toucher. L'image
+  n'est pas coupée : sans signal, l'écran se reconnecte et se rallume tout seul ;
 - Wi-Fi sans mise en veille, pour que l'écran réponde tout de suite.
+
+La page d'accueil de l'écran peut changer avec l'heure, dans l'adresse :
+`?accueil=calendrier,10h:energie,17h:calendrier&retour=5` (le calendrier le matin et le
+soir, l'énergie dans la journée ; retour à cette page après 5 minutes sans toucher, et au
+réveil).
 
 ## Matériel
 

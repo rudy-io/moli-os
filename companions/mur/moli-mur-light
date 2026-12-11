@@ -36,6 +36,9 @@ v = json.load(sys.stdin).get("state", {}).get(sys.argv[1], {}).get("value")
 if isinstance(v, (int, float)) and not isinstance(v, bool): print(v)' "$key" 2>/dev/null || true
 }
 
+# The screen sleeps (moli-mur-veille): nothing to set until it wakes.
+[ -e /run/moli-mur/asleep ] && exit 0
+
 want=
 reason=
 if [ -n "${LIGHT_SENSOR:-}" ]; then

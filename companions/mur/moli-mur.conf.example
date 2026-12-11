@@ -28,3 +28,9 @@ LIGHT_BRIGHT=30
 # Mesures lissées (médiane des N dernières, une par minute) ; écart minimal pour changer.
 LIGHT_SMOOTHING=5
 LIGHT_STEP=5
+
+# Veille : l'image se coupe SLEEP_AFTER minutes après la dernière présence vue par ce
+# détecteur de Moli (`<appareil>/<point>`, un point de présence, par exemple
+# 'z2m:0x0123456789abcdef/occupancy'), et revient dès qu'il voit quelqu'un. Vide : jamais.
+PRESENCE_SENSOR=''
+SLEEP_AFTER=10

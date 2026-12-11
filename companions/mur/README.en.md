@@ -9,7 +9,11 @@ have the app's wall tablet mode (System › Tablet).
 `install.sh` sets up console autologin, a minimal labwc session that keeps the browser open
 full screen on Moli, touch input (browser zoom and swipe-back off, the page keeps its own
 gestures), screen brightness over HDMI (DDC/CI) following the room's light when Moli knows a light
-sensor there, else the time of day (the screen dims in the dark but never turns off), and Wi-Fi without power saving.
+sensor there, else the time of day (the screen dims in the dark but never turns off), sleep when nobody is in the room (`PRESENCE_SENSOR`, a Moli presence point, and
+`SLEEP_AFTER` minutes: the page turns black and the backlight goes to 0, back at the first
+presence or touch; the picture is never cut, as a screen without signal reconnects and
+wakes by itself), and Wi-Fi without power saving. The home page may change with the hour:
+`?accueil=calendrier,10h:energie,17h:calendrier&retour=5`.
 
 **Hardware**: Raspberry Pi 4 (2 GB or more) or 5; an HDMI touch monitor whose touch goes
 over USB (any HDMI screen and a USB mouse work for a first try); micro-HDMI to HDMI cable,

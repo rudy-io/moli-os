@@ -1,0 +1,15 @@
+[Unit]
+Description=Moli au mur : l'écran dort quand personne n'est dans la pièce
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+RuntimeDirectory=moli-mur
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/local/bin/moli-mur-veille
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

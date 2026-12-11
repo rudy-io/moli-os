@@ -57,6 +57,12 @@ if command -v raspi-config >/dev/null 2>&1; then sudo raspi-config nonint do_i2c
 sudo systemctl daemon-reload
 sudo systemctl enable --now moli-mur-light.timer
 
+echo "== Veille quand personne n'est dans la pièce (si PRESENCE_SENSOR est réglé)"
+sudo install -m 0755 "$here/moli-mur-veille" /usr/local/bin/moli-mur-veille
+sudo install -m 0644 "$here/moli-mur-veille.service" /etc/systemd/system/moli-mur-veille.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now moli-mur-veille.service
+
 echo "== Wi-Fi sans économie d'énergie (sinon l'écran rame au réveil)"
 if [ -d /etc/NetworkManager/conf.d ]; then
   printf '[connection]\nwifi.powersave = 2\n' | sudo tee /etc/NetworkManager/conf.d/moli-mur-wifi.conf >/dev/null
