@@ -12,6 +12,7 @@ moli-core.workspace = true
 moli-i18n.workspace = true
 moli-runtime.workspace = true
 moli-voltalis = { workspace = true, optional = true }
+moli-zendure = { workspace = true, optional = true }
 moli-z2m = { workspace = true, optional = true }
 moli-zigbee.workspace = true
 moli-zwave = { workspace = true, optional = true }
@@ -145,6 +146,7 @@ toutes-les-briques = [
     "vicare",
     "victron",
     "voltalis",
+    "zendure",
     "z2m",
     "zwave",
 ]
@@ -193,6 +195,7 @@ telegram = ["dep:moli-telegram"]
 vicare = ["dep:moli-vicare"]
 victron = ["dep:moli-victron"]
 voltalis = ["dep:moli-voltalis"]
+zendure = ["dep:moli-zendure"]
 z2m = ["dep:moli-z2m"]
 zwave = ["dep:moli-zwave"]
 
