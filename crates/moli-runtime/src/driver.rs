@@ -296,6 +296,13 @@ impl DriverCtx {
         self.hub.provide_pairing(self.instance(), pairing);
     }
 
+    /// Declares that this driver administers its devices on a person's request
+    /// ([`crate::matter_admin`]). The hub holds it weakly: keep `admin` alive
+    /// for as long as the driver runs; it disappears when the driver stops.
+    pub fn provide_matter_admin(&self, admin: &Arc<dyn crate::matter_admin::MatterAdmin>) {
+        self.hub.provide_matter_admin(self.instance(), admin);
+    }
+
     /// Declares that `device` (one of ours) has a past to review (events,
     /// recordings, zones), from its NVR.
     pub fn provide_review(&self, device: &DeviceId, source: Arc<dyn crate::media::ReviewSource>) {

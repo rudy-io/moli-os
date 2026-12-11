@@ -64,6 +64,10 @@ POST   /api/integrations/devices                                 humain non
 POST   /api/integrations/matter/pairings                         humain non   # the code a person typed, to the running driver in memory
 POST   /api/integrations/matter/pairings/{id}                    humain non   # one round of the Bluetooth link the screen relays
 DELETE /api/integrations/matter/pairings/{id}                    humain non
+GET    /api/integrations/matter/nodes                            humain non   # owner: the devices Moli paired itself
+GET    /api/integrations/matter/nodes/{node_id}/fabrics          humain non   # owner: the device's own fabric table
+POST   /api/integrations/matter/nodes/{node_id}/forget           humain non   # owner: local record only, nothing sent to the device
+POST   /api/integrations/matter/nodes/{node_id}/fabrics/{fabric_index}/remove humain non # owner + fresh code: removes a stale Moli fabric on the device
 GET    /api/integrations/tuya-cloud        foyer   non
 PUT    /api/integrations/tuya-cloud        foyer   non
 GET    /api/integrations/overkiz-cloud     humain  non  # owner: independent cloud session status

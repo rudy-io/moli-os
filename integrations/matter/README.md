@@ -88,6 +88,34 @@ pairing_active_ms = 2200              # SAI
 Without the pace, PASE uses the spec defaults and gives up after about 5.6 s per message,
 before a sleepy device wakes. Remove the options once the device is paired.
 
+### Removing or re-pairing a device
+
+From the interface: **System → Add a device → A Matter device? → Manage Matter devices**. Two
+gestures, deliberately distinct:
+
+- **Forget here** (`POST /api/integrations/matter/nodes/{node}/forget`) drops Moli's own record of
+  the device and stops watching it. **Nothing is sent to the device**: it keeps Moli's fabric and
+  its other administrators. Values and room stay in the house's files; the device stops being
+  driven. Re-pairing by code works only if the device is in commissioning mode: a device that still
+  holds Moli's fabric must first be factory-reset by its manufacturer gesture.
+- **Remove on the device** (`POST /api/integrations/matter/nodes/{node}/fabrics/{index}/remove`)
+  sends `RemoveFabric` to the device. It is reserved to the owner, needs a fresh house code, and
+  names the exact device, fabric and effect before confirming. Moli only offers a **stale fabric of
+  its own** (the device's entry whose administrator vendor id is Moli's): the fabric this controller
+  is using right now is never offered, and another application's fabric is never offered. The
+  controller library re-checks the active fabric (`WouldRemoveSelf`) and fails closed when the
+  device cannot report `CurrentFabricIndex`; there is no force override. After a confirmed removal
+  the fabric table is read again.
+
+**Effects to keep in mind.** A manufacturer factory reset erases *every* fabric on the device and
+puts it back in pairing mode: it is the only clean way back when a device keeps a fabric Moli
+cannot remove. Forgetting locally alone leaves the device paired to Moli (and to the other apps);
+Moli simply no longer knows it. Removing one stale Moli fabric frees that administrator's slot but
+does not reset the device. If the device is offline, the fabric list cannot be read and no removal
+is offered; if the answer to a removal is uncertain, the page says so and re-reads the table — it
+**never retries automatically**. No gesture ever wipes the vault, deletes anything on logout, or
+shares a key or a pairing code.
+
 The encrypted vault stores `controller_snapshot` (private fabric keys, hex encoded,
 maximum decoded size 1 MiB). Back up the vault and master key together. Never copy this
 snapshot between simultaneously running controllers. Without a writable vault the driver
