@@ -3829,6 +3829,7 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
         online: false,
         color: None,
         person: None,
+        managed: false,
     };
     let mut online = declared("famille", false);
     online.online = true;
@@ -3943,6 +3944,190 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
     );
     let agenda: Json = serde_json::from_str(&body).unwrap();
     assert_eq!(agenda["calendars"][2]["address"], true);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// A raw body (an `.ics` file), with the headers given.
+async fn request_raw(
+    addr: &str,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    extra: &str,
+) -> (u16, String) {
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+         Content-Type: text/calendar\r\n{extra}Content-Length: {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(body).await.unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.unwrap();
+    let raw = String::from_utf8_lossy(&raw).to_string();
+    let status = raw[9..12].parse().unwrap();
+    let body = raw
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+/// A house with a `calendar` driver: the house's own calendar (`maison`)
+/// and a declared one (`vacances`); its data folder.
+async fn calendar_house(name: &str) -> (GuestHouse, std::path::PathBuf) {
+    let data = std::env::temp_dir().join(format!("moli-http-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let entry = |id: &str, managed: bool| moli_calendar::CalendarConfig {
+        id: id.into(),
+        name: id.into(),
+        file: Some(format!("calendars/{id}.ics")),
+        quiet: !managed,
+        online: false,
+        color: None,
+        person: None,
+        managed,
+    };
+    let config = moli_calendar::Config {
+        timezone: "Europe/Paris".into(),
+        alsace_moselle: false,
+        calendars: vec![entry("maison", true), entry("vacances", false)],
+    };
+    let calendar = Arc::new(moli_calendar::Calendar::new(config, &data).unwrap());
+    let house = guest_house(name, |options| {
+        options.calendars = vec![(InstanceId::from("cal"), calendar)];
+    })
+    .await;
+    (house, data)
+}
+
+/// #375: a person adds and removes the house's own events, each change
+/// journaled. The household without the code, and a guest, change nothing.
+#[tokio::test]
+async fn a_person_adds_and_removes_the_houses_events() {
+    let (house, data) = calendar_house("calendar-events").await;
+    let (_, body) = request_with(&house.addr, "GET", "/api/calendars", None, &house.pin).await;
+    let today = serde_json::from_str::<Json>(&body).unwrap()["today"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tomorrow = moli_calendar::edit::day_of(&today)
+        .unwrap()
+        .tomorrow()
+        .unwrap()
+        .to_string();
+    let event = json!({ "name": "Congés", "first": tomorrow, "last": tomorrow });
+    for who in ["", house.guest.as_str()] {
+        let (status, _) = request_with(
+            &house.addr,
+            "POST",
+            "/api/calendars/cal/events",
+            Some(&event),
+            who,
+        )
+        .await;
+        assert_eq!(status, 403, "a person with the code only");
+    }
+    let (status, body) = request_with(
+        &house.addr,
+        "POST",
+        "/api/calendars/cal/events",
+        Some(&event),
+        &house.pin,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let uid = serde_json::from_str::<Json>(&body).unwrap()["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (_, body) = request_with(&house.addr, "GET", "/api/calendars", None, &house.pin).await;
+    let ahead: Json = serde_json::from_str(&body).unwrap();
+    assert_eq!(ahead["calendars"][0]["managed"], true);
+    assert_eq!(ahead["calendars"][0]["events"][0]["uid"], json!(uid));
+    // The calendar page shows it too, like any declared calendar.
+    let (status, body) = request_with(
+        &house.addr,
+        "GET",
+        &format!("/api/agenda?from={today}&days=3"),
+        None,
+        &house.pin,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let agenda: Json = serde_json::from_str(&body).unwrap();
+    assert!(
+        agenda["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "Congés" && e["calendar"] == "maison"),
+        "{body}"
+    );
+    let journal = house.hub.journal(10);
+    assert!(
+        journal.iter().any(|e| matches!(&e.action,
+            moli_core::Action::Setting { name, to, .. }
+                if name == "calendar.cal.maison"
+                    && matches!(to, moli_core::Value::Text(t) if t.contains("Congés")))),
+        "{journal:?}"
+    );
+    let bad = json!({ "name": "Congés", "first": tomorrow, "last": "2000-01-01" });
+    let (status, _) = request_with(
+        &house.addr,
+        "POST",
+        "/api/calendars/cal/events",
+        Some(&bad),
+        &house.pin,
+    )
+    .await;
+    assert_eq!(status, 422);
+    let path = format!("/api/calendars/cal/events/{uid}");
+    let (status, _) = request_with(&house.addr, "DELETE", &path, None, "").await;
+    assert_eq!(status, 403);
+    let (status, _) = request_with(&house.addr, "DELETE", &path, None, &house.pin).await;
+    assert_eq!(status, 204);
+    let (status, _) = request_with(&house.addr, "DELETE", &path, None, &house.pin).await;
+    assert_eq!(status, 404, "already gone");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// #375: a person replaces a declared calendar by an `.ics`, once it reads;
+/// a file that is no calendar is refused and the old one kept.
+#[tokio::test]
+async fn a_person_replaces_a_calendar_by_a_file() {
+    let (house, data) = calendar_house("calendar-import").await;
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Vacances\r\n\
+        DTSTART;VALUE=DATE:20990302\r\nDTEND;VALUE=DATE:20990307\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let (status, _) = request_raw(&house.addr, "PUT", "/api/calendars/cal/vacances", ics, "").await;
+    assert_eq!(status, 403, "a person with the code only");
+    let (status, body) = request_raw(
+        &house.addr,
+        "PUT",
+        "/api/calendars/cal/vacances",
+        ics,
+        &house.pin,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(serde_json::from_str::<Json>(&body).unwrap()["events"], 1);
+    assert_eq!(
+        std::fs::read(data.join("calendars/vacances.ics")).unwrap(),
+        ics
+    );
+    for (path, bytes) in [
+        ("/api/calendars/cal/vacances", b"oops".as_slice()),
+        ("/api/calendars/cal/maison", ics.as_slice()),
+    ] {
+        let (status, _) = request_raw(&house.addr, "PUT", path, bytes, &house.pin).await;
+        assert_eq!(status, 422, "{path}");
+    }
+    assert_eq!(
+        std::fs::read(data.join("calendars/vacances.ics")).unwrap(),
+        ics,
+        "kept"
+    );
     let _ = std::fs::remove_dir_all(&data);
 }
 

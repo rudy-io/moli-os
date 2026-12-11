@@ -6,8 +6,10 @@
   import Icon from './Icon.svelte';
 
   /** Système › Calendrier: the house's calendars and the public holidays,
-   *  the twelve months ahead (`/api/calendars`), read only. Shown in a house
-   *  with a `calendar` driver. Three months first, the twelve on request. */
+   *  the twelve months ahead (`/api/calendars`). Shown in a house with a
+   *  `calendar` driver. Three months first, the twelve on request. A person
+   *  (house code) adds and removes the house's own events (`managed`) and
+   *  replaces a declared calendar by an `.ics` (#375). */
   const FIRST_MONTHS = 3;
 
   let data = $state(null);
@@ -68,6 +70,68 @@
   });
 
   const present = $derived(calendarPresent(hub.drivers));
+  const person = $derived(!!hub.session?.human);
+  const own = $derived(data?.calendars?.find((c) => c.managed) ?? null);
+  const others = $derived(data?.calendars?.filter((c) => !c.managed) ?? []);
+
+  let name = $state('');
+  let first = $state('');
+  let last = $state('');
+  let calm = $state(false);
+  let said = $state('');
+
+  /** A change asked of Moli: the answer's error said, then the list read again. */
+  async function change(url, init, done) {
+    busy = true;
+    try {
+      const res = await fetch(url, init);
+      const body = res.status === 204 ? {} : await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? res.statusText);
+      said = done(body);
+      await load();
+      return true;
+    } catch (err) {
+      said = t('systeme.calendrier.refuse', { erreur: err.message });
+      return false;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function add(event) {
+    event.preventDefault();
+    const body = { name, first, last: last || first, quiet: calm };
+    const ok = await change(
+      `/api/calendars/${encodeURIComponent(own.instance)}/events`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      () => t('systeme.calendrier.ajoute', { nom: name.trim() }),
+    );
+    if (ok) {
+      name = first = last = '';
+      calm = false;
+    }
+  }
+
+  function remove(item) {
+    if (!confirm(t('systeme.calendrier.retirer_question', { nom: item.name }))) return;
+    change(
+      `/api/calendars/${encodeURIComponent(item.instance)}/events/${encodeURIComponent(item.uid)}`,
+      { method: 'DELETE' },
+      () => t('systeme.calendrier.retire', { nom: item.name }),
+    );
+  }
+
+  async function replace(calendar, input) {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (!confirm(t('systeme.calendrier.remplacer_question', { nom: calendar.name, fichier: file.name }))) return;
+    change(
+      `/api/calendars/${encodeURIComponent(calendar.instance)}/${encodeURIComponent(calendar.id)}`,
+      { method: 'PUT', headers: { 'Content-Type': 'text/calendar' }, body: await file.arrayBuffer() },
+      (read) => t('systeme.calendrier.remplace', { nom: calendar.name, n: read.events ?? 0 }),
+    );
+  }
   const months = $derived(byMonth(entries(data)));
   const shown = $derived(all ? months : months.slice(0, FIRST_MONTHS));
   const dot = (index) => (index < 0 ? 'var(--warm-ink)' : DOTS[index % DOTS.length]);
@@ -82,6 +146,20 @@
         <span class="muted">{t('systeme.calendrier.aide')}</span>
       </div>
     </div>
+
+    {#if own}
+      <p class="muted role">{t('systeme.calendrier.maison_role', { nom: own.name })}</p>
+    {/if}
+    {#if person && own}
+      <form class="add" onsubmit={add}>
+        <input bind:value={name} maxlength="80" required placeholder={t('systeme.calendrier.nom_evenement')} aria-label={t('systeme.calendrier.nom_evenement')} />
+        <label>{t('systeme.calendrier.du')} <input type="date" bind:value={first} required /></label>
+        <label>{t('systeme.calendrier.au')} <input type="date" bind:value={last} min={first} /></label>
+        <label class="calm"><input type="checkbox" bind:checked={calm} />{t('systeme.calendrier.jour_calme')}</label>
+        <button disabled={busy}><Icon name="plus" size={16} />{t('systeme.calendrier.ajouter', { nom: own.name })}</button>
+      </form>
+    {/if}
+    {#if said}<p class="said" role="status">{said}</p>{/if}
 
     {#if error}
       <p class="muted">{t('systeme.calendrier.erreur', { erreur: error })}</p>
@@ -140,6 +218,9 @@
                     <span class="name">{item.name}</span>
                     {#if ongoing(item, data.today)}<small class="tag now-tag">{t('systeme.calendrier.en_cours')}</small>{/if}
                     {#if item.quiet}<small class="tag">{item.holiday ? t('systeme.calendrier.ferie') : t('systeme.calendrier.jour_calme')}</small>{/if}
+                    {#if person && item.uid}
+                      <button class="remove" disabled={busy} onclick={() => remove(item)} aria-label={t('systeme.calendrier.retirer', { nom: item.name })}><Icon name="close" size={16} /></button>
+                    {/if}
                   </li>
                 {/each}
               </ul>
@@ -151,6 +232,17 @@
             {all ? t('systeme.calendrier.moins') : t('systeme.calendrier.tout_voir')}
           </button>
         {/if}
+      {/if}
+
+      {#if person && others.length}
+        <div class="imports">
+          {#each others as c (`${c.instance}:${c.id}`)}
+            <label class="ghost file">
+              <Icon name="calendar" size={16} />{t('systeme.calendrier.remplacer', { nom: c.name })}
+              <input type="file" accept=".ics,text/calendar" disabled={busy} onchange={(e) => replace(c, e.currentTarget)} />
+            </label>
+          {/each}
+        </div>
       {/if}
     {/if}
   </section>
@@ -362,6 +454,73 @@
   .name {
     flex: 1;
     min-width: 8em;
+  }
+
+  .role {
+    margin: 0;
+    font-size: 13px;
+  }
+
+  .add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    font-size: 13.5px;
+  }
+
+  .add > input {
+    flex: 1;
+    min-width: 12em;
+  }
+
+  .add button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border: none;
+    border-radius: 999px;
+    background: var(--cool-soft);
+    color: var(--cool);
+    font-weight: 600;
+  }
+
+  .calm {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .said {
+    margin: 0;
+    font-size: 13px;
+  }
+
+  .remove {
+    display: grid;
+    place-items: center;
+    padding: 2px;
+    border: none;
+    background: none;
+    color: var(--ink-3);
+    cursor: pointer;
+  }
+
+  .imports {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+  }
+
+  .file {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .file input {
+    display: none;
   }
 
   .ghost {
