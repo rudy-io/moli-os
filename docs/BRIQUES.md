@@ -46,4 +46,12 @@ briques s'en servent).
 
 ## Mesures
 
-Voir [PERFORMANCE.md](PERFORMANCE.md).
+| Binaire release (Windows x86_64, non épuré, 11 déc. 2026) | Taille |
+|---|---:|
+| Toutes les briques (défaut) | 36,0 Mo |
+| `--features hue,z2m` | 26,2 Mo |
+| Aucune brique | 25,7 Mo |
+
+Retirer les 47 pilotes enlève environ 10 Mo de binaire, soit 28 %. Le reste, c'est le cœur : hub, API, automatismes, historique, assistant, météo et tableau de bord embarqué. En mémoire, le gain est faible : un pilote non configuré ne démarre de toute façon pas.
+
+Mémoire en fonctionnement : voir [PERFORMANCE.md](PERFORMANCE.md).
