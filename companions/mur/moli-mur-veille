@@ -2,8 +2,11 @@
 """Moli au mur : l'écran dort quand personne n'est dans la pièce.
 
 Écoute Moli en direct (/api/events) : SLEEP_AFTER minutes après la dernière présence
-vue par le détecteur de la pièce (PRESENCE_SENSOR, un point de Moli), le rétroéclairage
-descend à 0 ; à la première présence, moli-mur-light remet la luminosité de la pièce. La
+vue par les détecteurs de la pièce (PRESENCE_SENSOR, des points de Moli séparés par des
+virgules), le rétroéclairage descend à 0. Il revient quand un point de WAKE_SENSOR passe
+à vrai (par défaut ceux de PRESENCE_SENSOR ; par exemple la détection de personne d'une
+caméra plutôt que tout mouvement), ou quand on sonne / quelqu'un est devant la porte
+(DOORBELL, l'appareil sonnette) : moli-mur-light remet alors la luminosité de la pièce. La
 page, elle, devient noire au même moment (adresse `&veille=…&presence=…`, que install.sh
 ajoute) et un toucher la réveille.
 
@@ -68,17 +71,27 @@ def point_of(event):
 
 
 class Screen:
-    def __init__(self, after):
+    """Keeps: any presence point true. Wakes: a wake point turning true (by
+    default the presence points), or the doorbell (rung, or someone there)."""
+
+    def __init__(self, after, keep, wakers):
         self.after = after
-        self.present = True
+        self.keep = keep
+        self.wakers = wakers
+        self.values = {}
         self.seen = time.monotonic()
         self.asleep = os.path.exists(FLAG)
 
-    def presence(self, present):
-        self.present = bool(present)
-        if self.present:
+    def present(self):
+        return any(self.values.get(p) is True for p in self.keep)
+
+    def update(self, point, value):
+        self.values[point] = value
+        if value is True and point in self.keep:
             self.seen = time.monotonic()
-            self.wake("présence")
+        if value is True and point in self.wakers:
+            self.seen = time.monotonic()
+            self.wake(point)
 
     def wake(self, why):
         if self.asleep:
@@ -87,7 +100,10 @@ class Screen:
             log(f"écran allumé ({why})")
 
     def tick(self):
-        if self.asleep or self.present:
+        if self.asleep:
+            return
+        if self.present():
+            self.seen = time.monotonic()
             return
         if time.monotonic() - self.seen >= self.after:
             output(False)
@@ -95,12 +111,12 @@ class Screen:
             log("écran en veille (personne depuis un moment)")
 
 
-def listen(base, sensor, screen):
-    device = sensor.rsplit("/", 1)[0]
-    key = sensor.rsplit("/", 1)[1]
-    with urllib.request.urlopen(f"{base}/api/devices/{device}", timeout=10) as r:
-        state = json.load(r).get("state", {}).get(key, {})
-    screen.presence(state.get("value"))
+def listen(base, screen):
+    for point in screen.keep | screen.wakers:
+        device, key = point.rsplit("/", 1)
+        with urllib.request.urlopen(f"{base}/api/devices/{device}", timeout=10) as r:
+            value = json.load(r).get("state", {}).get(key, {}).get("value")
+        screen.values[point] = value
     request = urllib.request.Request(f"{base}/api/events", headers={"Accept": "text/event-stream"})
     # The stream sends a keep-alive every few seconds: 60 s of silence is a dead link.
     with urllib.request.urlopen(request, timeout=60) as stream:
@@ -113,32 +129,40 @@ def listen(base, sensor, screen):
                 event = json.loads(line[6:])
             except ValueError:
                 continue
-            if event.get("type") == "state" and point_of(event) == sensor:
-                screen.presence(event.get("value"))
+            point = point_of(event)
+            if event.get("type") == "state" and point in screen.keep | screen.wakers:
+                screen.update(point, event.get("value"))
+
+
+def points(text):
+    return {p.strip() for p in (text or "").split(",") if "/" in p.strip()}
 
 
 def main():
     c = conf()
-    sensor = c.get("PRESENCE_SENSOR", "")
-    if not sensor or "/" not in sensor:
+    keep = points(c.get("PRESENCE_SENSOR"))
+    if not keep:
         log("pas de PRESENCE_SENSOR : l'écran reste allumé")
         # Nothing to do; systemd should not restart in a loop.
         while True:
             time.sleep(3600)
+    wakers = points(c.get("WAKE_SENSOR")) or set(keep)
+    door = (c.get("DOORBELL") or "").strip()
+    if door:
+        wakers |= {f"{door}/doorbell", f"{door}/person"}
     after = max(1, int(c.get("SLEEP_AFTER", "10") or 10)) * 60
     m = re.match(r"(https?://[^/?#]+)", c.get("MOLI_URL", ""))
     if not m:
         sys.exit("MOLI_URL absent de /etc/moli-mur.conf")
     base = m.group(1)
     os.makedirs(os.path.dirname(FLAG), exist_ok=True)
-    screen = Screen(after)
-    screen.wake("démarrage")
+    screen = Screen(after, keep, wakers)
     if os.path.exists(FLAG):
         output(True)
         screen.asleep = False
     while True:
         try:
-            listen(base, sensor, screen)
+            listen(base, screen)
         except Exception as e:  # noqa: BLE001 - any failure: screen on, try again
             screen.wake("Moli ne répond pas")
             log(f"Moli injoignable ({e}), nouvel essai dans 10 s")

@@ -29,8 +29,14 @@ LIGHT_BRIGHT=30
 LIGHT_SMOOTHING=5
 LIGHT_STEP=5
 
-# Veille : l'image se coupe SLEEP_AFTER minutes après la dernière présence vue par ce
-# détecteur de Moli (`<appareil>/<point>`, un point de présence, par exemple
+# Veille : la page devient noire SLEEP_AFTER minutes après la dernière présence vue par ces
+# détecteurs de Moli (séparés par des virgules) (`<appareil>/<point>`, un point de présence, par exemple
 # 'z2m:0x0123456789abcdef/occupancy'), et revient dès qu'il voit quelqu'un. Vide : jamais.
 PRESENCE_SENSOR=''
 SLEEP_AFTER=10
+# Ce qui réveille l'écran (vide : PRESENCE_SENSOR), par exemple la détection de personne
+# d'une caméra 'reolink:XXXX/person', moins sensible qu'un détecteur de mouvement.
+WAKE_SENSOR=''
+# La sonnette (un appareil de Moli, par exemple 'reolink:XXXX') : affichée en grand et
+# écran réveillé quand on sonne ou que quelqu'un est devant la porte.
+DOORBELL=''

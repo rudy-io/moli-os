@@ -15,10 +15,18 @@ fi
 url=$MOLI_URL
 if [ -n "${PRESENCE_SENSOR:-}" ]; then
   extra="veille=${SLEEP_AFTER:-10}&presence=$PRESENCE_SENSOR"
+  [ -n "${WAKE_SENSOR:-}" ] && extra="$extra&reveil=$WAKE_SENSOR"
   base=${url%%#*}
   hash=
   [ "$base" != "$url" ] && hash="#${url#*#}"
   case "$base" in *\?*) url="$base&$extra$hash" ;; *) url="$base?$extra$hash" ;; esac
+fi
+# La sonnette s'affiche en grand quand on sonne ou que quelqu'un est devant la porte.
+if [ -n "${DOORBELL:-}" ]; then
+  base=${url%%#*}
+  hash=
+  [ "$base" != "$url" ] && hash="#${url#*#}"
+  case "$base" in *\?*) url="$base&sonnette=$DOORBELL$hash" ;; *) url="$base?sonnette=$DOORBELL$hash" ;; esac
 fi
 
 profile="$HOME/.local/share/moli-mur/navigateur"
