@@ -24,6 +24,7 @@
   "moteur.verif.decalage_soleil": "The offset from sunrise or sunset is more than 6 h.",
   "moteur.verif.intervalle": "Between 1 minute and 24 hours.",
   "moteur.verif.peremption": "Staleness goes from 1 second to 24 hours.",
+  "moteur.verif.impulsion": "A pulse has no state: no « from », no duration and only « cycle », or this trigger never fires.",
   "moteur.verif.appui_duree": "A press does not last: with a duration, this trigger fires after the last press, not during it.",
   "moteur.verif.condition_manquante": "Add at least one condition.",
   "moteur.verif.valeur_refusee": "Value refused for “{nom}”: {erreur}.",
@@ -126,6 +127,7 @@
   "moteur.changement.fumee": "detects smoke",
   "moteur.changement.fuite": "detects a leak",
   "moteur.changement.soif": "says the plant is thirsty",
+  "moteur.changement.impulsion": "gets a pulse",
   "moteur.changement.appui": "gets a {appui} press",
   "moteur.changement.appui_tout": "is pressed",
   "moteur.changement.allume": "turns on",
@@ -194,6 +196,7 @@
   "moteur.pourquoi.essai": "Dry run",
   "moteur.pourquoi.main": "Started manually",
   "moteur.pourquoi.demarrage": "Moli has just started",
+  "moteur.pourquoi.impulsion": "{point} → pulse ({origine})",
   "moteur.pourquoi.heure": "It’s {heure}",
   "moteur.pourquoi.interrompu": "{pourquoi} · interrupted by a Moli restart",
 

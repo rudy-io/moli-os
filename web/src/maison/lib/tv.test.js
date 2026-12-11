@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appLabel, listedApps, appName, nowPlaying, remotePlace } from './tv.js';
 
-const t = (key) => ({ 'salon.app.chaines': 'Chaînes TV', 'salon.une_application': 'une application' })[key] ?? key;
+const t = (key) => ({ 'salon.app.chaines': 'Chaînes TV', 'salon.app.menu': 'Menu de la télé', 'salon.une_application': 'une application' })[key] ?? key;
 
 test('a known package is a brand or a translated word', () => {
   assert.equal(appLabel('com.netflix.ninja', t), 'Netflix');
   assert.equal(appLabel('org.droidtv.playtv', t), 'Chaînes TV');
+  assert.equal(appLabel('org.droidtv.tvsystemui', t), 'Menu de la télé', 'a Philips menu is not « une application »');
   assert.equal(appLabel('com.example.unknown', t), undefined);
 });
 

@@ -405,14 +405,29 @@ fn check_node(
         protected,
     };
     match &node.step {
-        Step::WhenState { point, for_s, .. } => {
+        Step::WhenState {
+            point,
+            to,
+            from,
+            for_s,
+        } => {
             // A press is an occurrence (#211): « for 5 min » would fire 5 min
             // after the last one, never while someone holds the button.
-            if let Some(spec) = c.need(point, false)
-                && is_press(Some(&spec))
+            let spec = c.need(point, false);
+            if let Some(spec) = &spec
+                && is_press(Some(spec))
                 && *for_s > 0
             {
                 c.push(Level::Warning, tr!("moteur.verif.appui_duree"));
+            }
+            // An impulse (#430) has no state: no « before », nothing lasts,
+            // only « cycle » is ever seen. Otherwise it never fires.
+            if spec.as_ref().is_some_and(PointSpec::is_impulse)
+                && (from.is_some()
+                    || *for_s > 0
+                    || to.as_ref().is_some_and(|to| to.as_str() != Some("cycle")))
+            {
+                c.push(Level::Warning, tr!("moteur.verif.impulsion"));
             }
         }
         Step::WhenThreshold {
@@ -833,6 +848,9 @@ fn clock_words(at: &str) -> String {
 
 /// What a point changing to a value means, in words.
 fn change_words(key: &str, spec: Option<&PointSpec>, to: Option<&Json>) -> String {
+    if spec.is_some_and(PointSpec::is_impulse) {
+        return tr!("moteur.changement.impulsion");
+    }
     if is_press(spec) {
         return match to.and_then(Json::as_str).and_then(press_word) {
             Some(word) => tr!("moteur.changement.appui", appui = word),

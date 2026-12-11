@@ -146,6 +146,57 @@ telles que les appareils les nomment).
   (`{ "point": "scenes:maison/scene", "value": "nuit", "name": "Nuit", "icon": "moon" }`), le luminaire
   d'une pièce se met lui en simple interrupteur (`lumieres:<id>/on`).
   La garde s'applique comme partout (pièce protégée, heures calmes).
+- `home` (facultatif) : les cartes de l'Accueil, **dans l'ordre** :
+  `"home": ["doorbell", "energy", "routines", "outdoor"]`. Noms : `lights` (Lumières, avec
+  Ambiance), `energy` (électricité), `charts` (graphiques de `charts`), `routines`, `climate`
+  (clims), `robot`, `doorbell` (« Devant la porte »), `remote` (Télécommande), `outdoor` (Dehors), et
+  `custom:<id>` pour une carte de la maison (`cards`, ci-dessous).
+  Sans `home`, l'Accueil reste tel quel. Avec, seules les cartes listées s'affichent (une carte qui
+  n'a rien à montrer reste cachée, comme avant). `energy`, `charts` et `routines` gardent leur
+  colonne commune, placée là où la première est listée. Les alertes, l'alarme, les raccourcis et
+  les modes de la maison restent toujours en haut, hors de la liste : on ne peut pas les cacher par
+  mégarde. Un nom inconnu est ignoré et **dit dans le journal** de Moli (à la première lecture, puis quand le
+  fichier change) et par `moli-os check-config` (`lib/home-cards.js`, `moli-api` `home_layout`).
+- `cards` (facultatif) : les **cartes de la maison** (#343), écrites à la main pour l'instant :
+  un titre, une icône et des lignes d'éléments qui réunissent ce qui sert ensemble (le portail,
+  les portes du garage et leur capteur, la caméra de l'entrée…).
+
+  ```json
+  "cards": [{
+    "id": "entrees-sorties", "title": "Entrées/Sorties", "icon": "gate",
+    "rows": [
+      [{ "point": "z2m:0x…/state_l1", "name": "Portail voiture" }],
+      [{ "point": "porte-voiture:…/impulse", "name": "Garage 1", "state": "z2m:0x…/contact" }],
+      [{ "camera": "frigate:garage" }]
+    ]
+  }]
+  ```
+
+  - `id` : lettres minuscules, chiffres et tirets (40 au plus), unique ; `title` et `icon`
+    facultatifs (`icon` : un nom du jeu d'icônes, sinon celle par défaut).
+  - Un élément est **un** de : `point` (`<appareil>/<clé>`, la tuile suit le point : une
+    impulsion donne un bouton « Impulsion », un interrupteur une bascule, un capteur binaire
+    « Ouvert / Fermé » ou « Oui / Non », une mesure sa valeur et son unité), `device` (l'appareil
+    avec sa propre tuile : lumière, volet, impulsions ; sinon son nom et « En ligne »), `camera`
+    (la miniature ; un toucher ouvre la page Caméras). `name` et `icon` facultatifs (ceux de
+    l'appareil par défaut). `state`, sur un `point` seulement : un binaire lisible (le contact
+    d'une porte) qui dit l'état de ce que l'impulsion commande (« Fermé », « Ouvert · il y a
+    12 min ») ; ouvert, la tuile le dit dans la couleur d'alerte de la maison (`--warm`), comme
+    une porte ouverte dans Pièces.
+  - Place : sans `home`, les premières cartes de la grille (sous les alertes et l'alarme, une
+    colonne sur trois sur un grand écran, comme les autres cartes) ; avec `home`, là où la liste
+    met `custom:<id>` (une carte non listée ne s'affiche pas).
+  - **Garde-fous du serveur** (`/api/home`, `moli-api` `home_layout`) : 12 cartes, 6 lignes de
+    4 éléments, textes de 40 caractères ; le reste est coupé, une icône inconnue retirée, un
+    élément mal formé ou une carte sans `rows` ignorés ; un `id` en double n'est gardé qu'une fois.
+    Un appareil que la maison n'a plus est marqué `missing` (« Indisponible »), la page tient.
+    Un **invité** reçoit la carte sans ce qu'il ne voit pas (ni le nom), sans caméra (pas
+    d'image pour un invité), et pas de carte vide. Les écarts sont dits dans le journal et par
+    `moli-os check-config`.
+  - La carte n'ouvre aucun droit : chaque ordre passe par `act` et `/api/command`, donc par la
+    garde comme partout (pièce protégée, code demandé à chaque fois, heures calmes).
+  - Suites prévues (#343) : le genre `custom` de l'outil `show` de l'assistant, « Ajouter à
+    l'accueil » / « Mettre à jour » / « Retirer » par un adulte, les outils MCP.
 - `live_outside` (facultatif, `true`) : le direct des caméras aussi **hors de la maison** (carte « Devant la porte » de l'accueil, visionneuse des caméras). Seulement si la maison a ouvert le port WebRTC de ses caméras vers Internet (Frigate : redirection du port 8555 TCP et UDP, et l'adresse publique dans `go2rtc.webrtc.candidates`) : sans lui, le direct échouerait après 15 s et retomberait sur les images. Le port ne sert que les flux négociés par Moli (même contrôle que les images : pas d'invité, pièce protégée derrière le code). Le passé reste à la maison.
 - `scenes` : les scènes de la maison (`[[scene]]` dans `moli.toml`, voir [pilotes.md](pilotes.md))
   montrées sur l'Accueil, sous les lumières, dans cet ordre : nom, icône et couleurs de la pastille.

@@ -18,5 +18,15 @@ Pilote natif `crates/moli-shelly`. Une instance = un Shelly.
 - **Mot de passe** : authentification digest SHA-256 (utilisateur `admin`) sur le websocket,
   secret `password` de l'instance. Écrite d'après la documentation de Shelly, **pas encore
   essayée sur un appareil protégé**.
+- **Sur pile** (Flood Gen4…) : l'appareil dort et ne répond jamais quand on l'appelle. Mesuré
+  sur un Flood Gen4 (S4SN-0071A, firmware 1.7.99, le 2026-12-08) : 2 à 3 s éveillé pour une fuite, 3 min après un appui sur son bouton, un
+  réveil toutes les 12 h (`sys.wakeup_period`). Il est donc **écouté sur le broker MQTT** où il
+  publie (option `mqtt`), jamais interrogé : les mêmes `NotifyStatus` / `NotifyFullStatus` sur
+  `<préfixe>/events/rpc`. Un seul appareil Moli, le boîtier : `water_leak` (sens `water_leak`),
+  `battery` (%), `battery_voltage`, `rssi`, `update`. Disponible quand on l'entend ; muet plus de
+  deux réveils et une heure (25 h tant que la période est inconnue) : indisponible, ce qu'une
+  alerte sur la disponibilité signale. Lecture seule. Le broker ne garde pas ces messages : une
+  fuite dite pendant que Moli était coupé est entendue au réveil suivant (l'état complet la
+  redit tant que l'eau est là).
 - **Pas encore** : volets (`cover`, voir la proposition externe), lumières (`light`, `rgbw`),
-  capteurs sur batterie (qui dorment), Gen1 (API HTTP différente), découverte mDNS.
+  Gen1 (API HTTP différente), découverte mDNS.

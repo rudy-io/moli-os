@@ -152,6 +152,36 @@ fn heating(ctx: &mut DriverCtx) {
     });
 }
 
+/// A gate and a garage door: impulses (#430), no state of their own; the
+/// door's relay is broken (its driver says so).
+fn impulses(ctx: &mut DriverCtx) {
+    for name in ["gate", "door"] {
+        ctx.upsert_device(Device {
+            id: ctx.device_id(name),
+            instance: ctx.instance().clone(),
+            native_name: name.into(),
+            manufacturer: None,
+            model: None,
+            description: None,
+            native_room: None,
+            members: Vec::new(),
+            points: vec![PointSpec {
+                key: "pulse".into(),
+                label: "Impulsion".into(),
+                kind: Kind::Enum {
+                    values: vec!["cycle".into()],
+                },
+                access: Access {
+                    read: false,
+                    write: true,
+                },
+                unit: None,
+                semantic: Semantic::Control,
+            }],
+        });
+    }
+}
+
 impl Driver for Fake {
     fn kind(&self) -> &'static str {
         "fake"
@@ -218,9 +248,19 @@ impl Driver for Fake {
                     semantic: Semantic::Other,
                 }],
             });
+            impulses(ctx);
             heating(ctx);
             ctx.ready();
             while let Some(cmd) = ctx.next_command().await {
+                if &*cmd.key == "pulse" {
+                    let broken = cmd.device.id.as_str().ends_with(":door");
+                    cmd.reply(if broken {
+                        Err("relay stuck".into())
+                    } else {
+                        Ok(())
+                    });
+                    continue;
+                }
                 if &*cmd.key == "press" {
                     ctx.pulse_state(&cmd.device.id, &cmd.key, cmd.value.clone());
                 } else {
@@ -656,6 +696,144 @@ async fn the_same_press_twice_runs_twice() {
     assert!(lamp_turns(&hub, true).await, "the same click lights again");
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(autos.runs(Some(&a.id), 10).len(), 2);
+}
+
+async fn pulse(hub: &Hub, device: &str, origin: Origin) -> Result<(), moli_runtime::CommandError> {
+    hub.command(
+        &PointId::from(format!("fake:{device}/pulse").as_str()),
+        Value::from("cycle"),
+        origin,
+        None,
+    )
+    .await
+}
+
+fn on_pulse(device: &str, then: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "nodes": [
+            { "id": "t", "type": "when_state", "point": format!("fake:{device}/pulse"), "to": "cycle" },
+            then
+        ],
+        "edges": [{ "from": "t", "to": "s" }]
+    })
+}
+
+async fn finished_runs(autos: &Automations, id: &str, n: usize) -> Vec<moli_automation::Run> {
+    for _ in 0..200 {
+        let runs = autos.runs(Some(id), 50);
+        if runs.len() >= n {
+            return runs;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    autos.runs(Some(id), 50)
+}
+
+/// An impulse has no state: each one its driver confirms is an event of its
+/// own (#430), the same twice in a row runs twice, and says who gave it.
+#[tokio::test]
+async fn each_impulse_fires_and_says_who_gave_it() {
+    let (hub, autos, _c) = setup().await;
+    let mut events = hub.subscribe();
+    let a = approved(
+        &autos,
+        on_pulse(
+            "gate",
+            &serde_json::json!({ "id": "s", "type": "set", "point": "fake:lamp/on", "value": true }),
+        ),
+    )
+    .await;
+    let check = autos.check(&a.graph);
+    assert_eq!(
+        check.summary,
+        "Quand gate reçoit une impulsion, allumer lamp."
+    );
+    assert!(check.problems.is_empty(), "{:?}", check.problems);
+    // With a « before », an impulse never fires: said.
+    let mut held = a.graph.clone();
+    if let Step::WhenState { for_s, .. } = &mut held.nodes[0].step {
+        *for_s = 5;
+    }
+    assert!(!autos.check(&held).problems.is_empty());
+    pulse(&hub, "gate", Origin::Ui).await.unwrap();
+    assert!(lamp_turns(&hub, true).await, "the impulse lights");
+    pulse(&hub, "gate", Origin::System).await.unwrap();
+    let runs = finished_runs(&autos, &a.id, 2).await;
+    assert_eq!(runs.len(), 2, "the same impulse twice runs twice");
+    assert!(
+        runs.iter().all(|r| r.why.contains("gate → impulsion")),
+        "{runs:?}"
+    );
+    assert!(
+        runs.iter().any(|r| r.why.contains("(Tableau de bord)")),
+        "{runs:?}"
+    );
+    assert!(runs.iter().any(|r| r.why.contains("(Système)")), "{runs:?}");
+    let mut origins = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let Event::Pulsed { point, origin, .. } = event {
+            assert_eq!(point, PointId::from("fake:gate/pulse"));
+            origins.push(origin);
+        }
+    }
+    assert_eq!(origins, [Origin::Ui, Origin::System]);
+}
+
+/// An order its driver refused, or one the hub never sent, is no impulse.
+#[tokio::test]
+async fn a_failed_or_invalid_impulse_is_no_event() {
+    let (hub, autos, _c) = setup().await;
+    let mut events = hub.subscribe();
+    let a = approved(
+        &autos,
+        on_pulse(
+            "door",
+            &serde_json::json!({ "id": "s", "type": "set", "point": "fake:lamp/on", "value": true }),
+        ),
+    )
+    .await;
+    assert!(
+        pulse(&hub, "door", Origin::Ui).await.is_err(),
+        "the relay is stuck"
+    );
+    assert!(
+        hub.command(
+            &PointId::from("fake:gate/pulse"),
+            Value::from("open"),
+            Origin::Ui,
+            None
+        )
+        .await
+        .is_err(),
+        "« open » is no impulse"
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(autos.runs(Some(&a.id), 10).is_empty());
+    while let Ok(event) = events.try_recv() {
+        assert!(!matches!(event, Event::Pulsed { .. }), "{event:?}");
+    }
+}
+
+/// An automation that pulses the gate its own impulse starts is a loop: the
+/// anti-loop guard switches it off, as for any other trigger.
+#[tokio::test]
+async fn an_impulse_loop_is_switched_off() {
+    let (hub, autos, _c) = setup().await;
+    let a = approved(
+        &autos,
+        on_pulse("gate", &serde_json::json!({ "id": "s", "type": "set", "point": "fake:gate/pulse", "value": "cycle" })),
+    )
+    .await;
+    pulse(&hub, "gate", Origin::Ui).await.unwrap();
+    for _ in 0..300 {
+        if autos.get(&a.id).is_some_and(|a| !a.enabled) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let off = autos.get(&a.id).unwrap();
+    assert!(!off.enabled, "the loop is switched off");
+    assert!(off.note.is_some());
 }
 
 #[tokio::test]

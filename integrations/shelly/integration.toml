@@ -3,8 +3,8 @@ id = "shelly"
 name = "Shelly (Plus, Pro, Gen3, Gen4)"
 brands = ["Shelly"]
 # Seen so far (in the reference installation): the output module and the
-# clamp meter of the energy kit.
-models = ["Pro 4PM", "Pro 3EM"]
+# clamp meter of the energy kit, and a leak detector on battery (MQTT).
+models = ["Pro 4PM", "Pro 3EM", "Flood Gen4"]
 transport = "http"
 driver = "shelly"
 crate = "moli-shelly"
@@ -17,13 +17,15 @@ ssdp = []
 ports = [80]
 
 [needs]
-# Only if the device has a password (recommended once installed).
-secrets = ["password"]
+# `password` only if the device has one (recommended once installed);
+# `mqtt_password` for a battery Shelly heard on the broker (`mqtt`).
+secrets = ["password", "mqtt_password"]
 vars = []
+# `host`, or `mqtt` (host, topic_prefix) for a Shelly on battery.
 options = ["host"]
 
 [origin]
-reused = "aucun code repris : API Gen2 publique de Shelly (JSON-RPC 2.0 sur websocket, notifications, authentification digest SHA-256) ; captures réelles d'un Pro 4PM et d'un Pro 3EM"
+reused = "aucun code repris : API Gen2 publique de Shelly (JSON-RPC 2.0 sur websocket et notifications sur MQTT, authentification digest SHA-256) ; captures réelles d'un Pro 4PM, d'un Pro 3EM et d'un Flood Gen4 (identifiants remplacés)"
 author = "agent"
 
 # Replayed by the crate's tests (crates/moli-shelly/src/model.rs).
@@ -47,3 +49,11 @@ file = "fixtures/pro3em-status.json"
 
 [[fixture]]
 file = "fixtures/pro3em-notify-status.json"
+
+# Flood Gen4 on battery, as heard on MQTT (crates/moli-shelly/src/mqtt.rs too):
+# the full status of a wake, then water on the probe and gone.
+[[fixture]]
+file = "fixtures/floodg4-notify-full-status.json"
+
+[[fixture]]
+file = "fixtures/floodg4-notify-alarm.json"

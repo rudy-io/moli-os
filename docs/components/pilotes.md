@@ -558,6 +558,64 @@ programmes = ["Normal", "Télétravail", "Vacances"]   # le premier est celui pa
   pas un point d'un autre appareil ou qui est une aide, un `away_mode` qui n'est ni `off` ni un
   programme, et une pièce d'id `maison` (l'appareil de la maison).
 
+### Les modes et la semaine de la maison (`crates/moli-heating/src/modes.rs`)
+
+Au-dessus des programmes, la maison nomme ses températures et sa semaine : **Confort 19°, Eco
+17°, Absent 16°, Off 0°**, des types de journées (**Travail**, **Repos**) posés sur les jours.
+Tout vit sur `chauffage:maison`, en trois points texte JSON (réglables, sémantique `config`,
+gardés d'un démarrage à l'autre) :
+
+- **`modes`** : `[{"name": "Confort", "temp": 19}, …]` — 1 à 8 modes, des noms uniques (comptés
+  comme les programmes : minuscules, sans accents), des températures de 0 à 30 °C sur le
+  demi-degré. **0 °C est `off`** (voir plus bas).
+- **`day_types`** : `[{"name": "Travail", "slots": [{"time": "08:00", "mode": "Eco"}, …]}, …]` —
+  1 à 8 types, chacun de 1 à 6 créneaux (comme les semaines des pièces), le premier à 00:00, les
+  heures croissantes, chaque mode existant.
+- **`week`** : `{"monday": "Travail", …, "sunday": "Repos"}` — les sept jours, chacun vers un
+  type de journée, **retenu par son nom**.
+
+Les trois ensemble se lisent séparément : un écrit est **validé contre les deux autres**, donc
+renommer ou retirer un mode dont un créneau se sert est refusé (et dit), retirer ou renommer un
+type de journée que la semaine joue est **refusé** (la semaine nomme ses types : un remplacement
+par d'autres noms ne détourne pas des jours), et le mode actif dont le nom disparaît **finit**
+(dit au journal). Chaque pièce peut s'écrire seule (les modes d'abord), la semaine ne se
+complète qu'aux sept jours. Quand le trio est complet, il écrit les semaines du programme
+**« Calendrier »** (`weekly_schedule_calendrier_<jour>` de chaque pièce) : les créneaux dépliés,
+chaque température **bornée à la pièce** (min … max) — un mode à 0 °C y donne le minimum de la
+pièce, un mode à 30 °C son maximum. Ce programme est ajouté aux programmes de la maison s'il n'en
+porte déjà un dont la clé soit `calendrier` ; les semaines écrites à la main sur les programmes
+de la maison **ne sont jamais écrasées**. Le calendrier **compte dans la limite des programmes**
+(1 à 8) : une maison déjà pleine n'a pas de place pour lui — ses écritures sont refusées, en
+disant pourquoi. Une maison qui porte déjà un programme dont la clé est `calendrier` (même écrit
+autrement, « calendrier » en minuscules) l'a déjà donné au calendrier. Pour jouer le calendrier,
+choisissons le programme « Calendrier » (ou un mode, ci-dessous).
+
+- **`mode`** (réglable) : `programme` (le calendrier joue) ou le nom d'un mode, appliqué
+  aussitôt à toute la maison. **`mode_minutes`** (réglable, 0 à 720) : la durée du mode, 0
+  jusqu'au début du lendemain heure de la maison (les changements d'heure compris) ;
+  **`mode_until`** (lecture) : sa fin en RFC 3339, vide sans mode ; **`mode_cut`** (lecture) :
+  les pièces qu'un mode à 0 °C a coupées. Un mode : chaque pièce en `auto` prend sa température
+  en consigne **maintenue** jusqu'à la fin (comme un boost écrit), les boosts en cours
+  finissent ; une pièce éteinte **à la main** (hors `mode_cut`) est laissée telle quelle — une
+  pièce coupée par la maison ou par un mode (`mode_cut`) remonte à la température du mode, et une
+  pièce éteinte à la main **pendant** un mode sort de sa mémoire : sa fin ne la relève pas. Un
+  mode qui en remplace un autre **garde la liste** : ses pièces à elles restent à sa fin. Un
+  mode à
+  0 °C met en `off` les pièces allumées, leurs vannes à leur plus bas — pas un « 0 °C strict » :
+  le moteur n'écrit jamais sous le minimum d'une pièce — et retient **les pièces qu'il a
+  coupées seules** (`mode_cut`) : à la fin, seules elles reviennent en `auto` (au journal). La
+  garde hors-gel de la maison cède au mode. À la fin (durée écoulée, minuit, `programme`
+  redemandé, ou un choix de la maison écrit par-dessus — `programme`, `today_as`,
+  `system_mode`), le calendrier rejoue, les maintiens tombent. **L'ordre d'une personne sur
+  `mode` lève une absence en cours**, comme sur `programme` ; pendant une absence, **seul un
+  ordre d'une personne** applique un mode (un mode chaufferait une maison vide).
+- **Changer la température d'un mode en cours** le garde (nom et fin), et les pièces et les
+  semaines du programme « Calendrier » prennent la nouvelle.
+- **Au redémarrage**, chaque pièce se relit séparément : une pièce illisible est laissée telle
+  quelle (dit au journal), les autres tiennent. Un `mode_until` déjà passé fait tomber le mode
+  et le calendrier reprend — et les pièces que le mode avait coupées reviennent en `auto`, dès
+  le démarrage.
+
 ## `z2m` : Zigbee via Zigbee2MQTT (`crates/moli-z2m`)
 
 - **Couvre** : tous les appareils Zigbee que Zigbee2MQTT sait décrire (~4 000), sans code par marque.
@@ -1208,7 +1266,8 @@ host = "192.168.1.x"
 - **Secrets** : aucun.
 - **Points** : `playing` (lecture/pause), `volume` (0-100 %), `mute` **écrivables** ; `state`, `title`, `artist` en lecture (métadonnées DIDL échappées).
 - **Identité** : UDN UPnP. Nom et pièce natifs = `roomName` Sonos.
-- **Annonces vocales** (`[driver.options.announce]` : `media_base`, `tts`, `voice`, `volume`) :
+- **Annonces vocales** (`[driver.options.announce]` : `media_base`, `tts`, `voice`, `volume`,
+  `quiet_hours`, `quiet_when`) :
   un point `announce` (texte, écriture seule), et `announce_volume` (0-100 %, **écrivable**) :
   le niveau auquel une annonce est dite. Il part du `volume` de la configuration, puis garde la
   dernière valeur écrite, redémarrage compris ; l'écrire passe par la garde comme le reste. Le
@@ -1225,10 +1284,22 @@ host = "192.168.1.x"
   l'annonce pendant que l'enceinte les dit (dès que le clip est `ACTIVE`), vide une fois dits :
   un [satellite vocal](satellite-vocal.md) qui répond par l'enceinte (`speaker`) attend la fin
   avant de se remettre à écouter.
+  **Heures calmes** (`quiet_hours = true`) : pendant les `[guard.quiet_hours]` de la maison (et
+  de la pièce de l'enceinte quand elles en visent), rien n'est dit, quelle que soit l'origine :
+  un automatisme aussi, que la garde laisse pourtant passer. Comme avec `quiet`, l'annonce est
+  écartée (journalisée), pas gardée pour le matin.
+  **Silence piloté par un point** (`quiet_when = "<instance>:<appareil>/<clé>"`) : tant que ce
+  point de la maison vaut `true` (une aide « Ne pas déranger » qu'un automatisme allume selon
+  l'heure et le genre du jour, par exemple), rien n'est dit non plus, quelle que soit
+  l'origine. Un point faux, inconnu ou pas encore là ne fait pas taire. Un point mal écrit est
+  refusé avec les options (`moli-os check-config`) ; un point bien écrit mais que la maison n'a
+  toujours pas 2 minutes après le démarrage est dit une fois dans le journal (il ne fait taire
+  rien).
   Tout ce qui n'est pas propre au Sonos (le texte vérifié, la file de 3 au plus, l'abandon
-  après 30 s d'attente, `quiet`, `announce_volume`, `speaking`, la synthèse et la publication du son) est
-  dans `crates/moli-announce`, pour toute enceinte qui parle ; le Sonos n'y ajoute que le clip
-  (`moli_announce::Speaker`), comme [`airplay`](#airplay--annonces-sur-un-récepteur-airplay-1-cratesmoli-airplay) le RAOP.
+  après 30 s d'attente, `quiet`, les heures calmes, `announce_volume`, `speaking`, la synthèse et la publication du son) est
+  dans `crates/moli-announce` (avec `quiet_when`), pour toute enceinte qui parle ; le Sonos n'y ajoute que le clip
+  (`moli_announce::Speaker`), comme [`airplay`](#airplay--annonces-sur-un-récepteur-airplay-1-cratesmoli-airplay) le RAOP
+  et [`cast`](#cast--annonces-sur-une-enceinte-google-cast-cratesmoli-cast) Google Cast.
 - **Pièges** : description injoignable au démarrage = échec du pilote, relancé par le superviseur. Pas de gestion des groupes Sonos.
 - **Tests** : lecture du SOAP et du DIDL doublement échappé.
 
@@ -1249,7 +1320,9 @@ host = "192.168.1.x"
   d'horloge répondues. Le son de Piper est rééchantillonné à 44,1 kHz (`moli-audio`).
 - **Configuration** : `host`, et `port` (5000 ; le recopier de l'enregistrement SRV
   `_raop._tcp` quand il diffère), `tts` (`127.0.0.1:10200`), `voice`, `volume` (le niveau de
-  départ des annonces, 40).
+  départ des annonces, 40), `quiet_hours` (`false` ; `true` : rien n'est dit pendant les
+  heures calmes de la maison), `quiet_when` (un point de la maison : rien n'est dit tant qu'il
+  vaut `true`).
 
 ```toml
 [[driver]]
@@ -1285,6 +1358,65 @@ host = "192.168.1.x"
   réponses appariées par `CSeq`, le refus distingué de l'absence, le son tiré d'un WAV ; dans
   un vrai `Hub`, le volume lu au démarrage puis écrit, une rafale de volumes, et le refus au
   démarrage, par le TXT ou par la session.
+
+## `cast` : annonces sur une enceinte Google Cast (`crates/moli-cast`)
+
+- **Couvre** : une enceinte Google Cast par instance (Google Home, Nest Mini, Nest Audio), pour
+  des **annonces** seulement (pas de musique, pas de groupe d'enceintes).
+- **Protocole** : Google Cast v2, dans `moli-net::cast` (le même cadre que `androidtv`) : TLS
+  sur **8009**, des trames de 4 octets de longueur puis une enveloppe protobuf autour de JSON.
+  ⚠️ L'enceinte **régénère son certificat TLS** (au plus tard chaque jour, à chaque
+  redémarrage) : l'épingler casse les annonces le lendemain. Ce qui est épinglé au premier
+  contact, c'est son **identité** (secret `cast_identity`) : le certificat qu'elle présente par
+  DeviceAuth (`urn:x-cast:com.google.cast.tp.deviceauth`). À chaque connexion, Moli lui envoie
+  un nonce de 32 octets ; elle signe (RSA PKCS#1, SHA-256) ce nonce suivi du certificat TLS de
+  la connexion avec la clé de cette identité. Un autre nonce, un autre algorithme, une autre
+  identité ou un autre certificat TLS : refusé. L'identité épinglée n'est **jamais remplacée en
+  silence** : une autre est refusée, même au premier contact (le démarrage et une annonce qui
+  épinglent en même temps gardent la première). **Sans coffre** (pas de clé maître), le pilote
+  attend (« impossible d'épingler l'identité ») au lieu de la réapprendre à chaque démarrage,
+  comme Hue et Dirigera. Le mécanisme vient du travail de supermomo31
+  sur Cast (#129). Au démarrage, le journal dit l'identité et les validités des deux
+  certificats (`cast speaker authenticated`). Une annonce, comme
+  `tts.speak` de Home Assistant : le volume de l'enceinte est lu (`GET_STATUS`), celui de
+  l'annonce réglé (`SET_VOLUME`), le *Default Media Receiver* de Google lancé (`LAUNCH`
+  `CC1AD845`), le son chargé (`LOAD`, `audio/wav`) depuis l'adresse où Moli le publie, suivi
+  jusqu'à `IDLE` / `FINISHED`, puis l'appli arrêtée (`STOP`) et le volume d'avant remis,
+  même quand le son a échoué. Une enceinte qui ne dit pas son volume garde le sien : l'annonce
+  est dite à ce volume plutôt qu'à un niveau que Moli ne saurait pas remettre. Le son est dit par **Piper en local** (Wyoming), publié 5 minutes
+  sous un nom imprévisible (`GET /api/media/<128 bits>.wav`) : l'enceinte doit pouvoir joindre
+  Moli à `media_base`.
+- **Configuration** : `host`, `media_base` (Moli tel que l'enceinte le joint), et `port`
+  (8009), `tts` (`127.0.0.1:10200`), `voice`, `volume` (le niveau de départ des annonces, 50),
+  `quiet_hours` (`false` ; `true` : rien n'est dit pendant les heures calmes de la maison),
+  `quiet_when` (un point de la maison : rien n'est dit tant qu'il vaut `true`).
+
+```toml
+[[driver]]
+id = "home_mini"
+kind = "cast"
+[driver.options]
+host = "192.168.1.x"
+media_base = "http://192.168.1.y:8790"
+quiet_hours = true
+quiet_when = "maison:ne_pas_deranger/on"   # facultatif
+```
+
+- **Secrets** : aucun à fournir ; `cast_identity`, l'empreinte du certificat d'identité, est
+  gardée au premier contact.
+- **Points** : ceux de `moli-announce`, comme pour le Sonos et l'AirPlay (`announce`,
+  `announce_volume`, `quiet`, `quiet_until`, `speaking` dès que l'enceinte passe à `PLAYING`).
+- **Pièges** : ⚠️ **ce que l'enceinte jouait s'arrête** (radio, musique castée depuis un
+  téléphone) : le *Default Media Receiver* prend sa place, comme avec Home Assistant. La
+  présence est testée par une simple connexion TCP, qui ne coupe rien. Une annonce qui n'est
+  pas finie dans sa durée plus 30 s est abandonnée.
+- **Identité** : l'adresse `host`.
+- **Tests** : DeviceAuth sur des signatures réelles (l'identité qui couvre le certificat TLS
+  qu'elle a signé, pas un autre ; une autre identité, un nonce rejoué, un algorithme dégradé ou
+  une réponse refusée : refusés), une annonce entière contre une fausse enceinte (l'ordre des messages, le volume
+  de l'annonce puis celui d'avant, l'adresse et le type du son, la session arrêtée), un son
+  refusé ou coupé (`LOAD_FAILED`, `ERROR`, `INTERRUPTED`) qui remet quand même l'enceinte, une
+  enceinte muette abandonnée à temps, la durée lue dans l'en-tête du WAV.
 
 ## `philips` : télé Philips Android (`crates/moli-philips`)
 
@@ -1511,8 +1643,8 @@ name = "Bambu A1"              # optionnel
 ## `shelly` : Shelly Gen2 et suivants (`crates/moli-shelly`)
 
 - **Couvre** : Shelly Plus, Pro, Gen3, Gen4 alimentés (sorties `switch`, compteurs `em`/`emdata`
-  du Pro 3EM, `em1`/`em1data`, `pm1`, entrées, température). Pas encore : volets, lumières,
-  capteurs sur pile, Gen1.
+  du Pro 3EM, `em1`/`em1data`, `pm1`, entrées, température) ; sur pile, écoutés sur MQTT
+  (détecteur de fuite Flood Gen4 : `flood`, `devicepower`). Pas encore : volets, lumières, Gen1.
 - **Protocole** : websocket local `ws://<hôte>/rpc` (JSON-RPC 2.0). Au départ
   `Shelly.GetDeviceInfo`, `GetConfig`, `GetStatus` ; ensuite l'appareil pousse ses changements
   (`NotifyStatus`, `NotifyFullStatus` ; un Pro 3EM toutes les 5 s) ; état complet relu chaque
@@ -1529,8 +1661,28 @@ host = "192.168.1.x"
 # mac = "aa:bb:cc:dd:ee:ff"   # pour le retrouver même avant qu'il ait répondu une fois
 ```
 
+- **Sur pile** (`src/mqtt.rs`) : l'appareil dort (Flood Gen4 : 2 à 3 s éveillé pour une fuite,
+  un réveil toutes les 12 h) et n'est jamais interrogé. Il publie sur le broker de la maison
+  (« RPC status notifications over MQTT ») les mêmes `NotifyStatus` / `NotifyFullStatus` que sur
+  le websocket, sur `<préfixe>/events/rpc` ; Moli s'y abonne. Appareils déclarés au premier état
+  complet (chaque réveil en commence un) ; une alarme entendue avant, Moli redémarré entre deux
+  réveils, va à l'appareil connu par la MAC qui termine l'identifiant de l'expéditeur.
+  Disponibilité : vrai à chaque message ; faux après deux périodes de réveil et une heure de
+  silence (25 h tant que `sys.wakeup_period` est inconnu), le signal d'une alerte « muet ».
+  Lecture seule (ordres refusés). Messages ni retenus ni gardés par le broker : une fuite dite
+  pendant une coupure de Moli est entendue au réveil suivant.
+
+```toml
+[[driver]]
+id = "fuite-pompe"
+kind = "shelly"
+[driver.options]
+mqtt = { host = "192.168.1.x", topic_prefix = "shellyfloodg4-<mac>", username = "moli", name = "Fuite pompe" }
+```
+
 - **Secrets** : `password` (facultatif) si l'appareil est protégé (digest SHA-256, utilisateur
-  `admin`). Sans mot de passe rangé, l'instance attend avec la commande à taper.
+  `admin`). Sans mot de passe rangé, l'instance attend avec la commande à taper. Sur pile :
+  `mqtt_password`, celui du compte de Moli sur le broker. `host` et `mqtt` s'excluent.
 - **Appareils** : le boîtier `<mac>` (signal, mise à jour disponible, entrées, température, et
   le compteur d'un Pro 3EM), `<mac>_switch_<n>` par sortie (`on` ✎, puissance, énergie
   consommée et restituée en kWh, alertes), `<mac>_em1_<n>` / `<mac>_pm1_<n>` par voie.
@@ -1539,7 +1691,8 @@ host = "192.168.1.x"
 - **Adresse qui change** : suivi par MAC (`moli_net::lan::relocate`), identité vérifiée par
   `Shelly.GetDeviceInfo` avant d'adopter la nouvelle adresse.
 - **Tests** : `src/model.rs` sur les captures réelles `integrations/shelly/fixtures/`
-  (Pro 4PM, Pro 3EM, notification) ; `src/rpc.rs` (digest).
+  (Pro 4PM, Pro 3EM, notification, Flood Gen4 entendu sur MQTT) ; `src/mqtt.rs` (messages,
+  silence, options) ; `src/lib.rs` (`host` ou `mqtt`) ; `src/rpc.rs` (digest).
 
 ## `tapo` : ampoules et prises TP-Link Tapo (`crates/moli-tapo`)
 
