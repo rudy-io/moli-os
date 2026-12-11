@@ -212,5 +212,9 @@
   "serveur.famille.trop": "Too many items at once",
   "serveur.famille.zone": "A school holidays zone: A, B or C",
   "serveur.famille.pas_assez": "Not enough stars for this reward",
-  "serveur.famille.photo": "A JPEG, PNG or WebP photo"
+  "serveur.famille.photo": "A JPEG, PNG or WebP photo",
+  "serveur.accueil.sans_fichier": "This house has no home.json file.",
+  "serveur.accueil.illisible": "home.json cannot be read: fix it first.",
+  "serveur.accueil.carte_inconnue": "This card does not exist on the Accueil.",
+  "serveur.accueil.non_ecrit": "home.json could not be saved."
 }

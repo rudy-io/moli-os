@@ -17,6 +17,8 @@
   "maison.accueil.raccourci_lancer": "{name} lancé",
   "maison.accueil.raccourci_eteindre": "{name} éteint",
   "maison.carte.carte": "Carte de la maison",
+  "maison.carte.ajouter_accueil": "Ajouter à l'accueil",
+  "maison.carte.retirer_accueil": "Retirer de l'accueil",
   "maison.carte.element": "Élément",
   "maison.carte.indisponible": "Indisponible",
   "maison.carte.en_ligne": "En ligne",
