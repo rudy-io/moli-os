@@ -25,10 +25,12 @@
 mod api;
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 
 use api::{Client, Failure, Message, Options, Quota, Web};
 use moli_core::{Access, Device, DeviceId, Kind, PointSpec, Semantic, Value};
+use moli_runtime::media::Image;
 use moli_runtime::{BoxFuture, Driver, DriverCtx};
 use serde::Deserialize;
 use tokio::time::Instant;
@@ -261,17 +263,35 @@ impl<'a> Sender<'a> {
         }
     }
 
-    /// `push`: one message, unless stopped or over the cap.
-    async fn push(&mut self, text: &str, now: Instant, unix: u64) -> Outcome {
+    /// `push`: one message, unless stopped or over the cap. With an image,
+    /// it is the same message: the cap counts it once, like any other.
+    async fn push(
+        &mut self,
+        text: &str,
+        image: Option<&Image>,
+        now: Instant,
+        unix: u64,
+    ) -> Outcome {
+        let (message, mut outcome) = match self.take(text, now, unix) {
+            Ok(taken) => taken,
+            Err(refused) => return refused,
+        };
+        let sent = self.client.send(&message, &self.options, image).await;
+        self.sent(sent, unix, &mut outcome);
+        outcome
+    }
+
+    /// The message `text` makes, counted by the cap, or why it does not leave.
+    fn take(&mut self, text: &str, now: Instant, unix: u64) -> Result<(Message, Outcome), Outcome> {
         let mut outcome = Outcome::default();
         match &self.stop {
             Some(Stop::Refused(why)) => {
                 outcome.result = Err(moli_i18n::tr!("pilotes.pushover.arrete", why = why));
-                return outcome;
+                return Err(outcome);
             }
             Some(Stop::Quota(until)) if unix < *until => {
                 outcome.result = Err(moli_i18n::tr!("pilotes.pushover.quota_epuise"));
-                return outcome;
+                return Err(outcome);
             }
             Some(Stop::Quota(_)) => {
                 self.stop = None;
@@ -281,7 +301,7 @@ impl<'a> Sender<'a> {
         }
         let Some(message) = message(text) else {
             outcome.result = Err(moli_i18n::tr!("pilotes.pushover.message_vide"));
-            return outcome;
+            return Err(outcome);
         };
         if !self.cap.take(now) {
             tracing::warn!(
@@ -294,9 +314,14 @@ impl<'a> Sender<'a> {
                 per_minute = self.cap.per_minute,
                 per_hour = self.cap.per_hour
             ));
-            return outcome;
+            return Err(outcome);
         }
-        match self.client.send(&message, &self.options).await {
+        Ok((message, outcome))
+    }
+
+    /// What Pushover answered, noted: the quota, or a stop for a refusal.
+    fn sent(&mut self, sent: Result<Option<Quota>, Failure>, unix: u64, outcome: &mut Outcome) {
+        match sent {
             Ok(quota) => {
                 outcome.quota = quota;
                 outcome.result = Ok(());
@@ -321,7 +346,24 @@ impl<'a> Sender<'a> {
                 outcome.result = Err(text);
             }
         }
-        outcome
+    }
+}
+
+/// A message with an image, sent on its own (an upload may take 15 s,
+/// longer than the hub waits for a driver): Pushover's answer comes back
+/// to the run loop. If the image cannot leave, the text leaves alone.
+async fn send_with_image(
+    client: Client<'static>,
+    options: Options,
+    message: Message,
+    image: Arc<Image>,
+) -> Result<Option<Quota>, Failure> {
+    match client.send(&message, &options, Some(&image)).await {
+        Err(Failure::Network(_) | Failure::Server { .. }) => {
+            tracing::warn!("pushover: the message with its image failed, the text leaves alone");
+            client.send(&message, &options, None).await
+        }
+        answered => answered,
     }
 }
 
@@ -414,23 +456,50 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     tracing::info!(instance = %ctx.instance(), devices = config.devices.len(), "pushover ready");
 
     let mut sender = Sender::new(client, config);
-    while let Some(command) = ctx.next_command().await {
+    let publisher = ctx.media_publisher();
+    // The answers of the messages sent with an image, as they come.
+    let (answered, mut answers) = tokio::sync::mpsc::unbounded_channel();
+    loop {
+        let command = tokio::select! {
+            command = ctx.next_command() => command,
+            Some(sent) = answers.recv() => {
+                let mut outcome = Outcome::default();
+                sender.sent(sent, unix_now(), &mut outcome);
+                if let Err(e) = &outcome.result {
+                    tracing::warn!(error = %e, "pushover: message with an image not sent");
+                    publisher.tell("Pushover", moli_i18n::tr!("pilotes.pushover.non_envoye", erreur = e));
+                }
+                // Already answered as accepted: its fate is shown, not returned.
+                let _ = show(ctx, &id, outcome);
+                continue;
+            }
+        };
+        let Some(command) = command else { break };
         let result = match (&*command.key, &command.value) {
             ("push", Value::Text(text)) => {
-                let outcome = sender.push(text, Instant::now(), unix_now()).await;
-                if let Some(quota) = outcome.quota {
-                    publish_quota(ctx, &id, quota);
+                if let Some(image) = command.attachment.clone().filter(|i| api::attachable(i)) {
+                    // Counted by the cap now, sent on its own: the orders after it
+                    // never wait past their deadline. Answered as accepted.
+                    match sender.take(text, Instant::now(), unix_now()) {
+                        Ok((message, outcome)) => {
+                            let task = send_with_image(
+                                sender.client.clone(),
+                                sender.options.clone(),
+                                message,
+                                image,
+                            );
+                            let answered = answered.clone();
+                            tokio::spawn(async move {
+                                let _ = answered.send(task.await);
+                            });
+                            show(ctx, &id, outcome)
+                        }
+                        Err(outcome) => show(ctx, &id, outcome),
+                    }
+                } else {
+                    let outcome = sender.push(text, None, Instant::now(), unix_now()).await;
+                    show(ctx, &id, outcome)
                 }
-                if outcome.resumed {
-                    ctx.set_availability(&id, true);
-                    ctx.ready();
-                }
-                if let Some(reason) = outcome.stopped {
-                    tracing::warn!(instance = %ctx.instance(), "pushover: sending stopped");
-                    ctx.set_availability(&id, false);
-                    ctx.wait_for(reason);
-                }
-                outcome.result
             }
             ("push", _) => Err(moli_i18n::tr!("pilotes.pushover.message_texte")),
             _ => Err(moli_i18n::tr!(
@@ -441,6 +510,24 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         command.reply(result);
     }
     Ok(())
+}
+
+/// What a sending changed, shown on the device (quota, stop, resume); the
+/// sending's own answer.
+fn show(ctx: &DriverCtx, id: &DeviceId, outcome: Outcome) -> Result<(), String> {
+    if let Some(quota) = outcome.quota {
+        publish_quota(ctx, id, quota);
+    }
+    if outcome.resumed {
+        ctx.set_availability(id, true);
+        ctx.ready();
+    }
+    if let Some(reason) = outcome.stopped {
+        tracing::warn!(instance = %ctx.instance(), "pushover: sending stopped");
+        ctx.set_availability(id, false);
+        ctx.wait_for(reason);
+    }
+    outcome.result
 }
 
 /// The keys and devices checked, the quota read. `Ok(Err(reason))`: refused,
@@ -596,7 +683,7 @@ mod tests {
         ));
         let mut sender = Sender::new(client(&web), &config());
         let outcome = sender
-            .push("Poubelles\nSortir le bac jaune", Instant::now(), 0)
+            .push("Poubelles\nSortir le bac jaune", None, Instant::now(), 0)
             .await;
         assert_eq!(outcome.result, Ok(()));
         assert_eq!(outcome.quota.map(|q| q.remaining), Some(42));
@@ -607,7 +694,13 @@ mod tests {
     async fn an_empty_push_asks_nothing() {
         let web = Fake::default();
         let mut sender = Sender::new(client(&web), &config());
-        assert!(sender.push("   ", Instant::now(), 0).await.result.is_err());
+        assert!(
+            sender
+                .push("   ", None, Instant::now(), 0)
+                .await
+                .result
+                .is_err()
+        );
         assert!(web.asked().is_empty());
     }
 
@@ -622,12 +715,15 @@ mod tests {
             },
         );
         let t = Instant::now();
-        assert_eq!(sender.push("un", t, 0).await.result, Ok(()));
-        let refused = sender.push("deux", t, 0).await;
+        assert_eq!(sender.push("un", None, t, 0).await.result, Ok(()));
+        let refused = sender.push("deux", None, t, 0).await;
         assert!(refused.result.is_err());
         assert_eq!(refused.stopped, None);
         assert_eq!(web.asked().len(), 1);
-        assert_eq!(sender.push("trois", t + MINUTE, 0).await.result, Ok(()));
+        assert_eq!(
+            sender.push("trois", None, t + MINUTE, 0).await.result,
+            Ok(())
+        );
     }
 
     #[tokio::test]
@@ -639,7 +735,7 @@ mod tests {
         ));
         let mut sender = Sender::new(client(&web), &config());
         let t = Instant::now();
-        let first = sender.push("un", t, 0).await;
+        let first = sender.push("un", None, t, 0).await;
         assert!(first.result.is_err());
         assert!(
             first
@@ -647,7 +743,7 @@ mod tests {
                 .unwrap()
                 .contains("application token is invalid")
         );
-        let second = sender.push("deux", t + HOUR, u64::MAX).await;
+        let second = sender.push("deux", None, t + HOUR, u64::MAX).await;
         assert!(second.result.is_err());
         assert_eq!(web.asked().len(), 1, "nothing more asked after a refusal");
     }
@@ -666,12 +762,18 @@ mod tests {
             .then(Fake::ok());
         let mut sender = Sender::new(client(&web), &config());
         let t = Instant::now();
-        let spent = sender.push("un", t, 900).await;
+        let spent = sender.push("un", None, t, 900).await;
         assert!(spent.stopped.is_some());
         assert_eq!(spent.quota.map(|q| q.remaining), Some(0));
-        assert!(sender.push("deux", t + MINUTE, 999).await.result.is_err());
+        assert!(
+            sender
+                .push("deux", None, t + MINUTE, 999)
+                .await
+                .result
+                .is_err()
+        );
         assert_eq!(web.asked().len(), 1);
-        let back = sender.push("trois", t + 2 * MINUTE, 1000).await;
+        let back = sender.push("trois", None, t + 2 * MINUTE, 1000).await;
         assert!(back.resumed);
         assert_eq!(back.result, Ok(()));
     }
@@ -684,9 +786,9 @@ mod tests {
             .then(Fake::ok());
         let mut sender = Sender::new(client(&web), &config());
         let t = Instant::now();
-        assert_eq!(sender.push("un", t, 0).await.stopped, None);
-        assert_eq!(sender.push("deux", t, 0).await.stopped, None);
-        assert_eq!(sender.push("trois", t, 0).await.result, Ok(()));
+        assert_eq!(sender.push("un", None, t, 0).await.stopped, None);
+        assert_eq!(sender.push("deux", None, t, 0).await.stopped, None);
+        assert_eq!(sender.push("trois", None, t, 0).await.result, Ok(()));
     }
 
     #[tokio::test]

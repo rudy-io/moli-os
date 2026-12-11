@@ -12,6 +12,7 @@
   "moteur.verif.declencheur_inutile": "Ce déclencheur ne mène à rien.",
   "moteur.verif.choisir_valeur": "Choisis un appareil et une valeur.",
   "moteur.verif.appareil_introuvable": "Appareil introuvable ({appareil}).",
+  "moteur.verif.pas_camera": "{appareil} ne donne pas d'image : elle ne peut pas accompagner le message.",
   "moteur.verif.valeur_absente": "« {appareil} » n'a pas de valeur « {valeur} ».",
   "moteur.verif.lecture_seule": "« {nom} » ne se commande pas, on peut seulement le lire.",
   "moteur.verif.comparaison_nombres": "Plus grand / plus petit : seulement pour des nombres.",
@@ -162,6 +163,7 @@
   "moteur.action.attendre": "attendre {duree}",
   "moteur.action.attendre_que": "attendre que {regle} (au plus {duree})",
   "moteur.action.prevenir": "prévenir {lieux} : « {message} »",
+  "moteur.action.avec_image": "{action}, avec l'image de {camera}",
   "moteur.action.ecrire": "faire écrire un message par Moli",
 
   "moteur.lieu.maison": "la maison",
@@ -188,6 +190,8 @@
   "moteur.canal.annonce": "annonce",
   "moteur.canal.telephone": "téléphone",
   "moteur.canal.echec": "{canal} ({point}) : {erreur}",
+  "moteur.canal.sans_image": "sans l'image de {camera} ({erreur})",
+  "moteur.canal.image_trop_lente": "elle n'est pas venue à temps",
 
   "moteur.pourquoi.essai": "Essai à blanc",
   "moteur.pourquoi.main": "Lancée à la main",
@@ -217,5 +221,7 @@
   "moteur.refus.ouverture": "Il agit sur une serrure, une porte de garage ou un portail : une personne le valide.",
   "moteur.verif.semaines": "Le rythme va de 1 à 8 semaines.",
   "moteur.verif.semaine_depart": "Une semaine sur plusieurs a besoin de sa semaine de départ (une date, 2026-09-23).",
-  "moteur.decrit.semaines": "{texte}, une semaine sur {n} (à partir de la semaine du {depuis})"
+  "moteur.decrit.semaines": "{texte}, une semaine sur {n} (à partir de la semaine du {depuis})",
+  "moteur.verif.image_protegee": "{camera} est dans « {piece} », protégée : son image ne part dans un message que si une personne l'a écrite dans [guard] notify_images (moli.toml).",
+  "moteur.canal.image_protegee": "caméra dans « {piece} », protégée, et absente de [guard] notify_images"
 }

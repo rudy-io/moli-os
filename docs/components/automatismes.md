@@ -60,7 +60,7 @@ Une automatisation = un **graphe** de nœuds reliés (comme n8n), stocké dans
 | | `toggle` | `point` |
 | | `wait` | `seconds` |
 | | `wait_for` | `rule`, `timeout_s` → `ok` / `timeout` |
-| | `notify` | `title?`, `message`, `channels` (`maison`, `telegram`) |
+| | `notify` | `title?`, `message`, `channels` (`maison`, `voix`, `telephone`, `telegram`), `open_app?`, `image?` (id d'une caméra) |
 | | `write` | `prompt` → texte `{{texte}}` pour la suite (IA, jamais de contrôle) |
 
 Messages : `{{<appareil>/<clé>}}` = valeur actuelle (avec unité), `{{texte}}` = dernier texte
@@ -157,6 +157,30 @@ lui fait perdre sa validation, la maison est prévenue (notice dans le dashboard
   Un canal demandé qui ne joint personne (aucun point `notify`, aucun téléphone appairé,
   aucune enceinte) envoie le message dans la maison, pour ne jamais le perdre ; un message
   arrivé sur le téléphone n'y est pas affiché en plus.
+- Image jointe (`image`) : l'id d'un appareil qui donne des images (une caméra), jamais une
+  adresse libre ; la vérification refuse tout autre appareil. Quand le message part sur
+  Telegram ou par téléphone, le moteur demande **une** image au hub (le même instantané pour
+  tous les points), 5 s au plus ; en retard ou en panne, le texte part seul et l'étape le dit
+  (« sans l'image de … »), sans échouer. L'image va au pilote à côté de la commande
+  (`Hub::command_with_image`, champ `attachment` de `CommandRequest`) : même garde, même
+  journal (le texte seul, jamais l'image), rien sur disque. Telegram l'envoie en photo,
+  Pushover en pièce jointe, chacun **à côté de la file de son pilote** (un envoi d'image peut
+  durer plus que les 5 s qu'attend le hub : les ordres suivants n'en pâtissent pas ; l'étape
+  est faite dès que l'ordre est accepté, un échec est dit à la maison) ; l'appli Moli reçoit le
+  texte seul. Un ordre retenu pour un
+  humain part sans l'image une fois accepté.
+- Caméra d'une pièce protégée (ou d'un appareil protégé) : son image ne sort jamais sans une
+  personne. La vérification la **refuse** (erreur, donc aucune validation possible, même avec
+  une clé d'administration), sauf si une personne l'a écrite à la main dans
+  `[guard] notify_images` (`moli.toml`, aucune route ni page ni outil MCP ne la change) : une
+  caméra de garage qui filme l'allée, par exemple. Même listée, elle compte parmi les pièces
+  protégées de l'automatisme : un adulte valide en le sachant, et le résumé dit « avec
+  l'image de … ». La pièce est **relue à l'envoi** : une caméra déplacée depuis dans une pièce
+  protégée, et non listée, laisse partir le texte seul (l'étape et le journal disent
+  pourquoi). La liste ne vaut que pour les messages : instantanés MCP, tableau de bord et
+  télé gardent leurs règles. Une entrée qui n'est pas une caméra est signalée au démarrage
+  (`check-config` refuse ce qui n'a pas la forme d'un id d'appareil). Telegram n'envoie pas
+  plus de deux photos à la fois, les suivantes attendent leur tour.
 - Persistance : `data/automations.json` écrit à part, `fsync`, puis renommé ; version
   précédente en `.bak` ; un fichier abîmé est mis de côté et Moli repart sur le `.bak`.
 

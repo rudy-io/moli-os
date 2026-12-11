@@ -1894,3 +1894,306 @@ async fn an_automation_approved_before_the_rule_is_named_at_start() {
     cancel.cancel();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A camera that gives an image (or fails to), and a phone that says what it
+/// received: its `push` point holds the text, then the size of the image.
+#[derive(Debug)]
+struct CameraAndPhone {
+    broken: bool,
+    room: &'static str,
+}
+
+#[derive(Debug)]
+struct Lens {
+    broken: bool,
+}
+
+impl moli_runtime::media::SnapshotSource for Lens {
+    fn snapshot(&self) -> BoxFuture<'_, anyhow::Result<moli_runtime::media::Image>> {
+        Box::pin(async move {
+            anyhow::ensure!(!self.broken, "camera asleep");
+            Ok(moli_runtime::media::Image {
+                content_type: "image/jpeg".into(),
+                bytes: vec![0xFF, 0xD8, 0xFF, 0xD9],
+            })
+        })
+    }
+}
+
+impl Driver for CameraAndPhone {
+    fn kind(&self) -> &'static str {
+        "camera-phone-test"
+    }
+
+    fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let camera = ctx.device_id("porte");
+            ctx.upsert_device(Device {
+                id: camera.clone(),
+                instance: ctx.instance().clone(),
+                native_name: "Porte".into(),
+                manufacturer: None,
+                model: None,
+                description: None,
+                native_room: Some(self.room.into()),
+                members: Vec::new(),
+                points: Vec::new(),
+            });
+            ctx.provide_snapshots(
+                &camera,
+                Arc::new(Lens {
+                    broken: self.broken,
+                }) as Arc<dyn moli_runtime::media::SnapshotSource>,
+            );
+            ctx.upsert_device(Device {
+                id: ctx.device_id("mine"),
+                instance: ctx.instance().clone(),
+                native_name: "mine".into(),
+                manufacturer: None,
+                model: None,
+                description: None,
+                native_room: None,
+                members: Vec::new(),
+                points: ["push", "push_alert"]
+                    .map(|key| PointSpec {
+                        key: key.into(),
+                        label: "Notification".into(),
+                        kind: Kind::Text,
+                        access: Access {
+                            read: false,
+                            write: true,
+                        },
+                        unit: None,
+                        semantic: Semantic::Other,
+                    })
+                    .into(),
+            });
+            ctx.ready();
+            while let Some(cmd) = ctx.next_command().await {
+                let Value::Text(text) = &cmd.value else {
+                    cmd.reply(Err("text".into()));
+                    continue;
+                };
+                let got = match &cmd.attachment {
+                    Some(image) => format!("{text} [{} {}]", image.content_type, image.bytes.len()),
+                    None => text.to_string(),
+                };
+                ctx.set_state(&cmd.device.id, &cmd.key, Value::Text(got.into()));
+                cmd.reply(Ok(()));
+            }
+            Ok(())
+        })
+    }
+}
+
+fn with_the_door(image: &str) -> serde_json::Value {
+    serde_json::json!({
+        "nodes": [
+            { "id": "t", "type": "when_state", "point": "fake:switch/on", "to": true },
+            { "id": "n", "type": "notify", "title": "Porte", "message": "On sonne", "channels": ["telephone"], "image": image },
+            { "id": "s", "type": "set", "point": "fake:lamp/on", "value": true }
+        ],
+        "edges": [{ "from": "t", "to": "n" }, { "from": "n", "to": "s" }]
+    })
+}
+
+/// The run of `id` once it went past the message (the lamp after it is on).
+async fn after_the_message(hub: &Hub, autos: &Automations, id: &str) -> moli_automation::Run {
+    let lamp = PointId::from("fake:lamp/on");
+    for _ in 0..300 {
+        if hub.state(&lamp).map(|s| s.value) == Some(Value::Bool(true)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        hub.state(&lamp).map(|s| s.value),
+        Some(Value::Bool(true)),
+        "the run went on"
+    );
+    autos.runs(Some(id), 1).remove(0)
+}
+
+async fn with_camera(broken: bool) -> (Hub, Automations, CancellationToken) {
+    camera_in("Chambre", broken, &["maison:porte"]).await
+}
+
+/// The door camera in `room` ("Chambre" is protected), the cameras a person
+/// listed in `[guard] notify_images`.
+async fn camera_in(
+    room: &'static str,
+    broken: bool,
+    listed: &[&str],
+) -> (Hub, Automations, CancellationToken) {
+    let (hub, autos, cancel) = setup_with_options(HubOptions {
+        guard: moli_runtime::guard::GuardPolicy {
+            protected_rooms: vec!["Chambre".into()],
+            protect_unassigned: false,
+            notify_images: listed.iter().map(|c| (*c).to_owned()).collect(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .await;
+    spawn_driver(
+        &hub,
+        InstanceId::from("maison"),
+        Arc::new(CameraAndPhone { broken, room }),
+        cancel.clone(),
+    );
+    for _ in 0..200 {
+        if autos.abilities().phone {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    (hub, autos, cancel)
+}
+
+#[tokio::test]
+async fn a_message_carries_its_cameras_image_and_says_so_before_approval() {
+    let (hub, autos, _c) = with_camera(false).await;
+    let a = autos
+        .save(automation(with_the_door("maison:porte")), HUMAN)
+        .await
+        .unwrap();
+    let check = autos.check(&a.graph);
+    assert!(check.ok(), "{:?}", check.problems);
+    assert!(
+        check.summary.contains("avec l'image de Porte"),
+        "{}",
+        check.summary
+    );
+    assert_eq!(
+        check.protected,
+        vec!["Chambre".to_owned()],
+        "the image leaves a protected room: an adult approves knowing it"
+    );
+    let a = autos.approve(&a.id, &a.fingerprint(), HUMAN).await.unwrap();
+    autos
+        .run_now(&a.id, false, Some(&a.fingerprint()), HUMAN)
+        .await
+        .unwrap();
+    after_the_message(&hub, &autos, &a.id).await;
+    assert_eq!(
+        hub.state(&PointId::from("maison:mine/push"))
+            .map(|s| s.value),
+        Some(Value::Text("Porte\nOn sonne [image/jpeg 4]".into()))
+    );
+    let journaled = serde_json::to_string(&hub.journal(50)).unwrap();
+    assert!(!journaled.contains("image/jpeg"), "never journaled");
+}
+
+#[tokio::test]
+async fn a_camera_that_does_not_answer_never_keeps_the_text_from_leaving() {
+    let (hub, autos, _c) = with_camera(true).await;
+    let a = approved(&autos, with_the_door("maison:porte")).await;
+    autos
+        .run_now(&a.id, false, Some(&a.fingerprint()), HUMAN)
+        .await
+        .unwrap();
+    let run = after_the_message(&hub, &autos, &a.id).await;
+    assert_eq!(
+        hub.state(&PointId::from("maison:mine/push"))
+            .map(|s| s.value),
+        Some(Value::Text("Porte\nOn sonne".into())),
+        "the text, without the image"
+    );
+    let step = run.steps.iter().find(|s| s.node == "n").unwrap();
+    assert_eq!(step.status, StepStatus::Done);
+    assert!(
+        step.detail
+            .as_deref()
+            .unwrap()
+            .contains("sans l'image de maison:porte"),
+        "{:?}",
+        step.detail
+    );
+}
+
+/// A protected room's camera that no person listed by hand: refused at the
+/// check, so nobody approves it, not even an admin key.
+#[tokio::test]
+async fn a_protected_camera_nobody_listed_never_goes_with_a_message() {
+    let (_hub, autos, _c) = camera_in("Chambre", false, &[]).await;
+    let a = autos
+        .save(automation(with_the_door("maison:porte")), HUMAN)
+        .await
+        .unwrap();
+    let check = autos.check(&a.graph);
+    assert!(!check.ok());
+    assert!(
+        check
+            .problems
+            .iter()
+            .any(|p| p.message.contains("notify_images") && p.message.contains("Chambre")),
+        "{:?}",
+        check.problems
+    );
+    let admin = Actor {
+        human: false,
+        admin: true,
+        author: Author::Agent,
+    };
+    assert!(autos.approve(&a.id, &a.fingerprint(), admin).await.is_err());
+    assert!(autos.approve(&a.id, &a.fingerprint(), HUMAN).await.is_err());
+}
+
+/// Approved while the camera was in an open room, then moved into a
+/// protected one: the room is read again as the message leaves, the text
+/// goes alone.
+#[tokio::test]
+async fn a_camera_moved_into_a_protected_room_gives_no_more_images() {
+    let (hub, autos, _c) = camera_in("Entrée", false, &[]).await;
+    let a = approved(&autos, with_the_door("maison:porte")).await;
+    hub.set_label(
+        &moli_core::DeviceId::from("maison:porte"),
+        moli_runtime::LabelPatch {
+            name: None,
+            room: Some("Chambre".into()),
+        },
+        Origin::Ui,
+        None,
+    )
+    .await
+    .unwrap();
+    // A person can no longer run it by hand (the check refuses it now); its
+    // trigger still fires.
+    assert!(
+        autos
+            .run_now(&a.id, false, Some(&a.fingerprint()), HUMAN)
+            .await
+            .is_err()
+    );
+    flip_switch(&hub, true).await;
+    let run = after_the_message(&hub, &autos, &a.id).await;
+    assert_eq!(
+        hub.state(&PointId::from("maison:mine/push"))
+            .map(|s| s.value),
+        Some(Value::Text("Porte\nOn sonne".into())),
+        "the text, without the image"
+    );
+    let step = run.steps.iter().find(|s| s.node == "n").unwrap();
+    assert!(
+        step.detail.as_deref().unwrap().contains("notify_images"),
+        "{:?}",
+        step.detail
+    );
+}
+
+#[tokio::test]
+async fn only_a_device_that_gives_images_goes_with_a_message() {
+    let (_hub, autos, _c) = with_camera(false).await;
+    for (image, said) in [
+        ("maison:mine", "ne donne pas d'image"),
+        ("nulle:part", "Appareil introuvable"),
+    ] {
+        let check = autos.check(&serde_json::from_value::<Graph>(with_the_door(image)).unwrap());
+        assert!(!check.ok(), "{image}");
+        assert!(
+            check.problems.iter().any(|p| p.message.contains(said)),
+            "{image}: {:?}",
+            check.problems
+        );
+    }
+}

@@ -1,10 +1,12 @@
 //! One run: from the trigger, along the edges, one step at a time.
 //! Every step is recorded and streamed (the editor lights the nodes up).
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use moli_core::{Notice, Origin, PointId, Value};
+use moli_core::{DeviceId, Notice, Origin, PointId, Value};
 use moli_i18n::tr;
+use moli_runtime::media::Image;
 use moli_runtime::{CommandError, Hub};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -357,14 +359,32 @@ async fn step(
             message,
             channels,
             open_app,
+            image,
         } => {
             let text = render(autos, message, ctx);
             let title = title.as_deref().map(|t| render(autos, t, ctx));
             if dry {
                 return (StepStatus::Simulated, Some(text), Some("out"));
             }
-            match notify(autos, a, title, &text, channels, *open_app).await {
-                Ok(()) => (StepStatus::Done, Some(text), Some("out")),
+            match notify(
+                autos,
+                a,
+                title,
+                &text,
+                channels,
+                *open_app,
+                image.as_deref(),
+            )
+            .await
+            {
+                // A message gone without its image is still gone: the step
+                // says why the image stayed home, and the run goes on.
+                Ok(None) => (StepStatus::Done, Some(text), Some("out")),
+                Ok(Some(note)) => (
+                    StepStatus::Done,
+                    Some(format!("{text}\n({note})")),
+                    Some("out"),
+                ),
                 Err(e) => (StepStatus::Failed, Some(e.to_string()), Some("out")),
             }
         }
@@ -763,7 +783,8 @@ async fn notify(
     message: &str,
     channels: &[Channel],
     open_app: bool,
-) -> anyhow::Result<()> {
+    image: Option<&str>,
+) -> anyhow::Result<Option<String>> {
     let messengers = autos.messengers();
     // The same phones; `push_alert` also opens the app on them.
     let phones = if open_app {
@@ -788,49 +809,113 @@ async fn notify(
         });
     }
     let mut failures = Vec::new();
-    let mut say = async |points: Vec<PointId>, text: String, what: &str| {
-        for point in points {
-            if let Err(e) = autos
-                .0
-                .hub
-                .command(
-                    &point,
-                    Value::Text(text.clone().into()),
-                    Origin::Automation,
-                    Some(a.name.clone()),
-                )
+    let mut note = None;
+    // The camera's image, once for every channel that carries one; only when
+    // one of them is asked. Late or missing, the text leaves without it.
+    let picture = match image {
+        Some(camera)
+            if channels.contains(&Channel::Telegram) || channels.contains(&Channel::Telephone) =>
+        {
+            snapshot(autos, camera)
                 .await
-            {
-                failures.push(tr!(
-                    "moteur.canal.echec",
-                    canal = what,
-                    point = point,
-                    erreur = e
-                ));
-            }
+                .map_err(|why| note = Some(why))
+                .ok()
         }
+        _ => None,
     };
+    let mut say =
+        async |points: Vec<PointId>, text: String, what: &str, picture: Option<&Arc<Image>>| {
+            for point in points {
+                let value = Value::Text(text.clone().into());
+                let hub = &autos.0.hub;
+                let sent = match picture {
+                    Some(image) => {
+                        hub.command_with_image(
+                            &point,
+                            value,
+                            Origin::Automation,
+                            Some(a.name.clone()),
+                            Arc::clone(image),
+                        )
+                        .await
+                    }
+                    None => {
+                        hub.command(&point, value, Origin::Automation, Some(a.name.clone()))
+                            .await
+                    }
+                };
+                if let Err(e) = sent {
+                    failures.push(tr!(
+                        "moteur.canal.echec",
+                        canal = what,
+                        point = point,
+                        erreur = e
+                    ));
+                }
+            }
+        };
     if channels.contains(&Channel::Voix) {
         let text: String = message.chars().take(500).collect();
-        say(autos.speakers(), text, &tr!("moteur.canal.annonce")).await;
+        say(autos.speakers(), text, &tr!("moteur.canal.annonce"), None).await;
     }
     let heading = title.unwrap_or_else(|| a.name.clone());
     if channels.contains(&Channel::Telegram) {
-        say(messengers, format!("{heading}\n{message}"), "Telegram").await;
+        say(
+            messengers,
+            format!("{heading}\n{message}"),
+            "Telegram",
+            picture.as_ref(),
+        )
+        .await;
     }
     if channels.contains(&Channel::Telephone) {
         say(
             phones,
             format!("{heading}\n{message}"),
             &tr!("moteur.canal.telephone"),
+            picture.as_ref(),
         )
         .await;
     }
     if failures.is_empty() {
-        Ok(())
+        Ok(note)
     } else {
         anyhow::bail!("{}", fold(failures, "moteur.liste.point_virgule"))
     }
+}
+
+/// How long a message waits for its camera's image: the text matters more.
+const SNAPSHOT_WAIT: Duration = Duration::from_secs(5);
+
+/// One image from `camera` for a message, or why it goes without (the
+/// step says so; the text leaves all the same).
+async fn snapshot(autos: &Automations, camera: &str) -> Result<Arc<Image>, String> {
+    let device = DeviceId::from(camera);
+    // Read again as it leaves: a camera moved into a protected room since
+    // the approval (and not listed by hand) gives no image.
+    if let Some(protection) = autos.0.hub.notify_image_refused(&device) {
+        tracing::warn!(
+            camera,
+            protection,
+            "notify: protected camera, message sent without its image"
+        );
+        return Err(tr!(
+            "moteur.canal.sans_image",
+            camera = camera,
+            erreur = tr!("moteur.canal.image_protegee", piece = protection)
+        ));
+    }
+    let why = match tokio::time::timeout(SNAPSHOT_WAIT, autos.0.hub.camera_image(&device)).await {
+        Ok(Ok(image)) => return Ok(Arc::new(image)),
+        Ok(Err(e)) => e.to_string(),
+        Err(_) => tr!("moteur.canal.image_trop_lente"),
+    };
+    tracing::warn!(camera, why, "notify: message sent without its image");
+    Err(tr!(
+        "moteur.canal.sans_image",
+        camera = camera,
+        erreur = why
+    ))
 }
 
 #[cfg(test)]

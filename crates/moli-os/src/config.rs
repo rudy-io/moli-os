@@ -179,6 +179,11 @@ pub struct GuardConfig {
     /// rooms and devices, `pin` and the code each time still do). Off by default.
     #[serde(default)]
     pub voice_lights: bool,
+    /// Cameras of protected rooms (or protected devices) whose image an
+    /// automation may attach to a message: `notify_images = ["frigate:garage"]`.
+    /// Written here only, by a person.
+    #[serde(default)]
+    pub notify_images: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -212,6 +217,16 @@ impl GuardConfig {
             }
             None => None,
         };
+        for camera in &self.notify_images {
+            let camera = camera.trim();
+            anyhow::ensure!(
+                camera
+                    .split_once(':')
+                    .is_some_and(|(i, d)| !i.is_empty() && !d.is_empty())
+                    && !camera.contains('/'),
+                "[guard] notify_images: {camera:?} is not a device id (\"<instance>:<id>\", a camera)"
+            );
+        }
         for point in &self.protected_points {
             anyhow::ensure!(
                 moli_core::PointId::from(point.trim()).split().is_some(),
@@ -232,6 +247,11 @@ impl GuardConfig {
             code_each_time: self.code_each_time.clone(),
             agents_may: self.agents_may.clone(),
             voice_lights: self.voice_lights,
+            notify_images: self
+                .notify_images
+                .iter()
+                .map(|c| c.trim().to_owned())
+                .collect(),
         })
     }
 }
@@ -724,6 +744,22 @@ mod tests {
         let config: Config = toml::from_str("[mcp.admin]\nopenings = true\n").unwrap();
         assert!(config.mcp.admin.openings);
         assert!(toml::from_str::<Config>("[mcp.admin]\nopening = true\n").is_err());
+    }
+
+    #[test]
+    fn notify_images_are_camera_ids() {
+        let config: Config =
+            toml::from_str("[guard]\nnotify_images = [\" frigate:garage \"]\n").unwrap();
+        assert_eq!(
+            config.guard.policy().unwrap().notify_images,
+            ["frigate:garage"]
+        );
+        for wrong in ["garage", "frigate:garage/image", ":garage"] {
+            let config: Config =
+                toml::from_str(&format!("[guard]\nnotify_images = [{wrong:?}]\n")).unwrap();
+            let error = config.guard.policy().unwrap_err().to_string();
+            assert!(error.contains("notify_images"), "{wrong}: {error}");
+        }
     }
 
     #[test]
