@@ -464,6 +464,13 @@ impl Automations {
         }
         a.name = tidy_name(&a.name);
         tidy(&mut a.graph)?;
+        let begun = self
+            .0
+            .hub
+            .changes()
+            .begin(by.origin(), Some(&by.who()))
+            .await;
+        let previous = self.history_view(&a.id);
         let (saved, changed_logic, before) = {
             let mut list = self.0.list.write().unwrap_or_else(PoisonError::into_inner);
             let existing = list.iter().position(|x| x.id == a.id && !a.id.is_empty());
@@ -519,6 +526,12 @@ impl Automations {
         }
         self.persist().await?;
         self.changed(&saved.id);
+        let previous = if before.is_some() {
+            previous
+        } else {
+            serde_json::Value::Null
+        };
+        self.record_change(&begun, &saved.id, previous, history_view(&saved));
         let change = if before.is_some() {
             AutomationChange::Updated
         } else {
@@ -800,6 +813,13 @@ impl Automations {
             .ok_or(AutomationError::Unknown)?
             .approved_version
             .ok_or_else(|| AutomationError::Invalid("no approved version".into()))?;
+        let begun = self
+            .0
+            .hub
+            .changes()
+            .begin(by.origin(), Some(&by.who()))
+            .await;
+        let previous = self.history_view(id);
         let a = self.update(id, |a| {
             a.mode = version.mode;
             a.graph = version.graph;
@@ -807,6 +827,7 @@ impl Automations {
         self.stop(id);
         self.persist().await?;
         self.changed(id);
+        self.record_change(&begun, id, previous, history_view(&a));
         self.journal(&a, AutomationChange::Restored, by);
         Ok(a)
     }
@@ -815,6 +836,80 @@ impl Automations {
         if !by.human {
             return Err(AutomationError::NeedsHuman);
         }
+        self.remove(id, by).await
+    }
+
+    /// Keeps the change in the hub's history of configuration changes.
+    fn record_change(
+        &self,
+        begun: &moli_runtime::changes::Begun,
+        id: &str,
+        before: serde_json::Value,
+        after: serde_json::Value,
+    ) {
+        let target = moli_runtime::changes::Target::Automation { id: id.to_owned() };
+        self.0.hub.changes().record(begun, target, before, after);
+    }
+
+    /// What the history of changes keeps of an automation (`null`: none).
+    #[must_use]
+    pub fn history_view(&self, id: &str) -> serde_json::Value {
+        if id.is_empty() {
+            return serde_json::Value::Null;
+        }
+        self.get(id)
+            .map_or(serde_json::Value::Null, |a| history_view(&a))
+    }
+
+    /// « Défaire »: puts an automation back as the history says it was
+    /// (`before`, as [`Automations::history_view`] gives it). `null`: it did
+    /// not exist, so it goes, but only one nobody approved: a person deletes
+    /// the others. One that is gone comes back as a new draft. Saving never
+    /// approves: what it puts back runs only if it is the very version a
+    /// person approved (as any save of that version would).
+    pub async fn put_back(
+        &self,
+        id: &str,
+        before: &serde_json::Value,
+        by: Actor,
+    ) -> Result<(), AutomationError> {
+        if before.is_null() {
+            let approved = self
+                .get(id)
+                .ok_or(AutomationError::Unknown)?
+                .approved
+                .is_some();
+            if approved && !by.human {
+                return Err(AutomationError::NeedsHuman);
+            }
+            return self.remove(id, by).await;
+        }
+        let old: Automation = serde_json::from_value(before.clone())
+            .map_err(|e| AutomationError::Invalid(format!("not an automation: {e}")))?;
+        let a = match self.get(id) {
+            Some(mut a) => {
+                a.name = old.name;
+                a.mode = old.mode;
+                a.graph = old.graph;
+                a.note = old.note;
+                a
+            }
+            None => Automation {
+                id: String::new(),
+                ..old
+            },
+        };
+        self.save(a, by).await.map(|_| ())
+    }
+
+    async fn remove(&self, id: &str, by: Actor) -> Result<(), AutomationError> {
+        let begun = self
+            .0
+            .hub
+            .changes()
+            .begin(by.origin(), Some(&by.who()))
+            .await;
+        let previous = self.history_view(id);
         let gone = {
             let mut list = self.0.list.write().unwrap_or_else(PoisonError::into_inner);
             let i = list
@@ -828,6 +923,7 @@ impl Automations {
         self.stop(id);
         self.persist().await?;
         self.changed(id);
+        self.record_change(&begun, id, previous, serde_json::Value::Null);
         self.journal(&gone, AutomationChange::Deleted, by);
         Ok(())
     }
@@ -968,6 +1064,18 @@ impl Automations {
 }
 
 /// A name as saving stores it: trimmed, 80 characters at most.
+/// What the history of changes keeps of an automation: what an undo puts
+/// back (never its approval, its author or whether it is on).
+#[must_use]
+pub fn history_view(a: &Automation) -> serde_json::Value {
+    serde_json::json!({
+        "name": a.name,
+        "mode": a.mode,
+        "graph": a.graph,
+        "note": a.note,
+    })
+}
+
 pub fn tidy_name(name: &str) -> String {
     name.trim()
         .chars()

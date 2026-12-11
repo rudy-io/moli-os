@@ -6,6 +6,7 @@
 //! - `/api/cellier` the pantry: shopping list, products, price comparison
 //! - `/api/assistant` Moli, the conversation that acts and picks what to show
 //! - `/api/automations` automations (graphs), their runs and Moli's drafts
+//! - `/api/changes` what agents and people changed in the configuration, and « Défaire »
 //! - `/api/events` server-sent events: a snapshot, then every change
 //! - `/api/session` human sessions (PIN) — what makes a click a human's
 //! - `/mcp`      Model Context Protocol (streamable HTTP) for any agent
@@ -22,6 +23,7 @@ mod assistant;
 mod automations;
 mod calendars;
 mod caller;
+mod changes;
 pub mod connector;
 mod connector_http;
 mod directory;
@@ -364,6 +366,30 @@ fn people(
     (Arc::new(humans), gate, persons)
 }
 
+/// The energy: its readings, its prices, its series.
+fn energy_routes() -> Router<Hub> {
+    Router::new()
+        .route("/api/energy", get(rest::energy))
+        .route("/api/energy/price", put(rest::set_energy_price))
+        .route("/api/energy/prices", put(rest::set_energy_prices))
+        .route("/api/energy/series", get(rest::energy_series))
+}
+
+/// The history of configuration changes and « Défaire » (`changes`).
+fn changes_routes() -> Router<Hub> {
+    Router::new()
+        .route("/api/changes", get(changes::list))
+        .route("/api/changes/{id}/undo", post(changes::undo_change))
+        .route(
+            "/api/changes/sessions/{session}/undo",
+            post(changes::undo_session),
+        )
+        .route(
+            "/api/changes/points/{id}/restore",
+            post(changes::restore_point),
+        )
+}
+
 /// Moli: the conversation, the voice, its history and its settings.
 fn assistant_routes() -> Router<Hub> {
     Router::new()
@@ -515,10 +541,7 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .route("/api/home", get(rest::home))
         .merge(house_routes(&humans, options))
         .route("/api/system", get(system::system))
-        .route("/api/energy", get(rest::energy))
-        .route("/api/energy/price", put(rest::set_energy_price))
-        .route("/api/energy/prices", put(rest::set_energy_prices))
-        .route("/api/energy/series", get(rest::energy_series))
+        .merge(energy_routes())
         .merge(assistant_routes())
         .route(
             "/api/automations",
@@ -543,6 +566,7 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .route("/api/automations/{id}/run", post(automations::run))
         .route("/api/automations/{id}/test", post(automations::test))
         .route("/api/automations/{id}/restore", post(automations::restore))
+        .merge(changes_routes())
         .route("/api/events", get(sse::events))
         .merge(connector_routes(&hub, options, &persons, &humans))
         .nest_service(

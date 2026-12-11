@@ -216,6 +216,8 @@
     <a class="more-link" href="#/airzone/installation">{t('systeme.airzone.entry_court')}<Icon name="chevron-right" size={16} /></a>
   {/if}
 
+  <a class="somfy-entry" href="#/historique"><Icon name="history" size={24} /><span><strong>{t('systeme.historique.titre')}</strong><br />{t('systeme.historique.entree')}</span><Icon name="chevron-right" size={20} /></a>
+
   <AssistantSettings />
 
   <AssistantExchanges />

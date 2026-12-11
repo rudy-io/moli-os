@@ -141,6 +141,10 @@ POST   /api/automations/{id}/enabled       foyer   oui
 POST   /api/automations/{id}/run           foyer   oui
 POST   /api/automations/{id}/test          foyer   oui
 POST   /api/automations/{id}/restore       foyer   oui
+GET    /api/changes                        foyer   oui   # what agents and people changed in the configuration
+POST   /api/changes/{id}/undo              foyer   oui   # an agent never takes back a person's change (checked by the history)
+POST   /api/changes/sessions/{session}/undo  foyer   oui   # same rule, for an agent's whole session
+POST   /api/changes/points/{id}/restore    humain  oui   # back to a restore point: a person signed in
 GET    /api/events                         foyer   oui
 GET    /api/weather/forecast               foyer   oui
 GET    /api/weather/map                    foyer   oui

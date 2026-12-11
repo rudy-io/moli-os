@@ -27,8 +27,26 @@ const FOLDERS: [(&str, NameCheck); 2] = [
     ("plan", moli_api::plan_image_name_ok),
     ("receipts", moli_pantry::receipt_photo_name_ok),
 ];
+/// The house's configuration, what an agent or a person sets (as opposed to
+/// what the house records): a restore point copies these before an agent's
+/// first write (`moli_runtime::changes`), and `moli-os restore` puts such a
+/// point back like a backup.
+pub const CONFIG_FILES: [&str; 11] = [
+    "moli.toml",
+    crate::managed_airzone::FILE,
+    crate::managed_devices::FILE,
+    "plan.json",
+    "phones.json",
+    "vehicles.json",
+    "labels.toml",
+    "home.json",
+    "tuya.json",
+    "automations.json",
+    "trusted-profiles.toml",
+];
+
 /// Everything else worth keeping (missing ones are skipped).
-const FILES: [&str; 22] = [
+const FILES: [&str; 23] = [
     "moli.toml",
     crate::managed_airzone::FILE,
     crate::managed_devices::FILE,
@@ -43,6 +61,7 @@ const FILES: [&str; 22] = [
     "tuya.json",
     "automations.json",
     "automation-runs.jsonl",
+    moli_runtime::changes::FILE,
     "journal.jsonl",
     "journal.jsonl.1",
     "state.json",
@@ -151,6 +170,9 @@ pub fn restore(data_dir: &Path, dir: &Path, force: bool) -> anyhow::Result<()> {
     // would resurrect devices/readings or a private catalogue from another
     // connection instead of restoring the old backup's actual state. A newer
     // Airzone registry would also resurrect gateways or permissions.
+    // A restore point holds the configuration only: what it does not list
+    // is not its to remove.
+    let config_only = manifest["config_only"].as_bool() == Some(true);
     let obsolete: Vec<_> = [
         "state.devices.json",
         "state.observations.json",
@@ -159,7 +181,7 @@ pub fn restore(data_dir: &Path, dir: &Path, force: bool) -> anyhow::Result<()> {
         crate::managed_devices::FILE,
     ]
     .into_iter()
-    .filter(|name| !listed.contains_key(*name) && data_dir.join(name).exists())
+    .filter(|name| !config_only && !listed.contains_key(*name) && data_dir.join(name).exists())
     .collect();
     let existing = names.iter().filter(|n| data_dir.join(n).exists()).count() + obsolete.len();
     if existing != 0 && !force {

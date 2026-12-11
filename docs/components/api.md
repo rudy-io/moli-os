@@ -345,6 +345,45 @@ Toute écriture est journalisée, réussie ou non (`JournalEntry`, `crates/moli-
 Stockage : `data/journal.jsonl` (ajout seul) + les 500 dernières entrées en mémoire.
 Lecture : `GET /api/journal`, outil MCP `get_journal`, événements SSE `journal`.
 
+### 1.7 Historique des changements de réglages et « Défaire »
+
+À côté du journal (qui dit ce qui a été tenté), l'**historique des changements**
+(`crates/moli-runtime/src/changes.rs`) garde ce qu'un agent ou une personne a changé dans les
+réglages, avec de quoi le défaire. Aujourd'hui : l'étiquette d'un appareil (nom, pièce, noms des
+prises) et les automatismes (nom, mode, graphe, note ; jamais leur validation ni leur
+allumage). Les écritures de la maison elle-même (`system`, `automation`) n'y entrent pas.
+
+| Champ | Sens |
+|---|---|
+| `id`, `ts` | numéro croissant (continu après redémarrage), heure en ms |
+| `origin`, `actor` | qui, par quelle surface (comme le journal) |
+| `session` | la session de l'agent : même surface, même nom, même client (session MCP ou connexion), moins de 30 min entre deux écritures. Aucune pour une personne |
+| `reason` | pourquoi, la phrase de l'agent (paramètre MCP `reason`, 300 caractères) |
+| `target` | `{"kind":"label","device":"…"}` ou `{"kind":"automation","id":"…"}` |
+| `before`, `after` | ce que c'était, ce que c'est devenu (`null` : n'existait pas, n'existe plus) |
+| `undoes` | les changements que celui-ci défait ; `point` : le point de restauration visé |
+
+**Point de restauration** : avant la première écriture d'une session d'agent, les fichiers de
+réglages (`CONFIG_FILES` de `crates/moli-os/src/backup.rs` : `moli.toml`, `labels.toml`,
+`home.json`, `automations.json`, `plan.json`…) sont copiés dans `data/restore-points/<id>/`
+avec un manifeste au format de `moli-os backup` marqué `config_only` (les 30 derniers sont
+gardés). Moli arrêté, `moli-os restore data/restore-points/<id> --force` remet ces fichiers
+sans toucher au reste.
+
+**Trois gestes**, chacun passant par les mêmes chemins gardés que le changement qu'il défait
+(déplacer un appareil d'une pièce protégée reste à une personne ; un automatisme remis n'est
+jamais validé par le geste) et enregistré lui-même comme un changement :
+
+- **défaire un changement** : seulement si personne ne l'a modifié depuis (`409` sinon) ;
+- **défaire une session** : chaque chose revient à ce qu'elle était avant que la session y
+  touche, sauf ce que quelqu'un d'autre a modifié depuis (laissé, listé dans `skipped`) ;
+- **revenir à un point** : tout ce qui a changé depuis le point revient à ce qu'il était,
+  quel qu'en soit l'auteur. **Une personne connectée seulement.**
+
+Un agent ne défait jamais le changement d'une personne. Stockage : `data/changes.jsonl` (les
+5 000 derniers), compris dans `moli-os backup`. Lecture : `GET /api/changes`, outil MCP
+`list_changes`, page « Ce que les assistants ont fait » (`#/historique`, depuis Système).
+
 ---
 
 ## 2. REST
@@ -573,6 +612,10 @@ Limites de `Turn` : 14 derniers messages renvoyés au modèle, 2 000 caractères
 | POST | `/api/automations/{id}/approve` | **humain** | `{fingerprint}` = empreinte de la version affichée | `Vue` (validée et allumée) | `403` ; `404` ; **`409`** empreinte différente (relire) ; `422` problèmes à corriger |
 | POST | `/api/automations/{id}/enabled` | éteindre : libre ; allumer : **humain** | `{on, fingerprint?}` (empreinte obligatoire pour `on:true`, qui équivaut à `approve`) | `Vue` | `403` ; `404` ; `409` ; `422` |
 | POST | `/api/automations/{id}/restore` | **humain** | aucune | `Vue` revenue à la dernière version validée | `403` ; `404` ; `422` pas de version validée |
+| GET | `/api/changes?limit=&session=` | foyer | aucune | `{changes:[Change + undone_by], sessions:[{id, origin, actor, from, to, changes, open, point}], points:[RestorePoint]}` (§ 1.7) | |
+| POST | `/api/changes/{id}/undo` | foyer ; le changement d'une personne : **humain** | aucune | `{ok, undone:[id]}` | `403` ; `404` ; `409` déjà défait ou modifié depuis ; `422` refusé par la garde |
+| POST | `/api/changes/sessions/{session}/undo` | foyer ; même règle | aucune | `{ok, undone:[ids], skipped:[{target, error}]}` | `403` ; `404` |
+| POST | `/api/changes/points/{id}/restore` | **humain** | aucune | `{ok, undone:[ids], skipped:[{target, error}]}` | `403` ; `404` |
 | POST | `/api/automations/{id}/run` | **humain**, ou le tableau de bord de la maison sans code (`household`, même règle qu'une commande : une routine validée se lance sans code si aucune de ses actions n'atteint une pièce protégée ou une machine) | `{fingerprint}` | `Run` démarrée (`status:"running"`, `steps:[]`) ; suivi par `/api/automations/live` | `403` ; `404` ; `409` ; `422` non validée / problèmes / pas de déclencheur |
 | POST | `/api/automations/{id}/test` | libre | aucune | `Run` à blanc, terminée (`dry:true`) : conditions lues pour de vrai, aucune action, aucune attente | `404` ; `422` pas de déclencheur |
 | POST | `/api/automations/check` | libre | `{graph}` | `Check` : `{summary (phrase française), problems:[{node?, level:"error"\|"warning", message}], protected:[pièces protégées touchées]}` | `422` ; `503` |
@@ -903,10 +946,10 @@ Canal de 256 messages ; un abonné en retard **perd silencieusement** les messag
 
 - **`/mcp`** : tous les outils (moins ceux que la maison coupe, voir plus bas).
 - **`/mcp/readonly`** : les outils de portée `lire` seulement (« Portées des outils »,
-  plus bas). Tous les autres
-  (`send_command`, `apply_ambiance`, `set_label`, `rename_room`, `save_automation_draft`,
-  `approve_automation`, `decide_request`, les écritures du Cellier) n'y sont **ni listés ni
-  appelables** : le serveur répond
+  plus bas), dont `list_changes`. Tous les autres
+  (`send_command`, `apply_ambiance`, `set_label`, `rename_room`, `undo_change`, `undo_session`,
+  `save_automation_draft`, `approve_automation`, `decide_request`, les écritures du Cellier)
+  n'y sont **ni listés ni appelables** : le serveur répond
   `tool not found` (erreur JSON-RPC), quoi que fasse le client. Pour un agent branché pour
   regarder. Mêmes gardes que `/mcp` (foyer, pas de distant, limiteur `mcp`).
 - **Outils coupés par la maison** : `[mcp] disabled_tools = ["camera_snapshot"]` dans
@@ -945,14 +988,15 @@ le serveur et pas seulement par la bonne volonté du client. `/mcp` seulement po
 doit agir.
 
 **Annotations** (MCP `ToolAnnotations`, dans `tools/list`) : `readOnlyHint: true` sur les
-outils de portée `lire`, et sur eux seuls (un test le vérifie) ; `readOnlyHint: false,
-destructiveHint: false` sur `set_label`, `rename_room`, `apply_ambiance` et
-`save_automation_draft` (un nom se remet, une lumière se rallume, un brouillon n'agit pas) ; `readOnlyHint: false,
+outils de portée `lire` (dont `list_changes`), et sur eux seuls (un test le vérifie) ;
+`readOnlyHint: false, destructiveHint: false` sur `set_label`, `rename_room`, `apply_ambiance`,
+`save_automation_draft`, `undo_change` et `undo_session` (un nom se remet, une lumière se
+rallume, un brouillon n'agit pas, défaire remet ce qui était) ; `readOnlyHint: false,
 destructiveHint: true, openWorldHint: true` sur `send_command` (il agit sur le monde
 physique). Elles aident le client à décider quand demander confirmation ; **elles ne
 gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1.5).
 
-### 4.2 Les 33 outils
+### 4.2 Les 36 outils
 
 | Outil | Paramètres | Renvoie | Notes |
 |---|---|---|---|
@@ -961,21 +1005,24 @@ gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1
 | `get_device` | `device_id` (`device` accepté) | `DeviceView` complet (spécifications, bornes, valeurs permises, état) | `unknown device` |
 | `camera_snapshot` | `device_id` (`device` accepté) | bloc image (base64, type MIME de la caméra) | `unknown device` ; **refusé** pour une pièce protégée : `protected room « … »: images are for humans in the dashboard only` ; délai 20 s |
 | `send_command` | `point`, `value` (booléen, nombre ou texte d'énumération ; objet/tableau → texte JSON), `actor?` (nom de l'agent, journalisé) | `{ok:true, point}` ; retenu : `{ok:false, status:"awaiting_human_approval", request:<id>, reason, message:"Not executed. A human must approve this request from the Moli OS dashboard (it expires in 10 minutes). Do not retry; tell the user."}` | l'ordre retenu n'est **pas** une erreur : l'agent doit relayer, pas réessayer. Erreurs : `unknown point`, `point is read-only`, `invalid value: …`, `driver …` |
-| `set_label` | `device_id` (`device` accepté), `name?`, `room?` (`""` efface), `actor?` | `{ok:true, device, label}` | changer la pièce d'un appareil gardé est refusé (`seul un humain peut changer la pièce de cet appareil (…)`) |
+| `set_label` | `device_id` (`device` accepté), `name?`, `room?` (`""` efface), `actor?`, `reason?` | `{ok:true, device, label}` | changer la pièce d'un appareil gardé est refusé (`seul un humain peut changer la pièce de cet appareil (…)`) ; gardé dans l'historique (§ 1.7) |
 | `list_rooms` | aucun | `{rooms:[{name, protected, some_devices_protected, quiet_hours, devices:[{id, name, protected}]}], unassigned:[{id, name, protected}], unassigned_protected}` | pièce de l'étiquette, sinon native, comme `list_devices` ; noms comparés sans casse ni accents ; `protected` d'une pièce : la garde retient tout ordre d'agent dans cette pièce ; `protected` d'un appareil : ses ordres d'agent attendent une personne quoi que dise la pièce affichée (une autre pièce à lui, un membre de groupe, un appareil protégé) ; `quiet_hours` : heures calmes propres à la pièce |
-| `rename_room` | `from`, `to`, `actor?` | `{room, moved:[id], refused:[{device, reason}]}` ; rien de déplacé : erreur (`nothing moved…`) | chaque appareil de la pièce reçoit la nouvelle pièce comme par `set_label` : un appareil d'une pièce protégée, d'une pièce à heures calmes propres ou sans pièce (avec `protect_unassigned`) n'est **pas** déplacé (`refused`) ; `to` vide refusé ; pièce sans appareil : `no device in room …` ; refusé en maison démo |
+| `rename_room` | `from`, `to`, `actor?` | `{room, moved:[id], refused:[{device, reason}]}` ; rien de déplacé : erreur (`nothing moved…`) | chaque appareil de la pièce reçoit la nouvelle pièce comme par `set_label` : un appareil d'une pièce protégée, d'une pièce à heures calmes propres ou sans pièce (avec `protect_unassigned`) n'est **pas** déplacé (`refused`) ; `to` vide refusé ; pièce sans appareil : `no device in room …` ; refusé en maison démo ; chaque déplacement gardé dans l'historique (§ 1.7) |
 | `list_ambiances` | aucun | `{ambiances:[{id, name, icon, colors, white, brightness, effect?}]}` | les ambiances intégrées, nom dans la langue de la maison |
 | `apply_ambiance` | `lights?` (ids, un groupe vaut ses membres) **ou** `room?` ; `ambiance?` **ou** `color?` (`#rrggbb`) **ou** `white?` (1500 à 10000 K) ; `actor?` | le rapport `{done, held:[{device, point, approval, reason}], failed, skipped}` ; avec des lampes retenues, `status:"awaiting_human_approval"` et un `message` | comme `POST /api/ambiance` : 1 à 32 lumières (une pièce : ses lampes seulement ; aucune : `no light in that room`), chaque ordre passe par la garde (origine `mcp`), une prise ou une télé est `skipped` ; `lights` et `room` ensemble refusés |
 | `list_people` | aucun | `{people:[{name, role}]}` | ni identifiant, ni e-mail, ni adresse d'appareil, ni zone, ni mot de passe : rien de l'endroit où sont les gens ni de leur façon d'entrer ; `name` est `null` tant qu'un propriétaire de `[server.access]` porte le nom tiré de son e-mail ; un invité dont le séjour est fini n'y est plus |
 | `list_catalogue` | aucun | `{profiles:[{id, name, manufacturer, model, recognize, host, https, secret, requests:[{id, path}], points:[{key, writable}]}]}` | les profils déclaratifs livrés dans le binaire (`integrations/<id>/profile.toml`) ; `secret` est le **nom** du secret, jamais sa valeur ; les pilotes en Rust (Zigbee, Hue, Sonos…) n'y sont pas ; un profil qui reconnaît des appareils s'ajoute par une personne au tableau de bord, les autres se règlent dans `moli.toml` |
 | `check_profile` | `profile` : le texte d'un `profile.toml` (64 Kio au plus) | `{ok:true, id, name, …ce qu'il déclare}` ou `{ok:false, error}` | contrôle comme `moli-os profile check`, sans requête réseau ni fixtures ; rien n'est enregistré ni chargé (un profil fichier ne tourne qu'après `moli-os profile trust` par une personne) ; au-delà de 64 Kio, `{ok:false, error}` ; portée `lire` : un calcul pur, rien de la maison n'est lu |
+| `list_changes` | `limit?` (défaut 30), `session?` | comme `GET /api/changes` | lecture |
+| `undo_change` | `id`, `actor?`, `reason?` | `{ok:true, undone:[id]}` | refusé si déjà défait, modifié depuis, ou fait par une personne ; même garde qu'un changement |
+| `undo_session` | `session`, `actor?`, `reason?` | `{ok:true, undone, skipped}` | ce que quelqu'un d'autre a modifié depuis est laissé et listé |
 | `get_journal` | `limit?` (défaut 20) | `[JournalEntry]`, plus récent d'abord | |
 | `history` | `point`, `hours?` (défaut 24, borné 1 min → 20 ans) | `{point, from, to, changes, value_before_window, stats:{min, max, avg}\|null, first, last, series (≤ 60 points, brut ou seaux), truncated}` | moyenne pondérée (seaux pesés par leur nombre d'échantillons, valeur d'avant la fenêtre incluse) ; `history is disabled on this instance` |
 | `energy` | `step?` (`hour`/`day`/`month`), `count?` (défaut 24 / 30 / 12) | sans `step` : `Summary` ; avec : `Report` | jours et mois en heure locale ; `no energy meters are configured on this instance` |
 | `history_sql` | `sql` : **une** requête SQLite en lecture seule | `{columns, rows, truncated}` | voir 4.3 |
 | `list_automations` | aucun | `{automations:[{id, name, summary, enabled, approved, live, author}]}` | `live` = allumé **et** validé par une personne |
 | `get_automation` | `id` | `{fingerprint, automation, check, runs (5 dernières, étape par étape)}` | `unknown automation` |
-| `save_automation_draft` | `automation` : objet comme `get_automation` le renvoie (`name`, `mode`, `graph` ; `id` pour retravailler un existant ; `id` et `enabled` complétés par défaut) | `{id, fingerprint, status:"draft: a person must approve it in the dashboard", check}` ; avec une clé d'administration, `status` dit d'appeler `approve_automation` | toujours un **brouillon** d'auteur `agent`, clé d'administration ou non ; modifier la logique d'un automatisme validé lui fait perdre sa validation ; ne peut pas allumer |
+| `save_automation_draft` | `automation` : objet comme `get_automation` le renvoie (`name`, `mode`, `graph` ; `id` pour retravailler un existant ; `id` et `enabled` complétés par défaut), `actor?`, `reason?` | `{id, fingerprint, status:"draft: a person must approve it in the dashboard", check}` ; avec une clé d'administration, `status` dit d'appeler `approve_automation` | toujours un **brouillon** d'auteur `agent`, clé d'administration ou non ; modifier la logique d'un automatisme validé lui fait perdre sa validation ; ne peut pas allumer |
 | `approve_automation` | `id`, `fingerprint` (obligatoire : la version vérifiée, de `get_automation`) | `{ok:true, id, fingerprint, live}` | **clé d'administration seulement** (§ 4.5), sinon `Refused: this needs a person in the Moli OS dashboard, or an admin key …` ; refusé si l'un de ses ordres demande le code à chaque fois (`… an admin key never typed it …`) ou va vers une serrure, une porte de garage ou un portail, sauf `[mcp.admin] openings = true` ; empreinte périmée : `this automation changed since you looked at it` ; journal au nom `<clé> (admin)`, notice à la maison ; refusé en maison démo |
 | `decide_request` | `id` (le `request` de `send_command`), `approve` (booléen) | `{ok:true, request, approved}` | **clé d'administration seulement** ; accepter un ordre qui demande le code à chaque fois, ou qui ouvre une serrure, un garage ou un portail (sauf `[mcp.admin] openings = true`), est refusé (le refuser reste possible) ; ordre accepté qui échoue : notice à la maison ; `unknown or already decided request`, `request expired` ; journal au nom `<clé> (admin)`, notice à la maison |
 | `test_automation` | `id` | `Run` à blanc (chemin suivi, étape par étape) | conditions lues pour de vrai, rien n'agit, rien n'attend |

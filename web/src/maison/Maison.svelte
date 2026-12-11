@@ -346,6 +346,9 @@
     {:else if page === 'atelier'}
       <!-- Every device, raw (owners): loaded only when visited. -->
       {#await import('../Atelier.svelte') then { default: Atelier }}<Atelier />{/await}
+    {:else if page === 'historique'}
+      <!-- What the assistants changed, and « Défaire »: loaded only when visited. -->
+      {#await import('./pages/Historique.svelte') then { default: Historique }}<Historique />{/await}
     {:else if page === 'parc'}
       <!-- What the house watches beyond itself: loaded only when visited. -->
       {#await import('./pages/Parc.svelte') then { default: Parc }}<Parc />{/await}
