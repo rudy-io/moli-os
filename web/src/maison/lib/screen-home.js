@@ -2,8 +2,11 @@
 // kitchen tablet's plan…) and how long it may be left on another page
 // before coming back to it. Kept by the screen (its preferences); the
 // address may set them, for a screen nobody configures by hand:
-// `?accueil=calendrier&retour=5`. Pure functions, tested in
-// screen-home.test.js.
+// `?accueil=calendrier&retour=5`. The home may change with the hour
+// (`?accueil=calendrier,10h:energie,18h:calendrier`: the calendar in the
+// morning, the energy in the day), and the screen may sleep (a black page)
+// when nobody is in the room (`&veille=10&presence=<device>/<point>`).
+// Pure functions, tested in screen-home.test.js.
 
 /** The return delays offered, in minutes (0: never). */
 export const IDLE_CHOICES = [0, 2, 5, 15];
@@ -18,17 +21,56 @@ export function readIdle(saved) {
   return Number.isInteger(n) && n >= 0 && n <= 240 ? n : 0;
 }
 
-/** What the address asks for, or null: `{ page?, idle? }`. */
+/** A home: one page, or pages by the hour (`calendrier,10h:energie,18h30:calendrier`),
+ *  as `[[minute of the day, page]]` (a page without an hour: from midnight), or null. */
+export function homeSchedule(text) {
+  const parts = String(text ?? '').split(',').map((x) => x.trim());
+  const out = [];
+  for (const part of parts) {
+    const m = /^(?:(\d{1,2})(?:h|:)(\d{2})?:)?(.*)$/.exec(part);
+    const page = m[3] === '' || m[3] === 'accueil' ? '' : pagePath(m[3]);
+    if (page === null) return null;
+    const hour = m[1] === undefined ? 0 : Number(m[1]);
+    const minute = m[2] === undefined ? 0 : Number(m[2]);
+    if (hour > 23 || minute > 59) return null;
+    out.push([hour * 60 + minute, page]);
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
+/** The home page at that time: the last one begun (before the first of the
+ *  day: the day before's last). */
+export function homeAt(text, date) {
+  const list = homeSchedule(text);
+  if (!list?.length) return '';
+  const now = date.getHours() * 60 + date.getMinutes();
+  const begun = list.filter(([m]) => m <= now);
+  return (begun.length ? begun : list).at(-1)[1];
+}
+
+/** A presence point (`<device>/<key>`), or null. */
+const pointPath = (text) => (/^\w[\w:.-]{0,79}\/\w[\w.-]{0,39}$/.test(text) && !text.includes('..') ? text : null);
+
+/** What the address asks for, or null: `{ page?, idle?, sleep?, presence? }`
+ *  (`page`: the home, one page or pages by the hour). */
 export function homeFromQuery(search) {
   const query = new URLSearchParams(search ?? '');
   const out = {};
   if (query.has('accueil')) {
     const raw = (query.get('accueil') ?? '').trim();
-    const page = raw === '' || raw === 'accueil' ? '' : pagePath(raw);
-    if (page !== null) out.page = page;
+    if (homeSchedule(raw)) out.page = raw === 'accueil' ? '' : raw;
   }
   if (query.has('retour')) out.idle = readIdle(query.get('retour'));
+  if (query.has('veille')) out.sleep = readIdle(query.get('veille'));
+  if (query.has('presence')) out.presence = pointPath((query.get('presence') ?? '').trim()) ?? '';
   return Object.keys(out).length ? out : null;
+}
+
+/** Whether the screen should sleep: a delay set, nobody seen nor any touch
+ *  for that long, nobody there now, nothing open. */
+export function sleepDue({ sleep, seen, touched, now, present, busy }) {
+  if (!sleep || present || busy) return false;
+  return now - Math.max(seen, touched) >= sleep * 60_000;
 }
 
 /** Whether it is time to go back home: a delay set, untouched that long,

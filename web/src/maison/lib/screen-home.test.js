@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { homeFromQuery, readIdle, idleDue } from './screen-home.js';
+import { homeFromQuery, readIdle, idleDue, homeAt, homeSchedule, sleepDue } from './screen-home.js';
 
 test('the address may set the home page and the delay', () => {
   assert.deepEqual(homeFromQuery('?accueil=calendrier&retour=5'), { page: 'calendrier', idle: 5 });
@@ -30,4 +30,32 @@ test('back home only when left alone long enough elsewhere', () => {
   assert.equal(idleDue({ ...base, idle: 0 }), false, 'never');
   assert.equal(idleDue({ ...base, home: '', route: '' }), false, 'the house\'s home');
   assert.equal(idleDue({ ...base, home: '', route: 'plan' }), true);
+});
+
+test('the home may change with the hour', () => {
+  const home = 'calendrier,10h:energie,18h30:calendrier';
+  const at = (h, m) => homeAt(home, new Date(2026, 11, 11, h, m));
+  assert.equal(at(7, 0), 'calendrier');
+  assert.equal(at(10, 0), 'energie');
+  assert.equal(at(18, 29), 'energie');
+  assert.equal(at(18, 30), 'calendrier');
+  // No page from midnight: the day before's last.
+  assert.equal(homeAt('7h:calendrier,12h:energie', new Date(2026, 11, 11, 3, 0)), 'energie');
+  assert.equal(homeAt('calendrier', new Date()), 'calendrier');
+  assert.equal(homeAt('', new Date()), '');
+  assert.equal(homeSchedule('25h:energie'), null);
+  assert.equal(homeSchedule('10h:javascript:alert(1)'), null);
+  assert.deepEqual(homeFromQuery('?accueil=calendrier,10h:energie'), { page: 'calendrier,10h:energie' });
+});
+
+test('the address may make the screen sleep when nobody is there', () => {
+  assert.deepEqual(homeFromQuery('?veille=10&presence=z2m:0xab/occupancy'), { sleep: 10, presence: 'z2m:0xab/occupancy' });
+  assert.deepEqual(homeFromQuery('?presence=../x'), { presence: '' });
+  const base = { sleep: 10, seen: 0, touched: 0, now: 11 * 60_000, present: false, busy: false };
+  assert.equal(sleepDue(base), true);
+  assert.equal(sleepDue({ ...base, present: true }), false, 'someone there');
+  assert.equal(sleepDue({ ...base, touched: 5 * 60_000 }), false, 'touched recently');
+  assert.equal(sleepDue({ ...base, seen: 5 * 60_000 }), false, 'seen recently');
+  assert.equal(sleepDue({ ...base, sleep: 0 }), false, 'never');
+  assert.equal(sleepDue({ ...base, busy: true }), false, 'something open');
 });

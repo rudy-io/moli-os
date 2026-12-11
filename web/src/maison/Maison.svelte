@@ -44,7 +44,7 @@
   import { themeList, pickTheme, applyTheme } from './lib/themes.js';
   import { readSaved, menuSettings, orderTabs, moveTab } from './lib/menu.js';
   import { calendarPresent } from './lib/calendars.js';
-  import { homeFromQuery, IDLE_CHOICES, readIdle, idleDue } from './lib/screen-home.js';
+  import { homeFromQuery, IDLE_CHOICES, readIdle, idleDue, homeAt, sleepDue } from './lib/screen-home.js';
 
   let { route } = $props();
   $effect(() => {
@@ -130,34 +130,63 @@
 
   // This screen's own home page (the wall shows the calendar), and how long
   // it may be left elsewhere before coming back to it. Kept by the screen;
-  // the address may set them (`?accueil=calendrier&retour=5`, the wall's).
-  let homePage = $state(readPref('maison-accueil', ''));
+  // the address sets them (`?accueil=calendrier&retour=5`, the wall's).
+  // The home may change with the hour (`calendrier,10h:energie`).
+  let homeText = $state(readPref('maison-accueil', ''));
   let homeIdle = $state(readIdle(readPref('maison-accueil-retour', '0')));
+  let clock = $state(new Date());
+  const homePage = $derived(homeAt(homeText, clock));
 
   function setHome(page, idle) {
-    homePage = page;
+    homeText = page;
     homeIdle = idle;
     savePref('maison-accueil', page);
     savePref('maison-accueil-retour', String(idle));
   }
 
+  // Sleep: a black page when nobody is in the room (the wall screen; its Pi
+  // lowers the backlight too), back at the first presence or touch.
+  let sleepAfter = $state(readIdle(readPref('maison-veille', '0')));
+  let presencePoint = $state(readPref('maison-presence', ''));
+  let asleep = $state(false);
+  const present = $derived.by(() => {
+    if (!presencePoint) return false;
+    const at = presencePoint.lastIndexOf('/');
+    return hub.devices[presencePoint.slice(0, at)]?.state?.[presencePoint.slice(at + 1)]?.value === true;
+  });
+
   onMount(() => {
     const asked = homeFromQuery(location.search);
-    if (asked) setHome(asked.page ?? homePage, asked.idle ?? homeIdle);
+    if (asked) setHome(asked.page ?? homeText, asked.idle ?? homeIdle);
+    if (asked?.sleep !== undefined) savePref('maison-veille', String((sleepAfter = asked.sleep)));
+    if (asked?.presence !== undefined) savePref('maison-presence', (presencePoint = asked.presence));
     // Opened on the house's home: this screen's own instead. Only when the
     // page opens: the menu's « Accueil » still leads to the house's.
     if (homePage && /^#?\/?$/.test(location.hash)) location.replace(`#/${homePage}`);
     let touched = Date.now();
+    let seen = Date.now();
     const touch = () => (touched = Date.now());
     addEventListener('pointerdown', touch, { passive: true });
     addEventListener('keydown', touch);
-    const every = setInterval(() => {
+    const check = () => {
+      clock = new Date();
+      const now = Date.now();
+      if (present) seen = now;
       const busy = moliOpen || themeOpen || home.held || document.querySelector('[data-unsaved]');
-      if (idleDue({ idle: homeIdle, touched, now: Date.now(), route, home: homePage, busy })) {
-        touched = Date.now();
+      if (idleDue({ idle: homeIdle, touched, now, route, home: homePage, busy })) {
+        touched = now;
         location.hash = `#/${homePage}`;
       }
-    }, 15_000);
+      if (!asleep && sleepDue({ sleep: sleepAfter, seen, touched, now, present, busy })) asleep = true;
+    };
+    wake = () => {
+      seen = Date.now();
+      if (!asleep) return;
+      asleep = false;
+      // Woken after a while: on this hour's home, not where it was left.
+      if (homeIdle && homePage !== route.split('/')[0]) location.hash = `#/${homePage}`;
+    };
+    const every = setInterval(check, 15_000);
     return () => {
       clearInterval(every);
       removeEventListener('pointerdown', touch);
@@ -216,6 +245,11 @@
 
   let moliOpen = $state(false);
   let prefersDark = $state(false);
+
+  let wake = () => {};
+  $effect(() => {
+    if (present) wake();
+  });
 
   onMount(() => {
     start();
@@ -465,6 +499,11 @@
 
   {#if hub.session?.setup && !home.setupLater}
     <Setup onlater={() => (home.setupLater = true)} />
+  {/if}
+
+  {#if asleep}
+    <!-- Asleep: black, and a touch wakes it (the touch does nothing else). -->
+    <button class="asleep" aria-label={t('commun.reveiller')} onpointerdown={(e) => (e.preventDefault(), wake())} onclick={() => wake()}></button>
   {/if}
 
   {#if offline}
@@ -1117,5 +1156,13 @@
       bottom: calc(160px + env(safe-area-inset-bottom));
       width: calc(100% - 32px);
     }
+  }
+  .asleep {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    border: 0;
+    background: #000;
+    cursor: none;
   }
 </style>
