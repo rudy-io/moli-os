@@ -12,6 +12,7 @@
   import DashboardCode from '../ui/DashboardCode.svelte';
   import WallCard from '../ui/WallCard.svelte';
   import PeopleCard from '../ui/PeopleCard.svelte';
+  import ConnectorsCard from '../ui/ConnectorsCard.svelte';
   import CalendarCard from '../ui/CalendarCard.svelte';
   import BricksCard from '../ui/BricksCard.svelte';
   import { hub, home, hidden, watches } from '../lib/home.svelte.js';
@@ -189,6 +190,9 @@
   <PeopleCard />
 
   <DashboardCode />
+
+  <!-- Only with [mcp.remote]: the assistants let in from the Internet. -->
+  <ConnectorsCard />
 
   <!-- What the house shows, for every screen. -->
   <BricksCard />

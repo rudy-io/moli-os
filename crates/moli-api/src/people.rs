@@ -69,7 +69,7 @@ const PBKDF2_ROUNDS: u32 = 600_000;
 const PBKDF2_ROUNDS: u32 = 1_000;
 /// Drivers whose devices say where someone is (their phones, where each
 /// person is, who is home): never a guest's, whatever their room.
-const WHEREABOUTS: [&str; 3] = ["phones", "people", "presence"];
+pub(crate) const WHEREABOUTS: [&str; 3] = ["phones", "people", "presence"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -269,6 +269,19 @@ pub(crate) struct People {
     /// [`FORMER_FILE`] exists but cannot be read: nobody it might name is
     /// let in (as with `known_only`), and it is never written over.
     former_lost: bool,
+    /// People given a lesser role, as it happens (the connector drops
+    /// their grants).
+    demoted: tokio::sync::broadcast::Sender<String>,
+}
+
+impl Role {
+    fn rank(self) -> u8 {
+        match self {
+            Self::Guest => 0,
+            Self::Member => 1,
+            Self::Owner => 2,
+        }
+    }
 }
 
 impl std::fmt::Debug for People {
@@ -558,6 +571,7 @@ impl People {
             // Access owners mean Access; the surfaces say it for sure.
             behind_access: AtomicBool::new(!owners.is_empty()),
             former_lost,
+            demoted: tokio::sync::broadcast::channel(16).0,
         };
         if changed && let Err(e) = people.save_now() {
             tracing::error!(error = %e, "people.json not written");
@@ -653,6 +667,16 @@ impl People {
             role: p.role,
             rooms: p.rooms.clone(),
         }
+    }
+
+    /// When a person still of the house was added (ms): someone removed and
+    /// added again under the same name is another person.
+    pub(crate) fn since(&self, id: &str) -> Option<u64> {
+        lock(&self.book)
+            .people
+            .iter()
+            .find(|p| p.id == id && active(p))
+            .map(|p| p.created)
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<PersonRef> {
@@ -936,7 +960,23 @@ impl People {
         .await
     }
 
+    /// The people given a lesser role from now on.
+    pub(crate) fn demotions(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.demoted.subscribe()
+    }
+
     pub(crate) async fn update(&self, id: &str, draft: Draft) -> Result<Person, Refused> {
+        let was = self.get(id).map(|p| p.role);
+        let out = self.update_now(id, draft).await;
+        if let (Ok(p), Some(was)) = (&out, was)
+            && p.role.rank() < was.rank()
+        {
+            let _ = self.demoted.send(p.id.clone());
+        }
+        out
+    }
+
+    async fn update_now(&self, id: &str, draft: Draft) -> Result<Person, Refused> {
         let draft = draft.checked()?;
         let id = id.to_owned();
         let out = self

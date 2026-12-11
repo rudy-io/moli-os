@@ -3,6 +3,7 @@
 //! Outputs are compact JSON meant to be read by a model: labels resolved,
 //! current values inlined, units attached, writability explicit.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use moli_core::{DeviceId, Origin, PointId, Value};
@@ -98,11 +99,19 @@ const PANTRY: [&str; 10] = [
     "pantry_record_purchases",
 ];
 
-/// Which MCP route: every tool, or the reads only.
+/// Which MCP route: every tool, the reads only, or a remote connector's
+/// grant (`/connector/mcp`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
     Full,
     ReadOnly,
+    /// The tools of `scope` and below, never a person's (`HomeOnly`), and
+    /// the cameras and the raw history only when the house opened them.
+    Connector {
+        scope: Scope,
+        cameras: bool,
+        history_sql: bool,
+    },
 }
 
 /// Every tool's name, for checking `[mcp] disabled_tools` at startup: a
@@ -127,11 +136,34 @@ pub(crate) fn service(
     for name in &options.mcp_disabled_tools {
         tools.disable_route(name.clone());
     }
-    if route == Route::ReadOnly {
-        for (name, scope) in SCOPES {
-            if scope != Scope::Read {
-                tools.disable_route(name);
+    match route {
+        Route::Full => {}
+        Route::ReadOnly => {
+            for (name, scope) in SCOPES {
+                if scope != Scope::Read {
+                    tools.disable_route(name);
+                }
             }
+        }
+        Route::Connector {
+            scope: granted,
+            cameras,
+            history_sql,
+        } => {
+            for (name, scope) in SCOPES {
+                if scope > granted || scope == Scope::HomeOnly {
+                    tools.disable_route(name);
+                }
+            }
+            if !cameras {
+                tools.disable_route("camera_snapshot");
+            }
+            if !history_sql {
+                tools.disable_route("history_sql");
+            }
+            // A dry run reads any point for real, a draft's too: where the
+            // people are would leave through it.
+            tools.disable_route("test_automation");
         }
     }
     if options.pantry.is_none() {
@@ -148,6 +180,7 @@ pub(crate) fn service(
     let pantry = options.pantry.clone();
     let demo = options.demo;
     let admin_openings = options.mcp_admin_openings;
+    let connector = matches!(route, Route::Connector { .. });
     // Host validation is done once, for every surface, by `guard`.
     let config = StreamableHttpServerConfig::default()
         .disable_allowed_hosts()
@@ -165,6 +198,7 @@ pub(crate) fn service(
                 pantry: pantry.clone(),
                 demo,
                 admin_openings,
+                connector,
                 tools: tools.clone(),
             })
         },
@@ -189,8 +223,84 @@ pub(crate) struct MoliMcp {
     /// `[mcp.admin] openings`: an admin key may approve opening a lock, a
     /// garage door or a gate.
     admin_openings: bool,
+    /// A remote connector's route: where the people are (their whereabouts
+    /// devices) does not leave the house.
+    connector: bool,
     /// The tools this route offers (some switched off, see `service`).
     tools: ToolRouter<MoliMcp>,
+}
+
+/// Who acts through a remote connector, as the box names them (set by
+/// connector_http.rs on the request, never what the agent declares).
+#[derive(Clone, Debug)]
+pub(crate) struct ConnectorActor(pub(crate) String);
+
+/// `Who::name`, unless a remote connector acts: then the box's name for it.
+fn who_of(request: &Extensions, who: &Who) -> String {
+    actor_of(request, None).unwrap_or_else(|| who.name())
+}
+
+/// The actor to journal: the connector's, else the one the agent declares.
+fn actor_of(request: &Extensions, declared: Option<String>) -> Option<String> {
+    request
+        .get::<axum::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<ConnectorActor>())
+        .map_or(declared, |a| Some(a.0.clone()))
+}
+
+/// Points that say where something is, on any device (a car, a tracker):
+/// the connector never reads them (as the house's assistant, house.rs).
+const PRIVATE_KEYS: [&str; 4] = ["latitude", "longitude", "accuracy", "wifi"];
+
+/// Whether `id` (a device, or a point `<device>/<key>`) belongs to one of
+/// `instances`, or is a private point.
+fn hidden_in(instances: &HashSet<String>, id: &str) -> bool {
+    let instance = id.split(':').next().unwrap_or(id);
+    instances.contains(instance)
+        || id
+            .rsplit_once('/')
+            .is_some_and(|(_, key)| PRIVATE_KEYS.contains(&key))
+}
+
+impl MoliMcp {
+    /// On the connector's route, the instances whose devices say where the
+    /// people are (their phones, their whereabouts, who is home: as for a
+    /// guest, people.rs); nothing elsewhere.
+    fn whereabouts(&self) -> Option<HashSet<String>> {
+        if !self.connector {
+            return None;
+        }
+        let mut instances: HashSet<String> = self
+            .hub
+            .snapshot()
+            .drivers
+            .iter()
+            .filter(|d| crate::people::WHEREABOUTS.contains(&d.kind))
+            .map(|d| d.instance.as_str().to_owned())
+            .collect();
+        instances.insert(crate::whereabouts::INSTANCE.to_owned());
+        Some(instances)
+    }
+
+    /// A device or a point the connector does not see.
+    fn hidden(&self, id: &str) -> bool {
+        self.whereabouts()
+            .is_some_and(|instances| hidden_in(&instances, id))
+    }
+}
+
+/// A device's view without its private points (the connector's).
+fn without_private(mut view: Json) -> Json {
+    if let Some(points) = view["device"]["points"].as_array_mut() {
+        points.retain(|p| !p["key"].as_str().is_some_and(|k| PRIVATE_KEYS.contains(&k)));
+    }
+    if let Some(points) = view["points"].as_array_mut() {
+        points.retain(|p| !p["key"].as_str().is_some_and(|k| PRIVATE_KEYS.contains(&k)));
+    }
+    if let Some(state) = view["state"].as_object_mut() {
+        state.retain(|k, _| !PRIVATE_KEYS.contains(&k.as_str()));
+    }
+    view
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -577,11 +687,17 @@ impl MoliMcp {
     ) -> Result<CallToolResult, McpError> {
         let room = args.room;
         let search = args.search.map(|s| s.to_lowercase());
+        let hide = self.whereabouts();
         let devices: Vec<Json> = self
             .hub
             .snapshot()
             .devices
             .iter()
+            .filter(|d| {
+                !hide
+                    .as_ref()
+                    .is_some_and(|h| hidden_in(h, d.device.id.as_str()))
+            })
             .filter(|d| {
                 room.as_ref()
                     .is_none_or(|r| room_of(d).is_some_and(|dr| same_room(dr, r)))
@@ -600,6 +716,13 @@ impl MoliMcp {
                 })
             })
             .map(compact)
+            .map(|d| {
+                if hide.is_some() {
+                    without_private(d)
+                } else {
+                    d
+                }
+            })
             .collect();
         ok(&json!({ "count": devices.len(), "devices": devices }))
     }
@@ -612,8 +735,18 @@ impl MoliMcp {
         &self,
         Parameters(args): Parameters<DeviceArgs>,
     ) -> Result<CallToolResult, McpError> {
+        if self.hidden(&args.device_id) {
+            return Ok(fail("unknown device"));
+        }
         match self.hub.device(&DeviceId::from(args.device_id)) {
-            Some(view) => ok(&serde_json::to_value(view).unwrap_or_default()),
+            Some(view) => {
+                let view = serde_json::to_value(view).unwrap_or_default();
+                ok(&if self.connector {
+                    without_private(view)
+                } else {
+                    view
+                })
+            }
             None => Ok(fail("unknown device")),
         }
     }
@@ -659,6 +792,9 @@ impl MoliMcp {
         Parameters(args): Parameters<CommandArgs>,
         request: Extensions,
     ) -> Result<CallToolResult, McpError> {
+        if self.hidden(&args.point) {
+            return Ok(fail("unknown point"));
+        }
         let point = PointId::from(args.point);
         let value = Value::from_json(&args.value);
         // Who asks, as `identify` established it for this HTTP request (not
@@ -673,7 +809,13 @@ impl MoliMcp {
         }
         match self
             .hub
-            .command_from(&point, value, Origin::Mcp, args.actor, asker.as_deref())
+            .command_from(
+                &point,
+                value,
+                Origin::Mcp,
+                actor_of(&request, args.actor),
+                asker.as_deref(),
+            )
             .await
         {
             Ok(()) => ok(&json!({ "ok": true, "point": point })),
@@ -697,9 +839,13 @@ impl MoliMcp {
     async fn set_label(
         &self,
         Parameters(args): Parameters<LabelArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         if self.demo {
             return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
+        }
+        if self.hidden(&args.device_id) {
+            return Ok(fail("unknown device"));
         }
         let device = DeviceId::from(args.device_id);
         let patch = LabelPatch {
@@ -708,7 +854,7 @@ impl MoliMcp {
         };
         match self
             .hub
-            .set_label(&device, patch, Origin::Mcp, args.actor)
+            .set_label(&device, patch, Origin::Mcp, actor_of(&request, args.actor))
             .await
         {
             Ok(label) => ok(&json!({ "ok": true, "device": device, "label": label })),
@@ -725,7 +871,12 @@ impl MoliMcp {
         let guard = &snapshot.guard;
         let mut rooms: Vec<(String, Vec<Json>)> = Vec::new();
         let mut unassigned = Vec::new();
-        for view in &snapshot.devices {
+        let hide = self.whereabouts();
+        for view in snapshot.devices.iter().filter(|v| {
+            !hide
+                .as_ref()
+                .is_some_and(|h| hidden_in(h, v.device.id.as_str()))
+        }) {
             // What the guard does with an agent's order to it: its every room
             // counts (label, native, a group's members), and protected devices.
             let id = &view.device.id;
@@ -818,7 +969,7 @@ impl MoliMcp {
             look,
             &lights,
             Origin::Mcp,
-            args.actor,
+            actor_of(&request, args.actor),
             asker.as_deref(),
         )
         .await;
@@ -839,7 +990,10 @@ impl MoliMcp {
     async fn rename_room(
         &self,
         Parameters(args): Parameters<RenameRoomArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
+        let actor = actor_of(&request, args.actor.clone());
+        let hide = self.whereabouts();
         if self.demo {
             return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
         }
@@ -855,6 +1009,11 @@ impl MoliMcp {
             .devices
             .iter()
             .filter(|v| room_of(v).is_some_and(|r| same_room(r, &args.from)))
+            .filter(|v| {
+                !hide
+                    .as_ref()
+                    .is_some_and(|h| hidden_in(h, v.device.id.as_str()))
+            })
             .map(|v| v.device.id.clone())
             .collect();
         if devices.is_empty() {
@@ -869,7 +1028,7 @@ impl MoliMcp {
             };
             match self
                 .hub
-                .set_label(&device, patch, Origin::Mcp, args.actor.clone())
+                .set_label(&device, patch, Origin::Mcp, actor.clone())
                 .await
             {
                 Ok(_) => moved.push(device),
@@ -981,6 +1140,9 @@ impl MoliMcp {
         let Some(history) = &self.history else {
             return Ok(fail("history is disabled on this instance"));
         };
+        if self.hidden(&args.point) {
+            return Ok(fail("unknown point"));
+        }
         let to = moli_core::now_ms();
         let from = to.saturating_sub(crate::rest::window_ms(args.hours.unwrap_or(24.0)));
         match history.series(&args.point, from, to, 60).await {
@@ -1065,11 +1227,13 @@ impl MoliMcp {
             return Ok(fail("automations are not running"));
         };
         match autos.get(&args.id) {
+            // Its runs read the house step by step (who is home): not
+            // through the connector.
             Some(a) => ok(&json!({
                 "fingerprint": a.fingerprint(),
                 "automation": a,
                 "check": autos.check(&a.graph),
-                "runs": autos.runs(Some(&a.id), 5),
+                "runs": if self.connector { json!([]) } else { json!(autos.runs(Some(&a.id), 5)) },
             })),
             None => Ok(fail("unknown automation")),
         }
@@ -1298,6 +1462,7 @@ impl MoliMcp {
     async fn pantry_add_item(
         &self,
         Parameters(args): Parameters<AddItemArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         let pantry = match self.pantry(true) {
             Ok(p) => p,
@@ -1309,7 +1474,7 @@ impl MoliMcp {
                     &args.text,
                     args.product.as_deref(),
                     args.qty.unwrap_or(1.0),
-                    &args.who.name(),
+                    &who_of(&request, &args.who),
                     CHANNEL,
                 )
                 .await,
@@ -1323,6 +1488,7 @@ impl MoliMcp {
     async fn pantry_remove_item(
         &self,
         Parameters(args): Parameters<RemoveItemArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         let pantry = match self.pantry(true) {
             Ok(p) => p,
@@ -1330,7 +1496,7 @@ impl MoliMcp {
         };
         reply(
             pantry
-                .remove_item(args.id, &args.who.name())
+                .remove_item(args.id, &who_of(&request, &args.who))
                 .await
                 .map(|()| json!({ "ok": true, "id": args.id })),
         )
@@ -1378,6 +1544,7 @@ impl MoliMcp {
     async fn pantry_record_prices(
         &self,
         Parameters(args): Parameters<RecordPricesArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         let pantry = match self.pantry(true) {
             Ok(p) => p,
@@ -1386,7 +1553,7 @@ impl MoliMcp {
         if args.readings.is_empty() {
             return ok(&json!({ "ok": true, "recorded": 0 }));
         }
-        let (read_at, read_by) = (moli_core::now_ms(), args.who.name());
+        let (read_at, read_by) = (moli_core::now_ms(), who_of(&request, &args.who));
         let readings: Vec<Reading> = args
             .readings
             .into_iter()
@@ -1417,6 +1584,7 @@ impl MoliMcp {
     async fn pantry_propose_basket(
         &self,
         Parameters(args): Parameters<ProposeArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         let pantry = match self.pantry(true) {
             Ok(p) => p,
@@ -1424,7 +1592,11 @@ impl MoliMcp {
         };
         reply(
             pantry
-                .propose(&args.who.name(), args.deviations, moli_core::now_ms())
+                .propose(
+                    &who_of(&request, &args.who),
+                    args.deviations,
+                    moli_core::now_ms(),
+                )
                 .await,
         )
     }
@@ -1436,6 +1608,7 @@ impl MoliMcp {
     async fn pantry_choose_option(
         &self,
         Parameters(args): Parameters<ChooseArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         let pantry = match self.pantry(true) {
             Ok(p) => p,
@@ -1443,7 +1616,12 @@ impl MoliMcp {
         };
         reply(
             pantry
-                .choose(args.basket, &args.option, &args.accepted, &args.who.name())
+                .choose(
+                    args.basket,
+                    &args.option,
+                    &args.accepted,
+                    &who_of(&request, &args.who),
+                )
                 .await,
         )
     }
@@ -1455,6 +1633,7 @@ impl MoliMcp {
     async fn pantry_set_basket_status(
         &self,
         Parameters(args): Parameters<BasketStatusArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         let pantry = match self.pantry(true) {
             Ok(p) => p,
@@ -1472,7 +1651,7 @@ impl MoliMcp {
         };
         reply(
             pantry
-                .set_status(args.basket, status, &args.who.name())
+                .set_status(args.basket, status, &who_of(&request, &args.who))
                 .await,
         )
     }
@@ -1506,6 +1685,7 @@ impl MoliMcp {
     async fn pantry_record_purchases(
         &self,
         Parameters(args): Parameters<PurchasesArgs>,
+        request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         let pantry = match self.pantry(true) {
             Ok(p) => p,
@@ -1538,7 +1718,7 @@ impl MoliMcp {
         if let Some(header) = args.receipt {
             return reply(
                 pantry
-                    .record_receipt(&header, &lines, &args.who.name())
+                    .record_receipt(&header, &lines, &who_of(&request, &args.who))
                     .await
                     .map(|r| json!({ "ok": true, "recorded": count, "receipt": r.id })),
             );

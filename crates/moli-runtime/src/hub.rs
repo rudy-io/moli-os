@@ -1869,6 +1869,31 @@ impl Hub {
         );
     }
 
+    /// Journals a remote connector's event (connector.rs): who, which grant,
+    /// which assistant, never a token.
+    pub fn record_connector(
+        &self,
+        origin: Origin,
+        actor: Option<String>,
+        event: moli_core::ConnectorEvent,
+        grant: Option<String>,
+        client: Option<String>,
+        scope: Option<String>,
+    ) {
+        self.record(
+            origin,
+            actor,
+            Action::Connector {
+                event,
+                grant,
+                client,
+                scope,
+            },
+            Outcome::Ok,
+            Instant::now(),
+        );
+    }
+
     /// Every writable point with this key (`announce`…), without copying
     /// the model: cheap enough for a check run on every automation.
     #[must_use]

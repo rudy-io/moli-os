@@ -91,6 +91,13 @@ timezone = "Europe/Paris"
 # [mcp.admin]
 # openings = true
 
+# The remote connector: Claude, ChatGPT… reach the house from the Internet
+# with a grant a person gives in the dashboard (System page, Connectors card),
+# behind the house's tunnel or proxy (docs/components/connecteur.md).
+# [mcp.remote]
+# url = "https://home.example/connector/mcp"
+# max_days = 365
+
 # Energy: cumulative counters (Wh or kWh) become kWh and cost per hour,
 # kept forever in data/energy.db. Roles: grid (billed: the reference),
 # total (whole home, fine), circuit (part of the total). Plugs that measure

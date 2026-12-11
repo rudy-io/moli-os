@@ -22,6 +22,8 @@ mod assistant;
 mod automations;
 mod calendars;
 mod caller;
+pub mod connector;
+mod connector_http;
 mod directory;
 mod guard;
 mod integrations;
@@ -58,7 +60,7 @@ mod weather;
 use std::sync::Arc;
 
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{MethodRouter, get, post, put};
+use axum::routing::{MethodRouter, delete, get, post, put};
 use axum::{Extension, Router, middleware};
 use moli_history::History;
 use moli_runtime::Hub;
@@ -67,6 +69,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 
 pub use access::AccessConfig;
+pub use connector::ConnectorOptions;
 pub use plan::image_name_ok as plan_image_name_ok;
 pub use remote::{Net, RemoteConfig, home_only};
 
@@ -156,6 +159,9 @@ pub struct Options {
     /// `[mcp.admin] openings`: an admin key may approve a held order that
     /// opens a lock, a garage door or a gate (off: a person does).
     pub mcp_admin_openings: bool,
+    /// `[mcp.remote]`: an assistant reaches the house from the Internet with
+    /// a grant a person gave (connector.rs). None: no such route answers.
+    pub connector: Option<ConnectorOptions>,
     /// The household's people; none: opened from `home_path`'s folder.
     pub household: Option<Household>,
     /// The household's phones (the Moli app), when a `phones` driver runs.
@@ -481,7 +487,7 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .as_deref()
         .and_then(std::path::Path::parent)
         .map(std::path::Path::to_path_buf);
-    let allowed = guard::AllowedHosts::new(&options.allowed_hosts);
+    let allowed = allowed_hosts(options);
     let (humans, gate, persons) = people(&hub, options);
     // Moli adds people through the same household the screens use.
     if let (Some(moli), Some(household)) = (&options.assistant, &options.household) {
@@ -538,6 +544,7 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .route("/api/automations/{id}/test", post(automations::test))
         .route("/api/automations/{id}/restore", post(automations::restore))
         .route("/api/events", get(sse::events))
+        .merge(connector_routes(&hub, options, &persons, &humans))
         .nest_service(
             "/mcp",
             mcp::service(&hub, options, &persons, mcp::Route::Full),
@@ -577,6 +584,77 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .layer(compression())
         .layer(middleware::from_fn(guard::headers))
         .with_state(hub)
+}
+
+/// The hosts the house is called by; the assistants call it by the
+/// connector's own.
+fn allowed_hosts(options: &Options) -> guard::AllowedHosts {
+    let mut hosts = options.allowed_hosts.clone();
+    hosts.extend(options.connector.as_ref().and_then(ConnectorOptions::host));
+    guard::AllowedHosts::new(&hosts)
+}
+
+/// The remote connector (`[mcp.remote]`, connector.rs): its OAuth, its MCP
+/// (one service per scope), its page. Without the section, each answers 404.
+fn connector_routes(
+    hub: &Hub,
+    options: &Options,
+    persons: &Arc<people::People>,
+    humans: &Arc<session::Sessions>,
+) -> Router<Hub> {
+    // A demo house has no remote connector: nothing of it is anyone's.
+    let remote = options
+        .connector
+        .clone()
+        .filter(|_| !options.demo)
+        .and_then(|o| connector::Connectors::open(hub.clone(), persons.clone(), o))
+        .map(Arc::new);
+    if let Some(c) = &remote {
+        c.watch();
+    }
+    let connector_mcp = remote.as_ref().map(|c| {
+        Arc::new(connector::Level::ALL.map(|level| {
+            mcp::service(
+                hub,
+                options,
+                persons,
+                mcp::Route::Connector {
+                    scope: level.scope(),
+                    cameras: c.options.cameras,
+                    history_sql: c.options.history_sql,
+                },
+            )
+        }))
+    });
+    Router::new()
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(connector_http::resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/connector/mcp",
+            get(connector_http::resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(connector_http::server_metadata),
+        )
+        .route("/oauth/register", post(connector_http::register))
+        .route("/oauth/authorize", get(connector_http::authorize))
+        .route("/oauth/token", post(connector_http::token))
+        .route("/connector/mcp", post(connector_http::mcp))
+        .route(
+            "/api/connectors",
+            get(connector_http::list).delete(connector_http::revoke_all),
+        )
+        .route(
+            "/api/connectors/claim",
+            human_only(post(connector_http::claim), humans),
+        )
+        .route("/api/connectors/suspended", put(connector_http::suspend))
+        .route("/api/connectors/{id}", delete(connector_http::revoke))
+        .layer(Extension(connector_http::Remote(remote)))
+        .layer(Extension(connector_http::Mcp(connector_mcp)))
 }
 
 /// Answers compressed, never audio: it hardly shrinks, and a voice streamed

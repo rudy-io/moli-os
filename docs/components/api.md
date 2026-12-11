@@ -1105,6 +1105,14 @@ restent soumis à la validation. Code : `crates/moli-api/src/admin_key.rs`, `cal
 
 ---
 
+### 4.6 Connecteur distant (`/connector/mcp`)
+
+Un assistant atteint le MCP depuis Internet avec un jeton OAuth d'un accord qu'une personne a
+donné dans le tableau de bord (`[mcp.remote]`, coupé par défaut). Mêmes outils, filtrés par la
+portée de l'accord, jamais `approve_automation` ni `decide_request`, `camera_snapshot` et
+`history_sql` seulement si le fichier les ouvre. Routes, parcours, jetons :
+[connecteur.md](connecteur.md).
+
 ## 5. CLI `moli-os`
 
 Définition : `crates/moli-os/src/main.rs` (clap ; les sous-commandes s'écrivent en
