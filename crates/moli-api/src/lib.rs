@@ -609,6 +609,9 @@ fn connector_routes(
         .filter(|_| !options.demo)
         .and_then(|o| connector::Connectors::open(hub.clone(), persons.clone(), o))
         .map(Arc::new);
+    if let Some(c) = &remote {
+        c.watch();
+    }
     let connector_mcp = remote.as_ref().map(|c| {
         Arc::new(connector::Level::ALL.map(|level| {
             mcp::service(

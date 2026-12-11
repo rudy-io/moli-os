@@ -11,7 +11,7 @@
    *  back on, like giving a grant, takes the house's code. */
   const LEVELS = ['lire', 'piloter', 'configurer'];
 
-  let state = $state({ enabled: false, grants: [], suspended: false, max_days: 365 });
+  let state = $state({ enabled: false, grants: [], suspended: false, broken: false, max_days: 365 });
   let code = $state('');
   let asking = $state(null); // { client, redirect_host, scope }
   let scope = $state('lire');
@@ -140,7 +140,9 @@
         <b>{t('connecteur.carte.titre')}</b>
         <span class="muted">{state.suspended ? t('connecteur.carte.coupe') : t('connecteur.carte.intro')}</span>
       </div>
-      {#if state.suspended}
+      {#if state.broken}
+        <span class="warn">{t('connecteur.carnet_illisible')}</span>
+      {:else if state.suspended}
         <button class="primary" onclick={switchOn}><Icon name="power" size={18} />{t('connecteur.carte.rallumer')}</button>
       {:else}
         <button class="ghost danger" onclick={switchOff}><Icon name="power" size={18} />{t('connecteur.carte.couper')}</button>

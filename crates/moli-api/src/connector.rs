@@ -47,7 +47,7 @@ pub(crate) const ACCESS_FOR_S: u64 = 3600;
 const REFRESH_IDLE_MS: u64 = 30 * 24 * 3600 * 1000;
 /// Waiting authorizations, in all and per caller (an IPv6 caller by its
 /// /64).
-const MAX_PENDING: usize = 50;
+const MAX_PENDING: usize = 5000;
 const MAX_PENDING_PER_CALLER: usize = 5;
 /// Waiting authorizations of one client: registering is free, so the
 /// callers' cap alone does not hold.
@@ -360,6 +360,8 @@ pub(crate) struct Connectors {
     calls: Mutex<std::collections::HashMap<String, (u64, u32)>>,
     /// The kept grants could not be read: nothing is written over them.
     broken: bool,
+    /// A first use marked and not yet written.
+    dirty: std::sync::atomic::AtomicBool,
     write: tokio::sync::Mutex<()>,
 }
 
@@ -553,6 +555,7 @@ impl Connectors {
             codes: Mutex::new(Vec::new()),
             calls: Mutex::new(std::collections::HashMap::new()),
             broken,
+            dirty: std::sync::atomic::AtomicBool::new(false),
             write: tokio::sync::Mutex::new(()),
         })
     }
@@ -628,7 +631,7 @@ impl Connectors {
         let name: String = name
             .unwrap_or("assistant")
             .chars()
-            .filter(|c| !c.is_control())
+            .filter(|c| !c.is_control() && !invisible(*c))
             .take(60)
             .collect();
         let client = Client {
@@ -869,6 +872,10 @@ impl Connectors {
             return Err("days");
         }
         let person_since = self.people.since(&person).ok_or("person")?;
+        // A guest is bounded to its rooms; a grant is not: none of its own.
+        if self.people.get(&person).is_none_or(|p| p.is_guest()) {
+            return Err("person");
+        }
         let code = typed(code);
         let now = Instant::now();
         let grant = {
@@ -913,10 +920,15 @@ impl Connectors {
                 .iter()
                 .find(|c| c.id == grant.client_id)
                 .cloned();
-            if let Some(client) =
-                fresh.filter(|_| !book.clients.iter().any(|c| c.id == grant.client_id))
-            {
-                book.clients.push(client);
+            if !book.clients.iter().any(|c| c.id == grant.client_id) {
+                // Gone from memory meanwhile (many registrations): the
+                // waiting request names it, with its return address.
+                book.clients.push(fresh.unwrap_or_else(|| Client {
+                    id: grant.client_id.clone(),
+                    name: grant.client_name.clone(),
+                    redirect_uris: vec![grant.redirect_uri.clone()],
+                    created,
+                }));
             }
             p.granted = Some(grant.id.clone());
             grant
@@ -964,6 +976,79 @@ impl Connectors {
         );
     }
 
+    /// Who acts through a grant, in the journal: never what the client
+    /// calls itself alone.
+    fn actor(grant: &Grant) -> String {
+        moli_i18n::tr!(
+            "connecteur.acteur",
+            client = grant.client_name,
+            by = grant.by
+        )
+    }
+
+    /// The grants a demoted person no longer holds go (a guest holds none,
+    /// a member no `configurer`): they would come back with the role.
+    pub(crate) fn watch(self: &Arc<Self>) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let mut demoted = self.people.demotions();
+        let me = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                let person = match demoted.recv().await {
+                    Ok(person) => Some(person),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                };
+                let Some(me) = me.upgrade() else { return };
+                me.drop_demoted(person.as_deref()).await;
+            }
+        });
+    }
+
+    async fn drop_demoted(&self, person: Option<&str>) {
+        let gone: Vec<Grant> = {
+            let mut book = lock(&self.book);
+            let (gone, kept): (Vec<Grant>, Vec<Grant>) =
+                std::mem::take(&mut book.grants).into_iter().partition(|g| {
+                    person.is_none_or(|p| g.person.as_deref() == Some(p)) && !self.still_here(g)
+                });
+            book.grants = kept;
+            gone
+        };
+        if gone.is_empty() {
+            return;
+        }
+        self.save().await;
+        for grant in &gone {
+            tracing::warn!(grant = grant.id, "connector grant removed: role lessened");
+            self.journal(
+                Origin::Ui,
+                Some(Self::actor(grant)),
+                ConnectorEvent::PersonGone,
+                Some(grant),
+            );
+        }
+    }
+
+    /// A first use was marked: written once, so that a restart does not
+    /// journal it again.
+    pub(crate) async fn save_if_used(&self) {
+        if self.dirty.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.save().await;
+        }
+    }
+
+    pub(crate) fn suspended(&self) -> bool {
+        lock(&self.book).suspended
+    }
+
+    /// The kept grants could not be read (nothing comes back on).
+    pub(crate) fn broken(&self) -> bool {
+        self.broken
+    }
+
     /// A notice for the house.
     fn tell(&self, message: String) {
         self.hub.notice(moli_core::Notice {
@@ -983,9 +1068,13 @@ impl Connectors {
         let Some(person) = grant.person.as_deref() else {
             return false;
         };
+        // A guest holds none (bounded to its rooms, a grant is not); an
+        // owner no more loses `configurer` (people.rs tells of it, and the
+        // grant goes: see `drop_demoted`).
         self.people.since(person) == Some(grant.person_since)
-            && (grant.level != Level::Configurer
-                || self.people.get(person).is_some_and(|p| p.is_owner()))
+            && self.people.get(person).is_some_and(|p| {
+                !p.is_guest() && (grant.level != Level::Configurer || p.is_owner())
+            })
     }
 
     fn issue(grant: &mut Grant, now: u64) -> Tokens {
@@ -1040,13 +1129,16 @@ impl Connectors {
         if !pkce(verifier, &code.challenge) {
             return Err(oauth("invalid_grant", "code_verifier does not match"));
         }
-        if resource.is_some_and(|r| r != self.options.url) {
+        if resource.is_some_and(|r| !r.eq_ignore_ascii_case(&self.options.url)) {
             return Err(oauth("invalid_target", "resource is not this connector"));
         }
         let tokens = {
             let mut book = lock(&self.book);
             if book.suspended {
-                return Err(oauth("invalid_grant", "remote access is switched off"));
+                return Err(oauth(
+                    "temporarily_unavailable",
+                    "remote access is switched off",
+                ));
             }
             let now = now_ms();
             let grant = book
@@ -1070,7 +1162,10 @@ impl Connectors {
         let outcome = {
             let mut book = lock(&self.book);
             if book.suspended {
-                return Err(oauth("invalid_grant", "remote access is switched off"));
+                return Err(oauth(
+                    "temporarily_unavailable",
+                    "remote access is switched off",
+                ));
             }
             // Only the one just traded may come back (two requests at once);
             // an older one is a theft.
@@ -1082,8 +1177,13 @@ impl Connectors {
                     latest && now.saturating_sub(g.spent[at].at) <= REPLAY_GRACE_MS,
                 ))
             });
-            if let Some((_, true)) = replayed {
-                // Just traded: two requests at once, or a retry.
+            if let Some((at, true)) = replayed {
+                // Just traded: two requests at once, or a retry. Logged:
+                // a thief a little ahead of the client would look the same.
+                tracing::warn!(
+                    grant = book.grants[at].id,
+                    "connector: refresh token just traded came back"
+                );
                 return Err(oauth(
                     "invalid_grant",
                     "refresh token already used: use the newer one",
@@ -1133,12 +1233,7 @@ impl Connectors {
                 ?event,
                 "connector grant removed"
             );
-            self.journal(
-                Origin::Mcp,
-                Some(grant.client_name.clone()),
-                event,
-                Some(&grant),
-            );
+            self.journal(Origin::Mcp, Some(Self::actor(&grant)), event, Some(&grant));
             if event == ConnectorEvent::Replayed {
                 self.tell(moli_i18n::tr!(
                     "connecteur.avis.rejeu",
@@ -1170,21 +1265,16 @@ impl Connectors {
         }
         let first = grant.last_used.is_none();
         grant.last_used = Some(now);
-        let found = (
-            grant.id.clone(),
-            grant.level,
-            moli_i18n::tr!(
-                "connecteur.acteur",
-                client = grant.client_name,
-                by = grant.by
-            ),
-        );
+        let found = (grant.id.clone(), grant.level, Self::actor(grant));
         let first = first.then(|| grant.clone());
+        if first.is_some() {
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         drop(book);
         if let Some(grant) = first {
             self.journal(
                 Origin::Mcp,
-                Some(grant.client_name.clone()),
+                Some(Self::actor(&grant)),
                 ConnectorEvent::FirstUse,
                 Some(&grant),
             );
@@ -1260,6 +1350,22 @@ impl Connectors {
         };
         self.journal(Origin::Ui, Some(by.to_owned()), event, None);
     }
+}
+
+/// Characters that change how a text reads without showing (direction
+/// marks, zero widths): not in a client's name.
+fn invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+    )
 }
 
 #[cfg(test)]

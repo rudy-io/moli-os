@@ -63,6 +63,66 @@ impl Driver for Lamp {
     }
 }
 
+/// A device that says where it is: a phone (`phones`, the people's), or
+/// anything else that moves (a car).
+struct Tracker(&'static str);
+
+impl Driver for Tracker {
+    fn kind(&self) -> &'static str {
+        self.0
+    }
+
+    fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let id = ctx.device_id("t");
+            let point = |key: &str, kind: Kind| PointSpec {
+                key: key.into(),
+                label: key.into(),
+                kind,
+                access: Access {
+                    read: true,
+                    write: false,
+                },
+                unit: None,
+                semantic: Semantic::Other,
+            };
+            ctx.upsert_device(Device {
+                id: id.clone(),
+                instance: ctx.instance().clone(),
+                native_name: "t".into(),
+                manufacturer: None,
+                model: None,
+                description: None,
+                native_room: None,
+                members: Vec::new(),
+                points: vec![
+                    point(
+                        "battery",
+                        Kind::Numeric {
+                            min: None,
+                            max: None,
+                            step: None,
+                        },
+                    ),
+                    point(
+                        "latitude",
+                        Kind::Numeric {
+                            min: None,
+                            max: None,
+                            step: None,
+                        },
+                    ),
+                ],
+            });
+            ctx.set_state(&id, "battery", Value::Int(80));
+            ctx.set_state(&id, "latitude", Value::Float(42.698_765));
+            ctx.ready();
+            while ctx.next_command().await.is_some() {}
+            Ok(())
+        })
+    }
+}
+
 struct House {
     addr: String,
     hub: Hub,
@@ -101,8 +161,20 @@ async fn house(name: &str, connector: bool) -> House {
         Arc::new(Lamp),
         CancellationToken::new(),
     );
+    spawn_driver(
+        &hub,
+        InstanceId::from("telephones"),
+        Arc::new(Tracker("phones")),
+        CancellationToken::new(),
+    );
+    spawn_driver(
+        &hub,
+        InstanceId::from("voiture"),
+        Arc::new(Tracker("car")),
+        CancellationToken::new(),
+    );
     for _ in 0..200 {
-        if hub.stats().drivers_running == 2 {
+        if hub.stats().drivers_running == 4 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -762,9 +834,10 @@ async fn a_grant_is_revoked_and_the_remote_access_switched_off_from_the_dashboar
     )
     .await;
     assert_eq!(off.status, 200, "{}", off.body);
+    // 503, not 401: the assistant keeps its tokens for when it comes back.
     assert_eq!(
         mcp(addr, &writer, "tools/list", &json!({})).await.status,
-        401
+        503
     );
     let client = register(addr).await;
     let path = format!(
@@ -1051,6 +1124,31 @@ async fn grants_go_with_their_person_and_the_connector_sees_no_whereabouts() {
     assert!(!listed.body.contains("personnes:"), "{}", listed.body);
     let one = call("get_device", json!({ "device_id": "personnes:lamp" })).await;
     assert!(one.body.contains("unknown device"), "{}", one.body);
+    // Nor do the phones, by their driver, whatever their instance is called;
+    // nor where anything else is.
+    assert!(!listed.body.contains("telephones:"), "{}", listed.body);
+    assert!(listed.body.contains("voiture:t"), "{}", listed.body);
+    assert!(!listed.body.contains("latitude"), "{}", listed.body);
+    let phone = call("get_device", json!({ "device_id": "telephones:t" })).await;
+    assert!(phone.body.contains("unknown device"), "{}", phone.body);
+    let car = call("get_device", json!({ "device_id": "voiture:t" })).await;
+    assert!(car.body.contains("battery"), "{}", car.body);
+    assert!(!car.body.contains("latitude"), "{}", car.body);
+    for point in ["telephones:t/battery", "voiture:t/latitude"] {
+        let past = call("history", json!({ "point": point })).await;
+        assert!(!past.body.contains("42.69"), "{point}: {}", past.body);
+        assert!(
+            past.body.contains("isError\":true"),
+            "{point}: {}",
+            past.body
+        );
+    }
+    // A dry run would read any point for real.
+    assert!(
+        !tools(addr, &access)
+            .await
+            .contains(&"test_automation".to_owned())
+    );
 
     // The journal names the grant, not what the agent says.
     let order = call(
@@ -1065,6 +1163,41 @@ async fn grants_go_with_their_person_and_the_connector_sees_no_whereabouts() {
         .find(|e| matches!(e.action, moli_core::Action::Command { .. }))
         .unwrap_or_else(|| panic!("{journal:?}"));
     assert_eq!(command.actor.as_deref(), Some("Claude (connecteur de Lou)"));
+
+    // Max is made a guest: the grant goes (a guest is bounded to its
+    // rooms), and does not come back with the role.
+    let max = person_named(addr, Some(&sam), "Max", "member", "un parapluie vert").await;
+    let (max_access, _, _) = granted(addr, &max, "lire").await;
+    assert_eq!(
+        mcp(addr, &max_access, "tools/list", &json!({}))
+            .await
+            .status,
+        200
+    );
+    for role in ["guest", "member"] {
+        let changed = json_to(
+            addr,
+            "PUT",
+            "/api/people/max",
+            &json!({ "name": "Max", "role": role }),
+            &sam,
+        )
+        .await;
+        assert_eq!(changed.status, 200, "{}", changed.body);
+        assert_eq!(
+            mcp(addr, &max_access, "tools/list", &json!({}))
+                .await
+                .status,
+            401
+        );
+    }
+    let listed = http(addr, "GET", "/api/connectors", "text/plain", "", &sam).await;
+    assert_eq!(
+        listed.json()["grants"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        listed.body
+    );
 
     // Lou leaves: the grant goes; a new Lou does not get it back.
     let removed = http(addr, "DELETE", "/api/people/lou", "text/plain", "", &sam).await;

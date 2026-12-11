@@ -23,7 +23,7 @@ maisons, liaison sortante de la box) viendra ensuite ; il garde la box comme aut
    # max_days = 365            # accord le plus long qu'une personne peut donner
    # redirect_hosts = []       # autres hôtes de retour (claude.ai et chatgpt.com le sont toujours)
    # cameras = false           # camera_snapshot par le connecteur (l'image part chez le fournisseur)
-   # history_sql = false       # history_sql par le connecteur (tout l'historique, sans le filtre des pièces)
+   # history_sql = false       # history_sql par le connecteur (tout l'historique, positions comprises, sans aucun filtre)
    ```
 
    L'hôte de `url` est ajouté aux hôtes permis. `moli-os check-config` refuse une adresse qui
@@ -61,7 +61,9 @@ risque connu des parcours à code (RFC 8628 § 5.4). Les parades :
 
 - la carte dit depuis quand la page est ouverte et d'où, et rappelle de ne taper qu'un code vu
   soi-même sur son écran ;
-- toute la maison reçoit un avis à chaque accord, et chaque usage est au journal ;
+- toute la maison reçoit un avis à chaque accord ; la première utilisation et chaque geste
+  (commande, écriture) sont au journal, mais pas les lectures : un accord `lire` lit en silence,
+  d'où l'avis et la carte ;
 - l'accord est à la personne qui l'a donné, au plus de la portée demandée, borné dans le temps ;
   il se retire d'un geste, et couper l'accès distant les suspend tous.
 
@@ -74,13 +76,15 @@ risque ; elle viendra avec le mode relais.
   suivante ; son jeton de rafraîchissement ne vaut plus rien.
 - **Couper l'accès distant** : n'importe qui du foyer, d'où qu'il soit. Tous les accords sont
   suspendus, aucune autorisation nouvelle n'est possible (l'assistant est renvoyé chez lui avec
-  `access_denied`). **Rallumer** : une personne, avec le code de la maison, depuis le réseau de la
-  maison ou la machine elle-même (pas par le tunnel, un proxy ni un VPN) ; les accords encore
-  valables reprennent.
+  `access_denied`), et l'assistant reçoit `503` (pas `401`) : il garde ses jetons. **Rallumer** :
+  une personne, avec le code de la maison, depuis le réseau de la maison ou la machine elle-même
+  (pas par le tunnel, un proxy ni un VPN) ; les accords encore valables reprennent.
 - **Tout retirer** : pour une fuite.
 - Un accord expire seul ; une personne retirée de la maison emporte les siens, même si quelqu'un
-  est ajouté ensuite sous le même nom. Un propriétaire redevenu membre perd ses accords
-  `configurer`.
+  est ajouté ensuite sous le même nom. Une personne rétrogradée perd ceux que son nouveau rôle ne
+  permet pas, pour de bon (ils ne reviennent pas avec le rôle) : un propriétaire redevenu membre,
+  ses accords `configurer` ; une personne devenue invitée, tous (un invité est borné à ses pièces,
+  un accord ne l'est pas, et un invité n'en donne pas).
 
 ## Ce que fait la box (OAuth 2.1)
 
@@ -99,18 +103,25 @@ risque ; elle viendra avec le mode relais.
   ancien, ou plus tard, révoque l'accord entier (rejeu).
 - La box ne garde que l'**empreinte SHA-256** des jetons, dans ses propres secrets chiffrés, avec
   les accords et les clients enregistrés. Les autorisations en attente et les codes à usage unique
-  ne vivent qu'en mémoire (bornés : 50 en attente, 5 par appelant).
+  ne vivent qu'en mémoire (bornés : 5 000 en attente, 5 par appelant).
 - La portée effective est celle que la box a enregistrée pour l'accord, jamais celle que le client
   prétend. La route du connecteur est hors du préfixe `/mcp` : une clé d'administration n'y est
   jamais lue, et ni le réseau de la maison ni un cookie n'y ouvrent quoi que ce soit.
-- Le journal nomme l'accord (`Claude (connecteur de Sam)`), pas ce que l'agent déclare. Les
-  appareils `personnes:*` (où sont les gens) n'existent pas pour le connecteur.
+- Le journal nomme l'accord (`Claude (connecteur de Sam)`), pas ce que l'agent déclare ni ce que
+  le client dit s'appeler. Le nom d'un client perd ses caractères invisibles (sens d'écriture,
+  largeur nulle).
+- Où sont les gens ne sort pas : les appareils des pilotes `phones`, `people` et `presence` (comme
+  pour un invité) n'existent pas pour le connecteur, et les points `latitude`, `longitude`,
+  `accuracy` et `wifi` de tout appareil (une voiture) non plus. `test_automation` n'est pas offert
+  (un essai lit n'importe quel point pour de vrai) et `get_automation` ne rend pas les dernières
+  exécutions. `history_sql`, coupé par défaut, n'a pas ce filtre.
 - Budgets, par appelant et par fenêtre de 10 secondes : enregistrement et jetons 30, page
   d'autorisation 10, MCP 120, saisie de code 10 ; et 120 appels MCP par minute et par accord. Au
-  plus 50 autorisations en attente, 5 par adresse (une adresse IPv6 compte par son /64) et 5 par
-  client.
+  plus 5 000 autorisations en attente, 5 par adresse (une adresse IPv6 compte par son /64) et 5
+  par client.
 - Si les accords enregistrés deviennent illisibles, la box ne les écrase pas : l'accès distant
-  reste coupé et rien ne s'écrit tant qu'une personne n'a pas réparé.
+  reste coupé (la carte le dit, et rallumer est refusé) et rien ne s'écrit tant qu'une personne
+  n'a pas réparé.
 
 ## Journal et avis
 

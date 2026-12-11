@@ -95,6 +95,9 @@ pub(crate) async fn server_metadata(Extension(Remote(remote)): Extension<Remote>
 fn oauth_error(OAuthError(code, why): OAuthError) -> Response {
     let status = if code == "invalid_client" {
         StatusCode::UNAUTHORIZED
+    } else if code == "temporarily_unavailable" {
+        // Switched off: the client keeps its tokens for when it comes back.
+        StatusCode::SERVICE_UNAVAILABLE
     } else {
         StatusCode::BAD_REQUEST
     };
@@ -290,7 +293,19 @@ pub(crate) async fn mcp(
     let (Some(c), Some(services)) = (remote, services) else {
         return not_here();
     };
-    let Some((grant, level, actor)) = bearer(request.headers()).and_then(|t| c.verify(t)) else {
+    if c.suspended() {
+        // Not 401: the client would refresh, be refused, and drop the
+        // grant that comes back with the access.
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::RETRY_AFTER, "300")],
+            Json(json!({ "error": "temporarily_unavailable" })),
+        )
+            .into_response();
+    }
+    let verified = bearer(request.headers()).and_then(|t| c.verify(t));
+    c.save_if_used().await;
+    let Some((grant, level, actor)) = verified else {
         let challenge = format!(
             r#"Bearer error="invalid_token", resource_metadata="{}/.well-known/oauth-protected-resource{MCP_PATH}""#,
             c.issuer
@@ -381,6 +396,7 @@ pub(crate) async fn list(Extension(Remote(remote)): Extension<Remote>, caller: C
         "enabled": true,
         "url": c.options.url,
         "suspended": suspended,
+        "broken": c.broken(),
         "max_days": c.options.max_days,
         "grants": grants.iter().map(|g| view(g, &caller)).collect::<Vec<_>>(),
     }))
@@ -521,6 +537,10 @@ pub(crate) async fn suspend(
         };
         if let Err(e) = humans.verify(pin, &caller) {
             return code_refusal(&e);
+        }
+        if c.broken() {
+            // The grants could not be read: nothing would come back on.
+            return refused(StatusCode::CONFLICT, "connecteur.carnet_illisible");
         }
     }
     c.suspend(asked.suspended, &who(&caller)).await;

@@ -3,6 +3,7 @@
 //! Outputs are compact JSON meant to be read by a model: labels resolved,
 //! current values inlined, units attached, writability explicit.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use moli_core::{DeviceId, Origin, PointId, Value};
@@ -160,6 +161,9 @@ pub(crate) fn service(
             if !history_sql {
                 tools.disable_route("history_sql");
             }
+            // A dry run reads any point for real, a draft's too: where the
+            // people are would leave through it.
+            tools.disable_route("test_automation");
         }
     }
     if options.pantry.is_none() {
@@ -244,15 +248,59 @@ fn actor_of(request: &Extensions, declared: Option<String>) -> Option<String> {
         .map_or(declared, |a| Some(a.0.clone()))
 }
 
+/// Points that say where something is, on any device (a car, a tracker):
+/// the connector never reads them (as the house's assistant, house.rs).
+const PRIVATE_KEYS: [&str; 4] = ["latitude", "longitude", "accuracy", "wifi"];
+
+/// Whether `id` (a device, or a point `<device>/<key>`) belongs to one of
+/// `instances`, or is a private point.
+fn hidden_in(instances: &HashSet<String>, id: &str) -> bool {
+    let instance = id.split(':').next().unwrap_or(id);
+    instances.contains(instance)
+        || id
+            .rsplit_once('/')
+            .is_some_and(|(_, key)| PRIVATE_KEYS.contains(&key))
+}
+
 impl MoliMcp {
-    /// A device (or a point, `<device>/<key>`) the connector does not see:
-    /// the whereabouts of the people.
-    fn hidden(&self, id: &str) -> bool {
-        self.connector
-            && id
-                .strip_prefix(crate::whereabouts::INSTANCE)
-                .is_some_and(|rest| rest.starts_with(':'))
+    /// On the connector's route, the instances whose devices say where the
+    /// people are (their phones, their whereabouts, who is home: as for a
+    /// guest, people.rs); nothing elsewhere.
+    fn whereabouts(&self) -> Option<HashSet<String>> {
+        if !self.connector {
+            return None;
+        }
+        let mut instances: HashSet<String> = self
+            .hub
+            .snapshot()
+            .drivers
+            .iter()
+            .filter(|d| crate::people::WHEREABOUTS.contains(&d.kind))
+            .map(|d| d.instance.as_str().to_owned())
+            .collect();
+        instances.insert(crate::whereabouts::INSTANCE.to_owned());
+        Some(instances)
     }
+
+    /// A device or a point the connector does not see.
+    fn hidden(&self, id: &str) -> bool {
+        self.whereabouts()
+            .is_some_and(|instances| hidden_in(&instances, id))
+    }
+}
+
+/// A device's view without its private points (the connector's).
+fn without_private(mut view: Json) -> Json {
+    if let Some(points) = view["device"]["points"].as_array_mut() {
+        points.retain(|p| !p["key"].as_str().is_some_and(|k| PRIVATE_KEYS.contains(&k)));
+    }
+    if let Some(points) = view["points"].as_array_mut() {
+        points.retain(|p| !p["key"].as_str().is_some_and(|k| PRIVATE_KEYS.contains(&k)));
+    }
+    if let Some(state) = view["state"].as_object_mut() {
+        state.retain(|k, _| !PRIVATE_KEYS.contains(&k.as_str()));
+    }
+    view
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -639,12 +687,17 @@ impl MoliMcp {
     ) -> Result<CallToolResult, McpError> {
         let room = args.room;
         let search = args.search.map(|s| s.to_lowercase());
+        let hide = self.whereabouts();
         let devices: Vec<Json> = self
             .hub
             .snapshot()
             .devices
             .iter()
-            .filter(|d| !self.hidden(d.device.id.as_str()))
+            .filter(|d| {
+                !hide
+                    .as_ref()
+                    .is_some_and(|h| hidden_in(h, d.device.id.as_str()))
+            })
             .filter(|d| {
                 room.as_ref()
                     .is_none_or(|r| room_of(d).is_some_and(|dr| same_room(dr, r)))
@@ -663,6 +716,13 @@ impl MoliMcp {
                 })
             })
             .map(compact)
+            .map(|d| {
+                if hide.is_some() {
+                    without_private(d)
+                } else {
+                    d
+                }
+            })
             .collect();
         ok(&json!({ "count": devices.len(), "devices": devices }))
     }
@@ -679,7 +739,14 @@ impl MoliMcp {
             return Ok(fail("unknown device"));
         }
         match self.hub.device(&DeviceId::from(args.device_id)) {
-            Some(view) => ok(&serde_json::to_value(view).unwrap_or_default()),
+            Some(view) => {
+                let view = serde_json::to_value(view).unwrap_or_default();
+                ok(&if self.connector {
+                    without_private(view)
+                } else {
+                    view
+                })
+            }
             None => Ok(fail("unknown device")),
         }
     }
@@ -777,6 +844,9 @@ impl MoliMcp {
         if self.demo {
             return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
         }
+        if self.hidden(&args.device_id) {
+            return Ok(fail("unknown device"));
+        }
         let device = DeviceId::from(args.device_id);
         let patch = LabelPatch {
             name: args.name,
@@ -801,11 +871,12 @@ impl MoliMcp {
         let guard = &snapshot.guard;
         let mut rooms: Vec<(String, Vec<Json>)> = Vec::new();
         let mut unassigned = Vec::new();
-        for view in snapshot
-            .devices
-            .iter()
-            .filter(|v| !self.hidden(v.device.id.as_str()))
-        {
+        let hide = self.whereabouts();
+        for view in snapshot.devices.iter().filter(|v| {
+            !hide
+                .as_ref()
+                .is_some_and(|h| hidden_in(h, v.device.id.as_str()))
+        }) {
             // What the guard does with an agent's order to it: its every room
             // counts (label, native, a group's members), and protected devices.
             let id = &view.device.id;
@@ -922,6 +993,7 @@ impl MoliMcp {
         request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         let actor = actor_of(&request, args.actor.clone());
+        let hide = self.whereabouts();
         if self.demo {
             return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
         }
@@ -937,6 +1009,11 @@ impl MoliMcp {
             .devices
             .iter()
             .filter(|v| room_of(v).is_some_and(|r| same_room(r, &args.from)))
+            .filter(|v| {
+                !hide
+                    .as_ref()
+                    .is_some_and(|h| hidden_in(h, v.device.id.as_str()))
+            })
             .map(|v| v.device.id.clone())
             .collect();
         if devices.is_empty() {
@@ -1150,11 +1227,13 @@ impl MoliMcp {
             return Ok(fail("automations are not running"));
         };
         match autos.get(&args.id) {
+            // Its runs read the house step by step (who is home): not
+            // through the connector.
             Some(a) => ok(&json!({
                 "fingerprint": a.fingerprint(),
                 "automation": a,
                 "check": autos.check(&a.graph),
-                "runs": autos.runs(Some(&a.id), 5),
+                "runs": if self.connector { json!([]) } else { json!(autos.runs(Some(&a.id), 5)) },
             })),
             None => Ok(fail("unknown automation")),
         }
