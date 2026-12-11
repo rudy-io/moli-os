@@ -2419,6 +2419,7 @@ dependencies = [
  "moli-voltalis",
  "moli-weather",
  "moli-z2m",
+ "moli-zendure",
  "moli-zigbee",
  "moli-zwave",
  "rusqlite",
@@ -2924,6 +2925,21 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "moli-zendure"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "http",
+ "moli-core",
+ "moli-net",
+ "moli-runtime",
+ "serde",
+ "serde_json",
+ "tokio",
  "tracing",
 ]
 
