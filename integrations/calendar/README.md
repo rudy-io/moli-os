@@ -74,4 +74,27 @@ au bout duquel il y revient quand personne n'y touche (réglages de l'écran, «
 repos »). Pour un écran que personne ne règle à la main, l'adresse suffit :
 `http://<maison>:8790/?accueil=calendrier&retour=5#/calendrier`.
 
+**Le calendrier de la maison** (#375) : un calendrier déclaré avec `managed = true` (un seul)
+est écrit par Moli. Une personne (code de la maison) y **ajoute** un événement à la journée
+(nom, premier et dernier jour, et **jour calme** ou non) et en **retire** un, depuis la carte ; tant qu'il est vide, son
+fichier peut manquer. Bornes : 80 caractères pour le nom, un an au plus, finir aujourd'hui ou
+plus tard et commencer dans les douze mois, 200 événements. « Jour calme » est noté dans
+l'événement (`X-MOLI-QUIET:TRUE`, ignoré des autres agendas) : ses jours comptent dans
+`quiet_day` comme ceux d'un calendrier `quiet`, sans que tout le calendrier le soit (des congés
+oui, une visite non). Chaque changement est journalisé
+(réglage `calendar.<instance>.<id>`).
+Ses événements apparaissent aussi sur la page « Calendrier », comme ceux des autres calendriers
+déclarés. Il porte les jours qui changent la vie de la maison (congés, invités, jours calmes) ;
+un rendez-vous ou un anniversaire va plutôt dans la page Famille (`famille.json`), qui ne compte
+pas pour `quiet_day`. La carte le rappelle en une phrase.
+
+```toml
+[[driver.options.calendar]]
+id = "maison"
+name = "Maison"
+file = "calendars/maison.ics"
+quiet = false     # le calendrier entier ne fait pas de jours calmes ; chaque événement le peut
+managed = true
+```
+
 Fixture : un extrait du calendrier scolaire de la zone A tel que publié (données publiques ; les `UID` en `@example.com`).
