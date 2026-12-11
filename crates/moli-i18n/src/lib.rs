@@ -20,19 +20,31 @@ pub const FALLBACK: &str = "fr";
 
 type Words = HashMap<String, String>;
 
-fn catalogues() -> &'static HashMap<&'static str, Words> {
-    static ALL: OnceLock<HashMap<&'static str, Words>> = OnceLock::new();
-    ALL.get_or_init(|| {
-        let mut all: HashMap<&'static str, Words> = HashMap::new();
-        for (lang, json) in CATALOGUES {
+/// One language's words, parsed the first time they are asked for: a house
+/// that speaks French never holds the English catalogue in memory.
+fn words(language: &str) -> Option<&'static Words> {
+    static PARSED: OnceLock<HashMap<&'static str, OnceLock<Words>>> = OnceLock::new();
+    let parsed = PARSED.get_or_init(|| {
+        CATALOGUES
+            .iter()
+            .map(|(lang, _)| (*lang, OnceLock::new()))
+            .collect()
+    });
+    let (lang, slot) = parsed.get_key_value(language)?;
+    Some(slot.get_or_init(|| {
+        let mut all = Words::new();
+        for (l, json) in CATALOGUES {
             // A catalogue that does not parse is a build mistake: its words
             // fall back, and the check script names the file.
-            if let Ok(words) = serde_json::from_str::<Words>(json) {
-                all.entry(lang).or_default().extend(words);
+            if l == lang
+                && let Ok(words) = serde_json::from_str::<Words>(json)
+            {
+                all.extend(words);
             }
         }
+        all.shrink_to_fit();
         all
-    })
+    }))
 }
 
 fn current() -> &'static RwLock<String> {
@@ -43,8 +55,9 @@ fn current() -> &'static RwLock<String> {
 /// The languages Moli speaks (those with a catalogue).
 #[must_use]
 pub fn languages() -> Vec<&'static str> {
-    let mut list: Vec<&'static str> = catalogues().keys().copied().collect();
+    let mut list: Vec<&'static str> = CATALOGUES.iter().map(|(lang, _)| *lang).collect();
     list.sort_unstable();
+    list.dedup();
     list
 }
 
@@ -52,7 +65,7 @@ pub fn languages() -> Vec<&'static str> {
 /// house keeps speaking the one it had.
 pub fn set_language(language: &str) -> bool {
     let language = language.trim().to_ascii_lowercase();
-    if !catalogues().contains_key(language.as_str()) {
+    if !CATALOGUES.iter().any(|(lang, _)| *lang == language) {
         return false;
     }
     *current()
@@ -80,10 +93,9 @@ pub fn tr(key: &str) -> String {
 /// between `key_one` and `key_other` when they exist.
 #[must_use]
 pub fn trf(key: &str, args: &[(&str, &dyn Display)]) -> String {
-    let all = catalogues();
     let language = language();
-    let in_language = |k: &str| all.get(language.as_str()).and_then(|w| w.get(k));
-    let in_fallback = |k: &str| all.get(FALLBACK).and_then(|w| w.get(k));
+    let in_language = |k: &str| words(&language).and_then(|w| w.get(k));
+    let in_fallback = |k: &str| words(FALLBACK).and_then(|w| w.get(k));
     let found = pick(&language, key, args, &in_language)
         .or_else(|| pick(FALLBACK, key, args, &in_fallback));
     found.map_or_else(|| key.to_owned(), |template| render(template, args))

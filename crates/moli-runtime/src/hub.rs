@@ -1916,6 +1916,28 @@ impl Hub {
         Some(name)
     }
 
+    /// Lets go of what is only kept for a moment: published media past their
+    /// few minutes, camera images past their freshness. Without it, the last
+    /// announcements and one image per camera stayed in memory for good.
+    pub fn forget_stale_media(&self) {
+        self.0
+            .published
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, (at, _)| at.elapsed() < PUBLISHED_TTL);
+        self.0
+            .images
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, slot| match slot.try_lock() {
+                Ok(last) => last
+                    .as_ref()
+                    .is_some_and(|(at, _)| at.elapsed() < IMAGE_FRESH),
+                // Someone is fetching an image right now: theirs to keep.
+                Err(_) => true,
+            });
+    }
+
     /// A media published a few minutes ago, by its name.
     #[must_use]
     pub fn published_media(&self, name: &str) -> Option<crate::media::Image> {

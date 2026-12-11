@@ -25,6 +25,7 @@ mod secrets;
 mod state_cache;
 mod stats;
 pub mod supervisor;
+pub mod tail;
 pub mod voice;
 pub mod voice_visual;
 
