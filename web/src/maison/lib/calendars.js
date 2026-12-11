@@ -31,19 +31,49 @@ export function entries(data) {
   return out.sort((a, b) => a.first.localeCompare(b.first) || a.last.localeCompare(b.last) || a.name.localeCompare(b.name));
 }
 
-/** The lines grouped by the month they start in: `[{ key: 'AAAA-MM', items }]`. */
-export function byMonth(items) {
+/** The lines grouped by the month they start in: `[{ key: 'AAAA-MM', items }]`.
+ *  With `today` and `until`, every month between them is there, even one
+ *  with no event (its weekends are still quiet days). */
+export function byMonth(items, today, until) {
   const months = [];
+  if (today && until) {
+    const end = until.slice(0, 7);
+    for (let key = today.slice(0, 7); key <= end; key = nextMonth(key)) months.push({ key, items: [] });
+  }
   for (const item of items) {
     const key = item.first.slice(0, 7);
-    let month = months.at(-1);
-    if (!month || month.key !== key) {
+    let month = months.find((m) => m.key === key);
+    if (!month) {
       month = { key, items: [] };
       months.push(month);
+      months.sort((a, b) => a.key.localeCompare(b.key));
     }
     month.items.push(item);
   }
   return months;
+}
+
+function nextMonth(key) {
+  const [y, m] = key.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
+/** The weekend days of month `key` (`AAAA-MM`) from `today` to `until`, as
+ *  runs of day numbers: « 5-6, 12-13, 19-20, 26-27 » ; « 1, 7-8 … » when the
+ *  month starts on a Sunday. Empty when none is left. */
+export function weekends(key, today, until) {
+  const runs = [];
+  const [y, m] = key.split('-').map(Number);
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  for (let d = 1; d <= days; d += 1) {
+    const text = `${key}-${String(d).padStart(2, '0')}`;
+    const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    if ((weekday !== 0 && weekday !== 6) || text < today || (until && text > until)) continue;
+    const run = runs.at(-1);
+    if (run && run.at(-1) === d - 1) run.push(d);
+    else runs.push([d]);
+  }
+  return runs.map((run) => (run.length > 1 ? `${run[0]}-${run.at(-1)}` : `${run[0]}`)).join(', ');
 }
 
 /** « décembre 2026 », in the dashboard's language. */

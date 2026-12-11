@@ -78,21 +78,8 @@ impl Calendar {
         quiet: bool,
     ) -> Result<String, Refused> {
         let (index, _) = self.managed_index()?;
-        let name = name.trim();
-        if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control)
-        {
-            return Err(refused("nom_invalide"));
-        }
-        let (tz, today) = self.today();
-        let horizon = today
-            .checked_add(Span::new().months(MONTHS))
-            .unwrap_or(today);
-        if last < first || (last - first).get_days() >= MAX_DAYS {
-            return Err(refused("jours_invalides"));
-        }
-        if last < today || first >= horizon {
-            return Err(refused("hors_horizon"));
-        }
+        let name = self.checked(name, first, last)?;
+        let (tz, _) = self.today();
         let _writing = self.writing.lock().await;
         let path = &self.files[index];
         let mut events = own_events(path, &tz).await?;
@@ -102,7 +89,7 @@ impl Calendar {
         let uid = new_uid();
         events.push(Own {
             uid: uid.clone(),
-            name: name.to_owned(),
+            name,
             first,
             last,
             quiet,
@@ -110,6 +97,61 @@ impl Calendar {
         events.sort_by(|a, b| (a.first, a.last, &a.name).cmp(&(b.first, b.last, &b.name)));
         write(path, &calendar_text(&events)).await?;
         Ok(uid)
+    }
+
+    /// Changes an event of the house's calendar, found by its `UID`: its
+    /// name, days and whether they are quiet, within the same bounds as
+    /// [`Calendar::add`].
+    ///
+    /// # Errors
+    /// No house calendar, no such event, the bounds of [`Calendar::add`], or
+    /// the file not written.
+    pub async fn update(
+        &self,
+        uid: &str,
+        name: &str,
+        first: Date,
+        last: Date,
+        quiet: bool,
+    ) -> Result<(), Refused> {
+        let (index, _) = self.managed_index()?;
+        let name = self.checked(name, first, last)?;
+        let (tz, _) = self.today();
+        let _writing = self.writing.lock().await;
+        let path = &self.files[index];
+        let mut events = own_events(path, &tz).await?;
+        let Some(event) = events.iter_mut().find(|e| e.uid == uid) else {
+            return Err(refused("evenement_inconnu"));
+        };
+        *event = Own {
+            uid: uid.to_owned(),
+            name,
+            first,
+            last,
+            quiet,
+        };
+        events.sort_by(|a, b| (a.first, a.last, &a.name).cmp(&(b.first, b.last, &b.name)));
+        write(path, &calendar_text(&events)).await
+    }
+
+    /// The bounds of an event of the house's calendar; its name, trimmed.
+    fn checked(&self, name: &str, first: Date, last: Date) -> Result<String, Refused> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control)
+        {
+            return Err(refused("nom_invalide"));
+        }
+        let (_, today) = self.today();
+        let horizon = today
+            .checked_add(Span::new().months(MONTHS))
+            .unwrap_or(today);
+        if last < first || (last - first).get_days() >= MAX_DAYS {
+            return Err(refused("jours_invalides"));
+        }
+        if last < today || first >= horizon {
+            return Err(refused("hors_horizon"));
+        }
+        Ok(name.to_owned())
     }
 
     /// Removes an event of the house's calendar by its `UID`; returns its
@@ -368,6 +410,26 @@ mod tests {
         );
         // The school calendar names no event to remove.
         assert!(ahead.calendars[1].events.iter().all(|e| e.uid.is_none()));
+        // Changed: no longer quiet, one more day; the bounds hold.
+        cal.update(&uid, "Congés ; été, \\", soon(3), soon(8), false)
+            .await
+            .unwrap();
+        let changed = cal.upcoming().await;
+        let event = changed.calendars[0]
+            .events
+            .iter()
+            .find(|e| e.uid.as_deref() == Some(uid.as_str()))
+            .unwrap();
+        assert_eq!(
+            (event.last.as_str(), event.quiet),
+            (soon(8).to_string().as_str(), false)
+        );
+        assert!(cal.update(&uid, "", soon(3), soon(8), false).await.is_err());
+        assert!(
+            cal.update("inconnu", "x", soon(3), soon(8), false)
+                .await
+                .is_err()
+        );
         assert_eq!(cal.remove(&uid).await.unwrap(), "Congés ; été, \\");
         assert_eq!(cal.upcoming().await.calendars[0].events.len(), 1);
         assert!(cal.remove(&uid).await.is_err(), "already gone");

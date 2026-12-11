@@ -274,6 +274,51 @@ pub(crate) async fn add(
     }
 }
 
+/// `PUT /api/calendars/{instance}/events/{uid}`: a person changes an event
+/// of the house's own calendar: name, days, quiet or not (a person only,
+/// journaled).
+pub(crate) async fn update(
+    State(hub): State<Hub>,
+    Extension(Calendars(drivers)): Extension<Calendars>,
+    caller: Caller,
+    Path((instance, uid)): Path<(String, String)>,
+    Json(body): Json<NewEvent>,
+) -> Response {
+    let Some(calendar) = driver(&drivers, &instance) else {
+        return not_found();
+    };
+    let (Some(first), Some(last)) = (
+        moli_calendar::edit::day_of(&body.first),
+        moli_calendar::edit::day_of(&body.last),
+    ) else {
+        return error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &moli_i18n::tr!("pilotes.calendar.jours_invalides"),
+        );
+    };
+    let id = calendar.managed().map(|c| c.id.clone()).unwrap_or_default();
+    match calendar
+        .update(&uid, &body.name, first, last, body.quiet)
+        .await
+    {
+        Ok(()) => {
+            journal(
+                &hub,
+                &caller,
+                &instance,
+                &id,
+                format!(
+                    "~ {} ({first} → {last}){}",
+                    body.name.trim(),
+                    if body.quiet { " · quiet" } else { "" }
+                ),
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(why) => error(StatusCode::UNPROCESSABLE_ENTITY, &why.0),
+    }
+}
+
 /// `DELETE /api/calendars/{instance}/events/{uid}`: a person removes an
 /// event of the house's own calendar (a person only, journaled).
 pub(crate) async fn remove(

@@ -4084,6 +4084,17 @@ async fn a_person_adds_and_removes_the_houses_events() {
     .await;
     assert_eq!(status, 422);
     let path = format!("/api/calendars/cal/events/{uid}");
+    let calm = json!({ "name": "Congés", "first": tomorrow, "last": tomorrow, "quiet": true });
+    let (status, _) = request_with(&house.addr, "PUT", &path, Some(&calm), "").await;
+    assert_eq!(status, 403);
+    let (status, body) = request_with(&house.addr, "PUT", &path, Some(&calm), &house.pin).await;
+    assert_eq!(status, 204, "{body}");
+    let (_, body) = request_with(&house.addr, "GET", "/api/calendars", None, &house.pin).await;
+    let ahead: Json = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        ahead["calendars"][0]["events"][0]["quiet"], true,
+        "now a quiet day"
+    );
     let (status, _) = request_with(&house.addr, "DELETE", &path, None, "").await;
     assert_eq!(status, 403);
     let (status, _) = request_with(&house.addr, "DELETE", &path, None, &house.pin).await;

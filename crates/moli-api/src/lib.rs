@@ -254,7 +254,10 @@ fn calendar_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router
         )
         .route(
             "/api/calendars/{instance}/events/{uid}",
-            human_only(axum::routing::delete(calendars::remove), humans),
+            human_only(
+                axum::routing::delete(calendars::remove).put(calendars::update),
+                humans,
+            ),
         )
         .route(
             "/api/calendars/{instance}/{id}",
