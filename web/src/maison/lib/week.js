@@ -1,6 +1,6 @@
 // A thermostat's week at a glance: seven days of bands across 24 h, one colour per
 // setpoint. Pure arithmetic over `schedule.js`, no Svelte, no DOM.
-import { DAYS, parseDay, formatDay, moveStep, GRID } from './schedule.js';
+import { DAYS, parseDay, formatDay, moveStep, minutesOf, hhmm, GRID } from './schedule.js';
 
 export const MINUTES_IN_DAY = 24 * 60;
 
@@ -35,6 +35,49 @@ export function dragBoundary(spec, steps, index, minute) {
   const next = steps[index + 1]?.min ?? MINUTES_IN_DAY;
   if (index <= 0 || minute <= prev || minute >= next) return steps;
   return moveStep(spec, steps, index, minute);
+}
+
+/** Where « + » puts a new slot: the middle of the day's longest stretch, on
+ *  the grid, strictly inside it — where the room's day editor puts one.
+ *  null when no stretch of the day can take one. */
+export function addSpot(slots) {
+  const mins = (Array.isArray(slots) ? slots : []).map((s) => minutesOf(s?.time) ?? 0);
+  let best = { len: -1, at: 0 };
+  mins.forEach((m, i) => {
+    const end = mins[i + 1] ?? MINUTES_IN_DAY;
+    const mid = Math.round((m + end) / 2 / GRID) * GRID;
+    if (mid > m && mid < end && end - m > best.len) best = { len: end - m, at: mid };
+  });
+  return best.len < 0 ? null : best.at;
+}
+
+/** A slot added to a day type, in time's place: the day stays sorted, so its
+ *  bands and its boundaries read it in order however the slots were added. */
+export function insertSlot(slots, slot) {
+  const list = Array.isArray(slots) ? slots : [];
+  const at = minutesOf(slot?.time) ?? 0;
+  const out = [...list];
+  let i = 0;
+  while (i < out.length && (minutesOf(out[i]?.time) ?? 0) <= at) i += 1;
+  out.splice(i, 0, slot);
+  return out;
+}
+
+/** A day type's boundary dragged: the slot at `index` (never the first, at
+ *  00:00) takes `minute` on the grid, kept one grid away from its neighbours
+ *  (midnight and the end of the day included). The slots back as they are when
+ *  the move cannot happen: on the first slot, on an unreadable minute, or when
+ *  the neighbours are too close to fit. */
+export function dragSlot(slots, index, minute) {
+  const list = Array.isArray(slots) ? slots : [];
+  const target = Number(minute);
+  if (!(index >= 1) || index >= list.length || !Number.isFinite(target)) return list;
+  const mins = list.map((s) => minutesOf(s?.time) ?? 0);
+  const prev = mins[index - 1];
+  const next = index + 1 < list.length ? mins[index + 1] : MINUTES_IN_DAY;
+  if (next - prev <= 2 * GRID) return list;
+  const at = Math.min(next - GRID, Math.max(prev + GRID, Math.round(target / GRID) * GRID));
+  return at === mins[index] ? list : list.map((s, i) => (i === index ? { ...s, time: hhmm(at) } : s));
 }
 
 /** Today's day name and minute, in the browser's clock (the house's, at home). */
