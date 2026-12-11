@@ -645,6 +645,7 @@
   "systeme.tablette.epingler": "Pin Moli",
   "systeme.tablette.sortir": "Leave Moli for upkeep",
   "systeme.calendrier.nom_evenement": "Event name (time off, guests…)",
+  "systeme.calendrier.maison_role": "“{nom}” holds the days that change the house’s life: time off, guests, quiet days. Automations read it. An appointment or a birthday belongs on the Family page instead.",
   "systeme.calendrier.du": "from",
   "systeme.calendrier.au": "to",
   "systeme.calendrier.ajouter": "Add to « {nom} »",

@@ -645,6 +645,7 @@
   "systeme.tablette.epingler": "Épingler Moli",
   "systeme.tablette.sortir": "Sortir de Moli pour l'entretien",
   "systeme.calendrier.nom_evenement": "Nom de l'événement (congés, invités…)",
+  "systeme.calendrier.maison_role": "« {nom} » porte les jours qui changent la vie de la maison : congés, invités, jours calmes. Les automatismes le lisent. Un rendez-vous ou un anniversaire va plutôt dans la page Famille.",
   "systeme.calendrier.du": "du",
   "systeme.calendrier.au": "au",
   "systeme.calendrier.ajouter": "Ajouter à « {nom} »",

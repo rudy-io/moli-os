@@ -130,6 +130,9 @@
       </div>
     </div>
 
+    {#if own}
+      <p class="muted role">{t('systeme.calendrier.maison_role', { nom: own.name })}</p>
+    {/if}
     {#if person && own}
       <form class="add" onsubmit={add}>
         <input bind:value={name} maxlength="80" required placeholder={t('systeme.calendrier.nom_evenement')} aria-label={t('systeme.calendrier.nom_evenement')} />
@@ -423,6 +426,11 @@
   .name {
     flex: 1;
     min-width: 8em;
+  }
+
+  .role {
+    margin: 0;
+    font-size: 13px;
   }
 
   .add {

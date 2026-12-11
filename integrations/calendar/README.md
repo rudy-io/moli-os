@@ -83,6 +83,10 @@ l'événement (`X-MOLI-QUIET:TRUE`, ignoré des autres agendas) : ses jours comp
 `quiet_day` comme ceux d'un calendrier `quiet`, sans que tout le calendrier le soit (des congés
 oui, une visite non). Chaque changement est journalisé
 (réglage `calendar.<instance>.<id>`).
+Ses événements apparaissent aussi sur la page « Calendrier », comme ceux des autres calendriers
+déclarés. Il porte les jours qui changent la vie de la maison (congés, invités, jours calmes) ;
+un rendez-vous ou un anniversaire va plutôt dans la page Famille (`famille.json`), qui ne compte
+pas pour `quiet_day`. La carte le rappelle en une phrase.
 
 ```toml
 [[driver.options.calendar]]

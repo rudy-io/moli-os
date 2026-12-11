@@ -4019,6 +4019,25 @@ async fn a_person_adds_and_removes_the_houses_events() {
     let ahead: Json = serde_json::from_str(&body).unwrap();
     assert_eq!(ahead["calendars"][0]["managed"], true);
     assert_eq!(ahead["calendars"][0]["events"][0]["uid"], json!(uid));
+    // The calendar page shows it too, like any declared calendar.
+    let (status, body) = request_with(
+        &house.addr,
+        "GET",
+        &format!("/api/agenda?from={today}&days=3"),
+        None,
+        &house.pin,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let agenda: Json = serde_json::from_str(&body).unwrap();
+    assert!(
+        agenda["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "Congés" && e["calendar"] == "maison"),
+        "{body}"
+    );
     let journal = house.hub.journal(10);
     assert!(
         journal.iter().any(|e| matches!(&e.action,
