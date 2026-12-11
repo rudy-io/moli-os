@@ -253,7 +253,18 @@ impl Changes {
                     (id.clone(), false)
                 }
                 _ => {
-                    let id = format!("{}-{now}", origin_name(origin));
+                    // Unique even for two sessions opened in the same millisecond.
+                    let base = format!("{}-{now}", origin_name(origin));
+                    let taken = |id: &str| {
+                        state.sessions.values().any(|(s, _)| s == id)
+                            || state.list.iter().any(|c| c.session.as_deref() == Some(id))
+                    };
+                    let mut id = base.clone();
+                    let mut n = 1;
+                    while taken(&id) {
+                        id = format!("{base}-{n}");
+                        n += 1;
+                    }
                     state.sessions.insert(key, (id.clone(), now));
                     state
                         .sessions
