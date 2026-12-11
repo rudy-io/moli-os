@@ -3511,8 +3511,9 @@ async fn airzone_fresh_code_attempts_share_the_session_lockout() {
 
 // ---- garde-fous du MCP (D103 à D105) ----------------------------------------------
 
-/// The 11 tools that only read, and the 3 that write.
-const MCP_READS: [&str; 11] = [
+/// The tools that only read (scope `lire`), and those that write, without
+/// the pantry's (absent from a house without `[pantry]`).
+const MCP_READS: [&str; 13] = [
     "system_status",
     "list_devices",
     "get_device",
@@ -3524,10 +3525,14 @@ const MCP_READS: [&str; 11] = [
     "get_automation",
     "test_automation",
     "history_sql",
+    "list_rooms",
+    "list_ambiances",
 ];
-const MCP_WRITES: [&str; 5] = [
+const MCP_WRITES: [&str; 7] = [
     "send_command",
+    "apply_ambiance",
     "set_label",
+    "rename_room",
     "save_automation_draft",
     "approve_automation",
     "decide_request",
@@ -3917,4 +3922,207 @@ async fn a_brick_is_switched_by_a_person_for_the_whole_house() {
         assert_eq!(status, 422, "{id} {change}");
     }
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// A lamp (on/off only) and a dimmer, the dimmer's room protected: the
+/// address and the hub.
+async fn house_with_a_protected_room() -> (String, Hub) {
+    let hub = Hub::new(HubOptions {
+        guard: moli_runtime::guard::GuardPolicy {
+            protected_rooms: vec!["Chambre".into()],
+            ..moli_runtime::guard::GuardPolicy::default()
+        },
+        ..HubOptions::default()
+    })
+    .unwrap();
+    for (instance, driver) in [
+        ("fake", Arc::new(Lamp) as Arc<dyn Driver>),
+        ("dim", Arc::new(Dimmer)),
+    ] {
+        spawn_driver(
+            &hub,
+            InstanceId::from(instance),
+            driver,
+            CancellationToken::new(),
+        );
+    }
+    for _ in 0..200 {
+        if hub.device(&"dim:dimmer".into()).is_some() && hub.device(&"fake:lamp".into()).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let room = |room: &str| moli_runtime::LabelPatch {
+        name: None,
+        room: Some(room.into()),
+    };
+    let ui = moli_core::Origin::Ui;
+    hub.set_label(&"fake:lamp".into(), room("Salon"), ui, None)
+        .await
+        .unwrap();
+    hub.set_label(&"dim:dimmer".into(), room("Chambre"), ui, None)
+        .await
+        .unwrap();
+    let addr = serve(&hub, &moli_api::Options::default()).await;
+    (addr, hub)
+}
+
+/// `tools/call` on `/mcp`: the tool's JSON answer and whether it is an error.
+async fn mcp_call(addr: &str, name: &str, arguments: Json) -> (Json, bool) {
+    let call = rpc(
+        1,
+        "tools/call",
+        &json!({ "name": name, "arguments": arguments }),
+    );
+    let (status, body) = request(addr, "POST", "/mcp", Some(&call)).await;
+    assert_eq!(status, 200, "{body}");
+    let body: Json = serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    let result = &body["result"];
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    let answer = serde_json::from_str(text).unwrap_or_else(|_| json!(text));
+    (answer, result["isError"] == json!(true))
+}
+
+/// The rooms, with the ones the guard protects: an agent knows beforehand
+/// where a person will have to approve.
+#[tokio::test]
+async fn mcp_lists_the_rooms_and_which_are_protected() {
+    let (addr, _hub) = house_with_a_protected_room().await;
+    let (answer, error) = mcp_call(&addr, "list_rooms", json!({})).await;
+    assert!(!error, "{answer}");
+    let rooms = answer["rooms"].as_array().unwrap();
+    let room = |name: &str| rooms.iter().find(|r| r["name"] == name).cloned().unwrap();
+    assert_eq!(room("Chambre")["protected"], json!(true), "{answer}");
+    assert_eq!(room("Salon")["protected"], json!(false), "{answer}");
+    assert_eq!(room("Salon")["devices"][0]["id"], json!("fake:lamp"));
+    assert_eq!(room("Chambre")["devices"][0]["id"], json!("dim:dimmer"));
+    assert_eq!(room("Chambre")["devices"][0]["protected"], json!(true));
+    assert_eq!(room("Salon")["devices"][0]["protected"], json!(false));
+}
+
+/// An ambiance by room: the lamps of an open room take it, a protected
+/// room's wait for a person, a plain switch is skipped.
+#[tokio::test]
+async fn mcp_applies_an_ambiance_under_the_guard() {
+    let (addr, hub) = house_with_a_protected_room().await;
+    let (answer, error) = mcp_call(&addr, "list_ambiances", json!({})).await;
+    assert!(!error, "{answer}");
+    assert!(
+        answer["ambiances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == "lecture"),
+        "{answer}"
+    );
+
+    let (answer, error) = mcp_call(
+        &addr,
+        "apply_ambiance",
+        json!({ "room": "chambre", "ambiance": "lecture", "actor": "test-agent" }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["held"][0]["device"], json!("dim:dimmer"), "{answer}");
+    assert_eq!(
+        answer["status"],
+        json!("awaiting_human_approval"),
+        "{answer}"
+    );
+    assert_eq!(
+        hub.state(&"dim:dimmer/on".into()).map(|s| s.value),
+        Some(Value::Bool(false))
+    );
+
+    // A room with no lamp (a plain switch is none): said so.
+    let (answer, error) = mcp_call(
+        &addr,
+        "apply_ambiance",
+        json!({ "room": "Salon", "ambiance": "lecture" }),
+    )
+    .await;
+    assert!(error, "{answer}");
+    assert!(answer.to_string().contains("no light"), "{answer}");
+    // Named, a plain switch is skipped.
+    let (answer, error) = mcp_call(
+        &addr,
+        "apply_ambiance",
+        json!({ "lights": ["fake:lamp"], "ambiance": "lecture" }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["skipped"], json!(["fake:lamp"]), "{answer}");
+
+    // The dimmer in an open room takes it.
+    hub.set_label(
+        &"dim:dimmer".into(),
+        moli_runtime::LabelPatch {
+            name: None,
+            room: Some("Bureau".into()),
+        },
+        moli_core::Origin::Ui,
+        None,
+    )
+    .await
+    .unwrap();
+    let (answer, error) = mcp_call(
+        &addr,
+        "apply_ambiance",
+        json!({ "lights": ["dim:dimmer"], "ambiance": "lecture" }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["done"], json!(["dim:dimmer"]), "{answer}");
+    assert_eq!(
+        hub.state(&"dim:dimmer/on".into()).map(|s| s.value),
+        Some(Value::Bool(true))
+    );
+
+    for wrong in [
+        json!({ "ambiance": "lecture" }),
+        json!({ "room": "Bureau", "lights": ["dim:dimmer"], "ambiance": "lecture" }),
+        json!({ "room": "Bureau" }),
+        json!({ "room": "Bureau", "ambiance": "nulle-part" }),
+        json!({ "room": "Grenier", "ambiance": "lecture" }),
+    ] {
+        let (answer, error) = mcp_call(&addr, "apply_ambiance", wrong.clone()).await;
+        assert!(error, "{wrong}: {answer}");
+    }
+}
+
+/// Renaming a room moves each of its devices as `set_label` would: never
+/// out of a protected room.
+#[tokio::test]
+async fn mcp_renames_a_room_but_never_takes_a_device_out_of_a_protected_one() {
+    let (addr, hub) = house_with_a_protected_room().await;
+    let room = |id: &str| hub.device(&id.into()).unwrap().label.room;
+
+    let (answer, error) = mcp_call(
+        &addr,
+        "rename_room",
+        json!({ "from": "salon", "to": "Séjour", "actor": "test-agent" }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["moved"], json!(["fake:lamp"]), "{answer}");
+    assert_eq!(room("fake:lamp").as_deref(), Some("Séjour"));
+
+    let (answer, error) = mcp_call(
+        &addr,
+        "rename_room",
+        json!({ "from": "Chambre", "to": "Bureau" }),
+    )
+    .await;
+    // Nothing moved: an error, so the agent never says it is done.
+    assert!(error, "{answer}");
+    assert!(answer.to_string().contains("dim:dimmer"), "{answer}");
+    assert_eq!(room("dim:dimmer").as_deref(), Some("Chambre"));
+
+    for wrong in [
+        json!({ "from": "Grenier", "to": "Bureau" }),
+        json!({ "from": "Séjour", "to": "  " }),
+    ] {
+        let (answer, error) = mcp_call(&addr, "rename_room", wrong.clone()).await;
+        assert!(error, "{wrong}: {answer}");
+    }
 }

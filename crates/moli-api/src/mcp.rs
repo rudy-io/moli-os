@@ -10,6 +10,7 @@ use moli_history::History;
 use moli_pantry::{
     AgentReceipt, BasketStatus, Deviation, Offer, Pantry, PantryError, Product, Purchase, Reading,
 };
+use moli_runtime::guard::same_room;
 use moli_runtime::{CommandError, DeviceView, Hub, LabelPatch};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -22,22 +23,62 @@ use serde_json::{Value as Json, json};
 
 use crate::caller::Caller;
 
-/// The tools that change something; the others only read.
-const WRITES: [&str; 13] = [
-    "send_command",
-    "set_label",
-    "save_automation_draft",
-    "approve_automation",
-    "decide_request",
-    "pantry_add_item",
-    "pantry_remove_item",
-    "pantry_save_product",
-    "pantry_record_prices",
-    "pantry_propose_basket",
-    "pantry_choose_option",
-    "pantry_set_basket_status",
-    "pantry_record_purchases",
+/// What a tool may do, from the least to the most: the scopes an agent is
+/// given (`docs/superpowers/specs/2026-12-11-connecteur-distant-design.md`
+/// § 4.5). They nest: `Control` includes `Read`, `Configure` both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Scope {
+    /// Reads only: nothing in the house changes.
+    Read,
+    /// Orders to devices and everyday gestures, under the guard.
+    Control,
+    /// Names, rooms, drafts: what the house is, never what protects it.
+    Configure,
+    /// What only a person, or a key created on the machine, may do: never
+    /// given to an agent from outside.
+    HomeOnly,
+}
+
+/// Every tool and its scope. A tool missing here fails a test: a new tool
+/// is placed on purpose, never by default.
+const SCOPES: [(&str, Scope); 30] = [
+    ("system_status", Scope::Read),
+    ("list_devices", Scope::Read),
+    ("get_device", Scope::Read),
+    ("camera_snapshot", Scope::Read),
+    ("get_journal", Scope::Read),
+    ("history", Scope::Read),
+    ("energy", Scope::Read),
+    ("list_automations", Scope::Read),
+    ("get_automation", Scope::Read),
+    ("test_automation", Scope::Read),
+    ("history_sql", Scope::Read),
+    ("list_rooms", Scope::Read),
+    ("list_ambiances", Scope::Read),
+    ("pantry_overview", Scope::Read),
+    ("pantry_purchases", Scope::Read),
+    ("send_command", Scope::Control),
+    ("apply_ambiance", Scope::Control),
+    ("pantry_add_item", Scope::Control),
+    ("pantry_remove_item", Scope::Control),
+    ("pantry_record_prices", Scope::Control),
+    ("pantry_propose_basket", Scope::Control),
+    ("pantry_choose_option", Scope::Control),
+    ("pantry_set_basket_status", Scope::Control),
+    ("pantry_record_purchases", Scope::Control),
+    ("set_label", Scope::Configure),
+    ("rename_room", Scope::Configure),
+    ("save_automation_draft", Scope::Configure),
+    ("pantry_save_product", Scope::Configure),
+    ("approve_automation", Scope::HomeOnly),
+    ("decide_request", Scope::HomeOnly),
 ];
+
+/// The scope of a tool, `None` for a name that is no tool.
+#[must_use]
+pub fn scope_of(tool: &str) -> Option<Scope> {
+    SCOPES.iter().find(|(name, _)| *name == tool).map(|t| t.1)
+}
 
 /// The pantry's tools (« Le Cellier »): absent from a house without
 /// `[pantry]`.
@@ -83,8 +124,10 @@ pub(crate) fn service(
         tools.disable_route(name.clone());
     }
     if route == Route::ReadOnly {
-        for name in WRITES {
-            tools.disable_route(name);
+        for (name, scope) in SCOPES {
+            if scope != Scope::Read {
+                tools.disable_route(name);
+            }
         }
     }
     if options.pantry.is_none() {
@@ -233,7 +276,7 @@ struct SqlArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct ListDevicesArgs {
-    /// Only devices in this room (case-insensitive).
+    /// Only devices in this room (case and accents ignored).
     #[serde(default)]
     room: Option<String>,
     /// Only devices whose name, model or id contains this text (case-insensitive).
@@ -449,6 +492,39 @@ struct PeriodArgs {
     to: Option<u64>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AmbianceArgs {
+    /// The lights, by device id (a group stands for its members)...
+    #[serde(default)]
+    lights: Option<Vec<String>>,
+    /// ...or a room: every light in it (case and accents ignored). Not both.
+    #[serde(default)]
+    room: Option<String>,
+    /// An ambiance id (list_ambiances)...
+    #[serde(default)]
+    ambiance: Option<String>,
+    /// ...or one colour, `#rrggbb`, for every colour lamp...
+    #[serde(default)]
+    color: Option<String>,
+    /// ...or one white, in kelvins (1500 to 10000), for every lamp that has whites.
+    #[serde(default)]
+    white: Option<u32>,
+    /// Who is acting (your agent name). Recorded in the journal.
+    #[serde(default)]
+    actor: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RenameRoomArgs {
+    /// The room as it is named now (case and accents ignored).
+    from: String,
+    /// Its new name.
+    to: String,
+    /// Who is acting (your agent name). Recorded in the journal.
+    #[serde(default)]
+    actor: Option<String>,
+}
+
 #[tool_router]
 impl MoliMcp {
     #[tool(
@@ -482,7 +558,7 @@ impl MoliMcp {
         &self,
         Parameters(args): Parameters<ListDevicesArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let room = args.room.map(|r| r.to_lowercase());
+        let room = args.room;
         let search = args.search.map(|s| s.to_lowercase());
         let devices: Vec<Json> = self
             .hub
@@ -491,7 +567,7 @@ impl MoliMcp {
             .iter()
             .filter(|d| {
                 room.as_ref()
-                    .is_none_or(|r| room_of(d).is_some_and(|dr| dr.to_lowercase() == *r))
+                    .is_none_or(|r| room_of(d).is_some_and(|dr| same_room(dr, r)))
             })
             .filter(|d| {
                 search.as_ref().is_none_or(|s| {
@@ -621,6 +697,176 @@ impl MoliMcp {
             Ok(label) => ok(&json!({ "ok": true, "device": device, "label": label })),
             Err(e) => Ok(fail(&e.to_string())),
         }
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "The rooms of the house (a device's room: its label's, else the one its system gives), each with its devices, whether the room is protected (every order an agent gives there waits for a person) or keeps quiet hours of its own. Each device says `protected` when an agent's orders to it wait for a person whatever its room says (another room of its own, a group member, a protected device). Devices in no room are listed apart."
+    )]
+    async fn list_rooms(&self) -> Result<CallToolResult, McpError> {
+        let snapshot = self.hub.snapshot();
+        let guard = &snapshot.guard;
+        let mut rooms: Vec<(String, Vec<Json>)> = Vec::new();
+        let mut unassigned = Vec::new();
+        for view in &snapshot.devices {
+            // What the guard does with an agent's order to it: its every room
+            // counts (label, native, a group's members), and protected devices.
+            let id = &view.device.id;
+            let held =
+                self.hub.protected_room(id).is_some() || self.hub.protected_device(id).is_some();
+            let device = json!({
+                "id": id,
+                "name": view.label.name.as_deref().unwrap_or(&view.device.native_name),
+                "protected": held,
+            });
+            let Some(room) = room_of(view) else {
+                unassigned.push(device);
+                continue;
+            };
+            match rooms.iter_mut().find(|(name, _)| same_room(name, room)) {
+                Some((_, devices)) => devices.push(device),
+                None => rooms.push((room.to_owned(), vec![device])),
+            }
+        }
+        rooms.sort_by_key(|(name, _)| name.to_lowercase());
+        let quiet: &[String] = guard.quiet_hours.as_ref().map_or(&[], |q| &q.rooms);
+        let rooms: Vec<Json> = rooms
+            .into_iter()
+            .map(|(name, devices)| {
+                let held = devices.iter().any(|d| d["protected"] == json!(true));
+                json!({
+                    "protected": guard.protected_rooms.iter().any(|p| same_room(p, &name)),
+                    "some_devices_protected": held,
+                    "quiet_hours": quiet.iter().any(|q| same_room(q, &name)),
+                    "name": name,
+                    "devices": devices,
+                })
+            })
+            .collect();
+        ok(&json!({
+            "rooms": rooms,
+            "unassigned": unassigned,
+            "unassigned_protected": guard.protect_unassigned,
+        }))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "The ambiances apply_ambiance knows: id, name in the house's language, colours, white and brightness."
+    )]
+    async fn list_ambiances(&self) -> Result<CallToolResult, McpError> {
+        ok(&json!({ "ambiances": moli_ambiance::AMBIANCES }))
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Put lights in a look in one gesture: an ambiance (list_ambiances), one colour or one white, for some lights or for every light of a room. Each order goes through the guard: in a protected room or in quiet hours the lamp waits for a person (`held`); a plain switch is skipped. Do not retry held lamps; tell the user."
+    )]
+    async fn apply_ambiance(
+        &self,
+        Parameters(args): Parameters<AmbianceArgs>,
+        request: Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        let look =
+            match crate::rest::look(args.ambiance.as_deref(), args.color.as_deref(), args.white) {
+                Ok(look) => look,
+                Err((_, message)) => return Ok(fail(message)),
+            };
+        let lights: Vec<DeviceId> = match (args.lights, args.room) {
+            (Some(lights), None) => lights.into_iter().map(DeviceId::from).collect(),
+            (None, Some(room)) => self
+                .hub
+                .snapshot()
+                .devices
+                .iter()
+                .filter(|v| room_of(v).is_some_and(|r| same_room(r, &room)))
+                // The lights only: a room's sockets and sensors are no lamps.
+                .filter(|v| moli_ambiance::Lamp::of(v).is_some())
+                .map(|v| v.device.id.clone())
+                .collect(),
+            _ => return Ok(fail("give `lights` or `room`, not both")),
+        };
+        if lights.is_empty() {
+            return Ok(fail(
+                "no light in that room (list_rooms; a socket is no light)",
+            ));
+        }
+        let max = crate::rest::MAX_AMBIANCE_LIGHTS;
+        if lights.is_empty() || lights.len() > max {
+            return Ok(fail(&format!("between 1 and {max} lights")));
+        }
+        let asker = caller_of(&request).map(Caller::asker);
+        let report = moli_ambiance::apply(
+            &self.hub,
+            look,
+            &lights,
+            Origin::Mcp,
+            args.actor,
+            asker.as_deref(),
+        )
+        .await;
+        let mut answer = serde_json::to_value(&report).unwrap_or_default();
+        if !report.held.is_empty() {
+            answer["status"] = json!("awaiting_human_approval");
+            answer["message"] = json!(
+                "Some lamps were not changed: a human must approve each held one from the Moli OS dashboard (it expires in 10 minutes). Do not retry; tell the user."
+            );
+        }
+        ok(&answer)
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Rename a room: every device in it gets the new room, as set_label would do one by one. A device in a protected room (or in quiet hours of its own, or in no room when such devices are protected) is not moved: an agent never takes a device out of the guard; those are listed in `refused`."
+    )]
+    async fn rename_room(
+        &self,
+        Parameters(args): Parameters<RenameRoomArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if self.demo {
+            return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
+        }
+        let to = args.to.trim();
+        if to.is_empty() {
+            return Ok(fail(
+                "`to`: the new name (use set_label to take a device out of its room)",
+            ));
+        }
+        let devices: Vec<DeviceId> = self
+            .hub
+            .snapshot()
+            .devices
+            .iter()
+            .filter(|v| room_of(v).is_some_and(|r| same_room(r, &args.from)))
+            .map(|v| v.device.id.clone())
+            .collect();
+        if devices.is_empty() {
+            return Ok(fail(&format!("no device in room {:?}", args.from)));
+        }
+        let mut moved = Vec::new();
+        let mut refused = Vec::new();
+        for device in devices {
+            let patch = LabelPatch {
+                name: None,
+                room: Some(to.to_owned()),
+            };
+            match self
+                .hub
+                .set_label(&device, patch, Origin::Mcp, args.actor.clone())
+                .await
+            {
+                Ok(_) => moved.push(device),
+                Err(e) => refused.push(json!({ "device": device, "reason": e.to_string() })),
+            }
+        }
+        let answer = json!({ "room": to, "moved": moved, "refused": refused });
+        if moved.is_empty() {
+            // Nothing changed: never let an agent tell the user it is done.
+            return Ok(fail(&format!(
+                "nothing moved, a person must move these devices from the dashboard: {answer}"
+            )));
+        }
+        ok(&answer)
     }
 
     #[tool(
@@ -1381,6 +1627,37 @@ fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{SCOPES, Scope};
+
+    /// Every tool has a scope, placed on purpose; no scope names a tool
+    /// that does not exist; a tool reads only exactly when its scope says
+    /// so (what the client shows, and what `/mcp/readonly` keeps).
+    #[test]
+    fn every_tool_has_its_scope_and_says_whether_it_reads_only() {
+        let tools = super::MoliMcp::tool_router().list_all();
+        for tool in &tools {
+            let scope = super::scope_of(&tool.name)
+                .unwrap_or_else(|| panic!("{} has no scope in SCOPES", tool.name));
+            let read_only = tool
+                .annotations
+                .as_ref()
+                .and_then(|a| a.read_only_hint)
+                .unwrap_or(false);
+            assert_eq!(read_only, scope == Scope::Read, "{}", tool.name);
+        }
+        for (name, _) in SCOPES {
+            assert!(
+                tools.iter().any(|t| t.name == name),
+                "{name} is in SCOPES but is no tool"
+            );
+            assert_eq!(
+                SCOPES.iter().filter(|(n, _)| *n == name).count(),
+                1,
+                "{name} twice"
+            );
+        }
+    }
+
     #[test]
     fn a_device_reads_as_device_id_or_device() {
         for args in [

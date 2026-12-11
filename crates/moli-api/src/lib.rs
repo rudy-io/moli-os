@@ -75,6 +75,7 @@ const BODY: usize = 256 * 1024;
 /// Recorded speech, a Home Assistant export.
 const BIG_BODY: usize = 4 * 1024 * 1024;
 pub use mcp::tool_names as mcp_tool_names;
+pub use mcp::{Scope as McpScope, scope_of as mcp_scope_of};
 pub use session::UiPin;
 
 /// The household's people (`data/people.json`, their sessions), shared by
