@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { home, hub, value, isOn } from '../lib/home.svelte.js';
-  import { energy, useEnergy, euros, kwh, power, liveLook } from '../lib/energy-live.svelte.js';
+  import { energy, useEnergy, euros, kwh, power, watts, liveLook } from '../lib/energy-live.svelte.js';
   import { todayByHour } from '../lib/energy-advice.js';
   import { weatherOf } from '../lib/icons.js';
   import { SKINS } from '../plan/skins.js';
@@ -82,6 +82,18 @@
   const live = $derived(s?.live ? (point(s.live.point) ?? s.live.value) : null);
   const look = $derived(liveLook(live, s?.live?.warn));
   const ratio = $derived(s?.live?.max && typeof live === 'number' ? Math.min(1, Math.max(0, live / s.live.max)) : 0);
+  // Who draws now: the measured circuits and appliances, the four biggest.
+  const draws = $derived(
+    (s?.meters ?? [])
+      .filter((m) => (m.role === 'circuit' || m.role === 'appliance') && !m.estimated && m.power)
+      .map((m) => {
+        const v = point(m.power);
+        return { id: m.id, name: m.name, w: typeof v === 'number' ? v : (m.power_w ?? 0) };
+      })
+      .filter((m) => m.w > 1)
+      .sort((a, b) => b.w - a.w)
+      .slice(0, 4),
+  );
   const byHour = $derived(todayByHour(series, clock.getTime()) ?? []);
   const top = $derived(Math.max(0.1, ...byHour.filter((v) => v != null)));
 
@@ -143,6 +155,17 @@
       <span class="muted">{look.word}</span>
     {:else}
       <strong class="big num">—</strong>
+    {/if}
+    {#if draws.length}
+      <ul class="draws">
+        {#each draws as d (d.id)}
+          <li>
+            <span>{d.name}</span>
+            <b class="num">{watts(d.w)}</b>
+            <i style:width="{Math.min(100, (d.w / Math.max(draws[0].w, 1)) * 100)}%"></i>
+          </li>
+        {/each}
+      </ul>
     {/if}
     <div class="today">
       <div>
@@ -266,7 +289,7 @@
   }
 
   .power {
-    grid-row: 2 / 4;
+    grid-row: 2;
     grid-column: 2;
     display: flex;
     flex-direction: column;
@@ -302,6 +325,32 @@
     border-radius: inherit;
     background: var(--warm);
     transition: width 600ms var(--ease);
+  }
+  .draws {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .draws li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+    font-size: 16px;
+  }
+  .draws span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink-2);
+  }
+  .draws i {
+    grid-column: 1 / -1;
+    height: 5px;
+    border-radius: 99px;
+    background: var(--warm-soft);
   }
   .today {
     display: flex;
@@ -344,7 +393,10 @@
     font-size: 12px;
   }
 
+  /* Under both, room left on the right for the « Ask Moli » button. */
   footer {
+    grid-column: 1 / -1;
+    padding-right: 220px;
     display: flex;
     align-items: center;
     gap: 20px;
@@ -407,6 +459,9 @@
     .power {
       grid-row: auto;
       grid-column: auto;
+    }
+    footer {
+      padding-right: 0;
     }
   }
 </style>
