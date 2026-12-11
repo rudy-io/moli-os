@@ -327,10 +327,11 @@ tableau de bord (comme un brouillon d'automatisme, comme une fiche du Cellier `p
 
 - `list_rooms` (`lire`) : les pièces, leurs appareils, et lesquelles sont protégées.
 - `set_label` (existant) et `rename_room` (`configurer`) : nommer, ranger, renommer.
-- Règle nouvelle, prouvée par un test : **un connecteur ne fait jamais sortir un appareil d'une
-  pièce protégée**, ni en le déplaçant ni en renommant la pièce. Aujourd'hui la garde lit la pièce
-  de l'étiquette **et** celle du système d'origine ; un appareil sans pièce d'origine, rangé à la
-  main dans une pièce protégée, en sortirait par un simple `set_label`. Entrer dans une pièce
+- Règle déjà tenue par la garde, à garder prouvée pour le connecteur : **un agent ne fait jamais
+  sortir un appareil d'une pièce protégée** (ni d'une pièce sous heures calmes propres, ni de
+  « sans pièce » avec `protect_unassigned`) ; il ne renomme pas non plus un appareil déjà nommé
+  (`label_verdict` et `room_change_needs_human` dans `moli-runtime`). `rename_room` passe par
+  la même étiquette, appareil par appareil, donc par la même règle. Entrer dans une pièce
   protégée reste permis (cela protège davantage).
 - Le plan dessiné (`PUT /api/plan`, `humain`) reste au tableau de bord.
 
@@ -410,7 +411,7 @@ joindre.
 | Hameçonnage de l'accord | code tapé dans la maison, hôte de retour affiché tel quel, code de la maison | test : demande expirée, code faux, essais limités |
 | Injection de prompt dans l'assistant | portée, garde, retenue pour une personne, débits | tests existants de la garde + portée par outil |
 | Client malveillant (DCR, CIMD) | adresses de retour fermées par défaut, CIMD vers Internet public seulement | test : adresse privée refusée, hôte non listé refusé |
-| Sortie d'une pièce protégée par une étiquette | refus pour le connecteur | test dédié (C1) |
+| Sortie d'une pièce protégée par une étiquette | refus déjà tenu par la garde pour tout agent | test de `rename_room` (C1) |
 | Accord oublié | expiration, liste visible, départ d'une personne | test d'expiration et de retrait |
 
 Mises à jour du modèle de sécurité, avec les PR concernées : I4 (portée par outil, route du
@@ -426,7 +427,7 @@ comme avant.
 
 | Étape | Contenu | Dépend de | Où |
 |---|---|---|---|
-| C1 | Portées sur le MCP local : table outil → portée (un outil sans portée fait échouer un test), `readOnlyHint` et `destructiveHint` partout, `/mcp/readonly` = `lire`. Outils `list_rooms`, `rename_room`, `list_people`, `list_ambiances`, `apply_ambiance`, `list_catalogue`, `check_profile`, `get_settings`, `set_setting`, propositions (personnes, profils, appareils). Règle des pièces protégées. Utile dès maintenant à la maison. | rien | `moli-os` |
+| C1 | Portées sur le MCP local : table outil → portée (un outil sans portée fait échouer un test), `readOnlyHint` et `destructiveHint` partout, `/mcp/readonly` = `lire`. Outils `list_rooms`, `rename_room`, `list_people`, `list_ambiances`, `apply_ambiance`, `list_catalogue`, `check_profile`, `get_settings`, `set_setting`, propositions (personnes, profils, appareils). Utile dès maintenant à la maison. | rien | `moli-os` |
 | C2 | Accords de connecteur : stockage (empreintes seulement), page Réglages › Connecteurs, saisie du code, écran d'accord avec code de la maison, expiration, révocation, avis aux propriétaires ; le bouton « couper l'accès distant » les suspend. | étape 3 de #136 (sessions par appareil, bouton) | `moli-os` |
 | C3 | Mode direct : serveur d'autorisation dans la box (métadonnées, DCR, CIMD, PKCE `S256`, `resource`, `iss`, rafraîchissement tournant), route `/connector/mcp`, lignes de `routes.txt`. Essai réel avec Claude et ChatGPT derrière un tunnel déclaré. | étape 4 de #136 (entrée `tunnel`, vérificateur JWKS, authentification récente) | `moli-os` |
 | C4 | Événements du connecteur au journal d'authentification ; batterie d'attaque : jeton expiré, rejoué, mauvaise `aud`, accord révoqué, PKCE absent, adresse de retour non listée, portée élargie, CIMD vers une adresse privée. | étape 5 de #136 | `moli-os` |
