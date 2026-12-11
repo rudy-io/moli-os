@@ -212,5 +212,9 @@
   "serveur.famille.trop": "Trop d’éléments d’un coup",
   "serveur.famille.zone": "Une zone de vacances scolaires : A, B ou C",
   "serveur.famille.pas_assez": "Pas assez d’étoiles pour cette récompense",
-  "serveur.famille.photo": "Une photo JPEG, PNG ou WebP"
+  "serveur.famille.photo": "Une photo JPEG, PNG ou WebP",
+  "serveur.accueil.sans_fichier": "Cette maison n'a pas de fichier home.json.",
+  "serveur.accueil.illisible": "home.json ne se lit pas : corrigez-le d'abord.",
+  "serveur.accueil.carte_inconnue": "Cette carte n'existe pas sur l'Accueil.",
+  "serveur.accueil.non_ecrit": "home.json n'a pas pu être enregistré."
 }
