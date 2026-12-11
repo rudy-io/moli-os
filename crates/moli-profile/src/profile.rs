@@ -362,8 +362,8 @@ pub fn parse_every(s: &str) -> Option<Duration> {
     let n: u64 = n.parse().ok()?;
     let secs = match unit {
         "s" => n,
-        "m" => n * 60,
-        "h" => n * 3600,
+        "m" => n.checked_mul(60)?,
+        "h" => n.checked_mul(3600)?,
         _ => return None,
     };
     (5..=86_400)
@@ -2327,6 +2327,9 @@ kind = \"numeric\"
         assert_eq!(parse_every("5m"), Some(Duration::from_secs(300)));
         assert_eq!(parse_every("1h"), Some(Duration::from_secs(3600)));
         assert_eq!(parse_every("2s"), None);
+        // Too large to count: refused, not wrapped around.
+        assert_eq!(parse_every("307445734561825861m"), None);
+        assert_eq!(parse_every("18446744073709551615h"), None);
         assert_eq!(parse_every("2d"), None);
     }
 }

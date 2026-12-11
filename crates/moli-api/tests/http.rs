@@ -4144,7 +4144,7 @@ async fn mcp_lists_the_people_without_their_whereabouts_nor_their_logins() {
     };
     let addr = serve(&hub, &options).await;
     let pin = pin_session(&addr, "482915").await;
-    let sam = json!({ "name": "Sam", "role": "member", "emails": ["sam@example.com"] });
+    let sam = json!({ "name": "Sam", "role": "member", "emails": ["s.martin@example.com"] });
     let (status, body) = request_with(&addr, "POST", "/api/people", Some(&sam), &pin).await;
     assert_eq!(status, 201, "{body}");
     let (answer, error) = mcp_call(&addr, "list_people", json!({})).await;
@@ -4152,8 +4152,25 @@ async fn mcp_lists_the_people_without_their_whereabouts_nor_their_logins() {
     let people = answer["people"].as_array().unwrap();
     let sam = people.iter().find(|p| p["name"] == "Sam").unwrap();
     assert_eq!(sam["role"], json!("member"), "{answer}");
+    // An owner of `[server.access]` is first named after their e-mail: not
+    // that name, nor an id drawn from it.
+    let jean =
+        json!({ "name": "Jean.dupont", "role": "member", "emails": ["jean.dupont@example.com"] });
+    let (status, body) = request_with(&addr, "POST", "/api/people", Some(&jean), &pin).await;
+    assert_eq!(status, 201, "{body}");
+    let (answer, _) = mcp_call(&addr, "list_people", json!({})).await;
     let text = answer.to_string();
-    for private in ["example.com", "emails", "macs", "zones", "password"] {
+    assert_eq!(answer["people"].as_array().unwrap().len(), 2, "{answer}");
+    for private in [
+        "example.com",
+        "emails",
+        "macs",
+        "zones",
+        "password",
+        "jean",
+        "Jean",
+        "\"id\"",
+    ] {
         assert!(!text.contains(private), "{private}: {text}");
     }
     let _ = std::fs::remove_dir_all(dir);
@@ -4208,5 +4225,6 @@ name = \"Essai\"
         json!({ "profile": "x".repeat(70_000) }),
     )
     .await;
-    assert!(error, "{answer}");
+    assert!(!error, "{answer}");
+    assert_eq!(answer["ok"], json!(false), "{answer}");
 }

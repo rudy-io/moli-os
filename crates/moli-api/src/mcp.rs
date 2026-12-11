@@ -891,19 +891,32 @@ impl MoliMcp {
         description = "The people of the house: id, name and role (owner, member, guest). Nothing of where they are nor of how they sign in."
     )]
     async fn list_people(&self) -> Result<CallToolResult, McpError> {
+        let now = moli_core::now_ms();
         let people: Vec<Json> = self
             .people
             .book()
             .people
             .iter()
-            .map(|p| json!({ "id": p.id, "name": p.name, "role": p.role }))
+            // A guest whose stay is over is no longer of the house.
+            .filter(|p| p.expires.is_none_or(|e| e > now))
+            .map(|p| {
+                // Neither the id nor a name drawn from an e-mail (an owner of
+                // `[server.access]` is first named after it): nothing of how
+                // a person signs in.
+                let from_email = p.emails.iter().any(|e| {
+                    let local: String =
+                        e.split('@').next().unwrap_or("").chars().take(30).collect();
+                    !local.is_empty() && p.name.to_lowercase() == local.to_lowercase()
+                });
+                json!({ "name": (!from_email).then_some(&p.name), "role": p.role })
+            })
             .collect();
         ok(&json!({ "people": people }))
     }
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "The declarative device profiles shipped with Moli OS (integrations/<id>/profile.toml): id, name, maker and model, the models a device found on the home network is recognized by, and its points (writable or not). A device of the catalogue is added by a person from the dashboard."
+        description = "The declarative device profiles shipped with Moli OS (integrations/<id>/profile.toml): id, name, maker and model, the models a device found on the home network is recognized by, and its points (writable or not). Rust drivers (Zigbee, Hue, Sonos...) are not listed. A profile that recognizes devices is added by a person from the dashboard when one is found; the others are set in moli.toml by a person."
     )]
     async fn list_catalogue(&self) -> Result<CallToolResult, McpError> {
         let profiles: Vec<Json> = moli_profile::BUILTIN
@@ -930,7 +943,9 @@ impl MoliMcp {
         Parameters(args): Parameters<ProfileArgs>,
     ) -> Result<CallToolResult, McpError> {
         if args.profile.len() > MAX_PROFILE {
-            return Ok(fail(&format!("a profile is at most {MAX_PROFILE} bytes")));
+            return ok(
+                &json!({ "ok": false, "error": format!("a profile is at most {MAX_PROFILE} bytes") }),
+            );
         }
         match moli_profile::Profile::parse(&args.profile)
             .and_then(|p| p.compile(moli_profile::Source::File))
