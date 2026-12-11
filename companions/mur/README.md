@@ -98,3 +98,13 @@ tablettes Android :
    de la pièce voit quelqu'un.
 7. **La voix** au mur (micro et haut-parleur sur le Pi, l'assistant reste sur le serveur),
    plus tard.
+
+## Photos de famille (tableau de bord)
+
+`moli-mur-photos` garde sur le Raspberry une copie des photos d'un service photos Moli (celui
+d'une télé) et la sert à la page sur `127.0.0.1:8797` ; le tableau de bord (`#/tableau`) les
+affiche comme la veille de la télé. L'écran a sa propre clé (créée sur place, elle n'en sort
+pas) : `sudo moli-mur-photos --cle` donne sa partie publique, à ajouter aux clés du service.
+Le certificat du service est épinglé au premier contact (`--certificat` pour le refaire).
+Réglages : `PHOTOS_URL`, `PHOTOS_PORT`. Chromium est autorisé à lire la machine locale depuis
+la page de Moli (règle `LocalNetworkAccessAllowedForUrls`).

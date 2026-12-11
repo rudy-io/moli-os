@@ -40,3 +40,8 @@ WAKE_SENSOR=''
 # La sonnette (un appareil de Moli, par exemple 'reolink:XXXX') : affichée en grand et
 # écran réveillé quand on sonne ou que quelqu'un est devant la porte.
 DOORBELL=''
+
+# Photos de famille du tableau de bord : un service photos Moli (celui d'une télé) où cet
+# écran est appairé ; `moli-mur-photos --cle` donne la clé publique à y ajouter.
+PHOTOS_URL=''
+PHOTOS_PORT=8797

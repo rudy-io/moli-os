@@ -28,6 +28,14 @@ if [ -n "${DOORBELL:-}" ]; then
   [ "$base" != "$url" ] && hash="#${url#*#}"
   case "$base" in *\?*) url="$base&sonnette=$DOORBELL$hash" ;; *) url="$base?sonnette=$DOORBELL$hash" ;; esac
 fi
+# Les photos de famille (moli-mur-photos) : le tableau de bord les lit sur cette machine.
+if [ -n "${PHOTOS_URL:-}" ]; then
+  photos="photos=http://127.0.0.1:${PHOTOS_PORT:-8797}"
+  base=${url%%#*}
+  hash=
+  [ "$base" != "$url" ] && hash="#${url#*#}"
+  case "$base" in *\?*) url="$base&$photos$hash" ;; *) url="$base?$photos$hash" ;; esac
+fi
 
 profile="$HOME/.local/share/moli-mur/navigateur"
 mkdir -p "$profile"

@@ -23,7 +23,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 echo "== Paquets"
 sudo apt-get update
-sudo apt-get install -y labwc wlr-randr ddcutil curl python3 fonts-noto-color-emoji
+sudo apt-get install -y labwc wlr-randr ddcutil curl python3 python3-cryptography fonts-noto-color-emoji
 if apt-cache show chromium >/dev/null 2>&1; then browser=chromium; else browser=chromium-browser; fi
 sudo apt-get install -y "$browser"
 
@@ -37,7 +37,10 @@ fi
 
 echo "== Navigateur : ni traduction, ni mots de passe, ni compte (règles imposées)"
 sudo mkdir -p /etc/chromium/policies/managed
+# The page (Moli, on the network) may read this machine's photos (127.0.0.1).
+origin=$(printf '%s' "$url" | grep -oE '^https?://[^/?#]+' || true)
 printf '%s\n' '{' \
+  "  \"LocalNetworkAccessAllowedForUrls\": [\"$origin\"]," \
   '  "TranslateEnabled": false,' \
   '  "PasswordManagerEnabled": false,' \
   '  "AutofillAddressEnabled": false,' \
@@ -62,6 +65,14 @@ sudo install -m 0755 "$here/moli-mur-veille" /usr/local/bin/moli-mur-veille
 sudo install -m 0644 "$here/moli-mur-veille.service" /etc/systemd/system/moli-mur-veille.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now moli-mur-veille.service
+
+echo "== Photos de famille du tableau de bord (si PHOTOS_URL est réglé)"
+sudo install -m 0755 "$here/moli-mur-photos" /usr/local/bin/moli-mur-photos
+sudo install -m 0644 "$here/moli-mur-photos.service" /etc/systemd/system/moli-mur-photos.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now moli-mur-photos.service
+echo "   Clé publique de cet écran, à ajouter aux clés du service photos :"
+sudo /usr/local/bin/moli-mur-photos --cle
 
 echo "== Wi-Fi sans économie d'énergie (sinon l'écran rame au réveil)"
 if [ -d /etc/NetworkManager/conf.d ]; then
