@@ -22,14 +22,38 @@ impl Vehicle {
     /// The badge for the API's `car_type`, when it is a known one.
     #[must_use]
     pub fn badge(&self) -> Option<&'static str> {
-        match self.car_type.as_deref() {
-            Some("model3") => Some("Model 3"),
-            Some("modely") => Some("Model Y"),
-            Some("models") => Some("Model S"),
-            Some("modelx") => Some("Model X"),
-            _ => None,
-        }
+        self.car_type.as_deref().and_then(badge_of)
     }
+}
+
+/// The badge of a `car_type`, when it is a known one.
+#[must_use]
+pub fn badge_of(car_type: &str) -> Option<&'static str> {
+    match car_type {
+        "model3" => Some("Model 3"),
+        "modely" => Some("Model Y"),
+        "models" => Some("Model S"),
+        "modelx" => Some("Model X"),
+        _ => None,
+    }
+}
+
+/// The `car_type` a `vehicle_data` answer reports in the car's own
+/// configuration block (`response.vehicle_config.car_type`) — the
+/// authoritative source of the badge: the account's vehicle list often
+/// leaves `car_type` out, while the configuration block always names the
+/// model. `None` when the answer carries no such block (the rollup
+/// sometimes leaves it out; the caller may then ask for it alone).
+#[must_use]
+pub fn car_type_of(answer: &Json) -> Option<String> {
+    let data = answer
+        .get("response")
+        .filter(|r| r.is_object())
+        .unwrap_or(answer);
+    data.get("vehicle_config")
+        .and_then(|config| config.get("car_type"))
+        .and_then(Json::as_str)
+        .map(str::to_owned)
 }
 
 /// `{"state":"online","response":[…]}` (a bare list is also accepted).
@@ -463,6 +487,36 @@ mod tests {
     fn an_unknown_car_type_has_no_badge() {
         let answer: Json = json!({"response": [{"id": 1, "car_type": "modelq"}]});
         assert_eq!(vehicles_of(&answer)[0].badge(), None);
+    }
+
+    #[test]
+    fn the_configuration_block_names_the_model() {
+        // The rollup's shape: the block under `response`.
+        let answer: Json = json!({
+            "response": {
+                "vehicle_config": { "car_type": "modely", "wheel_type": "Base" }
+            }
+        });
+        assert_eq!(car_type_of(&answer).as_deref(), Some("modely"));
+        // A bare object carries the same blocks.
+        let bare: Json = json!({ "vehicle_config": { "car_type": "model3" } });
+        assert_eq!(car_type_of(&bare).as_deref(), Some("model3"));
+        // No block: nothing to learn (the caller may ask for it alone).
+        let without: Json = json!({ "response": { "charge_state": {} } });
+        assert_eq!(car_type_of(&without), None);
+        // A block without a `car_type` says nothing either.
+        let empty_block: Json = json!({ "response": { "vehicle_config": {} } });
+        assert_eq!(car_type_of(&empty_block), None);
+    }
+
+    #[test]
+    fn badge_of_covers_the_known_models() {
+        assert_eq!(badge_of("model3"), Some("Model 3"));
+        assert_eq!(badge_of("modely"), Some("Model Y"));
+        assert_eq!(badge_of("models"), Some("Model S"));
+        assert_eq!(badge_of("modelx"), Some("Model X"));
+        assert_eq!(badge_of("modelq"), None);
+        assert_eq!(badge_of(""), None);
     }
 
     #[test]

@@ -30,7 +30,6 @@ use serde::Deserialize;
 use tokio::time::MissedTickBehavior;
 
 use crate::api::{Credentials, Token};
-use crate::model::Vehicle;
 
 const REFRESH: &str = "refresh_token";
 const VERIFIER: &str = "code_verifier";
@@ -39,6 +38,11 @@ const CLIENT_SECRET: &str = "client_secret";
 /// The OAuth `state` parameter of the sign-in page, kept until the pasted
 /// callback address proves it belongs to this sign-in.
 const STATE: &str = "state";
+/// What the cars' configuration blocks taught about their model (Tesla's
+/// car id → `car_type`): the account's vehicle list often leaves
+/// `car_type` out, and the badge must survive renewals and restarts, not
+/// just the session that learned it.
+const CAR_TYPES: &str = "car_types";
 /// The access token is about to end: renew it, restart the session.
 const RENEW: &str = "the Tesla session is renewed";
 /// The owner signed the account out from the dashboard: a normal, expected
@@ -374,11 +378,18 @@ fn authorize_url(
     format!("https://{}/oauth2/v3/authorize?{query}", config.auth_host)
 }
 
-/// One car, as Moli knows it: its id, and what the next poll period waits for.
+/// One car, as Moli knows it: its identity, and what the next poll period
+/// waits for.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)] // independent sleep, charge and question facts
 struct Car {
     /// Tesla's id, in the device's id and in the API's paths.
     id: String,
+    /// What the owner named the car.
+    name: String,
+    /// The badge learned so far (`Model Y`, …): the device's model, carried
+    /// across discovers and renewals that answer nothing.
+    badge: Option<String>,
     awake: bool,
     charging: bool,
     /// `vehicle_data` has been read since the car last woke up: an awake,
@@ -388,6 +399,10 @@ struct Car {
     /// When `vehicle_data` was last read: a parked car's readings are
     /// refreshed once this timestamp grows older than `PARKED_REFRESH`.
     read_at: Option<Instant>,
+    /// The configuration block was asked for alone once this session: a
+    /// session that learned nothing would not learn on the next poll
+    /// either, so the question waits for the next start.
+    config_asked: bool,
 }
 
 impl Car {
@@ -408,18 +423,65 @@ impl Car {
     }
 }
 
-fn car_device(ctx: &DriverCtx, id: &DeviceId, v: &Vehicle) -> Device {
+fn car_device(ctx: &DriverCtx, id: &DeviceId, name: &str, badge: Option<&str>) -> Device {
     Device {
         id: id.clone(),
         instance: ctx.instance().clone(),
-        native_name: v.name.clone().into(),
+        native_name: name.into(),
         manufacturer: Some("Tesla".into()),
-        model: v.badge().map(Into::into),
+        model: badge.map(Into::into),
         description: Some(moli_i18n::tr!("pilotes.tesla.description").into()),
         native_room: None,
         members: Vec::new(),
         points: model::points(),
     }
+}
+
+/// What the cars' configuration blocks taught so far: Tesla's car id →
+/// `car_type`. A corrupt entry reads as empty (the badge is asked for
+/// again, never guessed from garbage).
+fn kept_badges(ctx: &DriverCtx) -> HashMap<String, String> {
+    ctx.secret(CAR_TYPES)
+        .and_then(|text| serde_json::from_str::<HashMap<String, String>>(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Remembers one car's `car_type` — a no-op when it is already there. A
+/// failed write only costs the next start its re-ask; the session keeps
+/// the badge either way.
+async fn remember_badge(ctx: &DriverCtx, car_id: &str, car_type: &str) {
+    let mut kept = kept_badges(ctx);
+    if kept.get(car_id).map(String::as_str) == Some(car_type) {
+        return;
+    }
+    kept.insert(car_id.to_owned(), car_type.to_owned());
+    match serde_json::to_string(&kept) {
+        Ok(text) => {
+            if let Err(e) = ctx.store_secret(CAR_TYPES, &text).await {
+                tracing::warn!(
+                    instance = %ctx.instance(),
+                    error = %e,
+                    "tesla car badge not kept: it will be asked for again"
+                );
+            }
+        }
+        Err(e) => tracing::warn!(
+            instance = %ctx.instance(),
+            error = %e,
+            "tesla car badges not encodable"
+        ),
+    }
+}
+
+/// Whether a failed call is a session-level condition (an expired token, a
+/// billing-disabled account, a rate limit) rather than something about this
+/// one car: those must reach the run loop, the rest is the car's own
+/// business.
+fn session_level(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<api::Condition>(),
+        Some(api::Condition::TokenExpired | api::Condition::AccountDisabled { .. })
+    ) || error.downcast_ref::<api::RateLimited>().is_some()
 }
 
 /// The account's vehicles, published in the house (and removed when sold).
@@ -431,10 +493,18 @@ async fn discover(
 ) -> anyhow::Result<HashMap<DeviceId, Car>> {
     let answer = api::vehicles(config.api_host.as_str(), token).await?;
     let vehicles = model::vehicles_of(&answer);
+    // The badges the cars' configuration blocks taught before: the account's
+    // vehicle list often leaves `car_type` out, and the model must not
+    // vanish on a discover that answers nothing.
+    let kept = kept_badges(ctx);
     let mut cars = HashMap::new();
     for v in vehicles {
         let id = ctx.device_id(&v.id.to_string());
-        ctx.upsert_device(car_device(ctx, &id, &v));
+        let badge = v.badge().map(str::to_owned).or_else(|| {
+            kept.get(&v.id.to_string())
+                .and_then(|t| model::badge_of(t).map(str::to_owned))
+        });
+        ctx.upsert_device(car_device(ctx, &id, &v.name, badge.as_deref()));
         ctx.set_availability(&id, true);
         ctx.set_state(&id, "awake", Value::Bool(v.awake));
         if !v.awake {
@@ -453,10 +523,13 @@ async fn discover(
             id,
             Car {
                 id: v.id.to_string(),
+                name: v.name,
+                badge: badge.or_else(|| carried.and_then(|p| p.badge.clone())),
                 awake: v.awake,
                 charging: carried.is_some_and(|p| p.charging),
                 read: carried.is_some_and(|p| p.read),
                 read_at: carried.and_then(|p| p.read_at),
+                config_asked: carried.is_some_and(|p| p.config_asked),
             },
         );
     }
@@ -537,6 +610,47 @@ async fn refresh_cars(
         }
         if let Some(v) = r.outside_c {
             ctx.set_state(id, "outside_temp", Value::Float(v));
+        }
+        // The badge: the car's own configuration block names the model, and
+        // the account's vehicle list often leaves `car_type` out. The rollup
+        // may leave the block out too — then ask for it alone, once per
+        // session: the car is awake at this point, the question costs one
+        // data request, and the answer is kept for the sessions to come.
+        if car.badge.is_none() {
+            let car_type = match model::car_type_of(&answer) {
+                Some(car_type) => Some(car_type),
+                None if car.config_asked => None,
+                None => match api::vehicle_config(config.api_host.as_str(), token, &car.id).await {
+                    Ok(answer) => model::car_type_of(&answer),
+                    Err(e)
+                        if matches!(
+                            e.downcast_ref::<api::Condition>(),
+                            Some(api::Condition::VehicleAway)
+                        ) =>
+                    {
+                        // The car fell asleep between the two calls: nothing
+                        // to learn now, and nothing to retry this session.
+                        None
+                    }
+                    Err(e) if session_level(&e) => return Err(e),
+                    Err(e) => {
+                        tracing::warn!(
+                            instance = %ctx.instance(),
+                            vehicle = %car.id,
+                            error = %format!("{e:#}"),
+                            "tesla car configuration unreadable: the badge stays unknown"
+                        );
+                        None
+                    }
+                },
+            };
+            if let Some(badge) = car_type.as_deref().and_then(model::badge_of) {
+                car.badge = Some(badge.to_owned());
+                ctx.upsert_device(car_device(ctx, id, &car.name, car.badge.as_deref()));
+                if let Some(car_type) = car_type {
+                    remember_badge(ctx, &car.id, &car_type).await;
+                }
+            }
         }
     }
     Ok(())
@@ -1322,10 +1436,13 @@ mod tests {
             id.clone(),
             Car {
                 id: "1".into(),
+                name: "Tesla".into(),
+                badge: None,
                 awake: true,
                 charging: false,
                 read: true,
                 read_at: Some(Instant::now()),
+                config_asked: false,
             },
         )]);
         assert_eq!(
@@ -1336,10 +1453,13 @@ mod tests {
             id,
             Car {
                 id: "1".into(),
+                name: "Tesla".into(),
+                badge: None,
                 awake: true,
                 charging: true,
                 read: true,
                 read_at: Some(Instant::now()),
+                config_asked: false,
             },
         )]);
         assert_eq!(period_of(&charging, &config), Duration::from_secs(60));
@@ -1350,10 +1470,13 @@ mod tests {
         let now = Instant::now();
         let mut car = Car {
             id: "1".into(),
+            name: "Tesla".into(),
+            badge: None,
             awake: true,
             charging: false,
             read: true,
             read_at: Some(now),
+            config_asked: false,
         };
         // Asleep: never read, even with a stale timestamp.
         car.awake = false;
@@ -1392,16 +1515,45 @@ mod tests {
             id,
             Car {
                 id: "1".into(),
+                name: "Tesla".into(),
+                badge: None,
                 awake: true,
                 charging: true,
                 read: false,
                 read_at: None,
+                config_asked: false,
             },
         )]);
         assert_eq!(
             period_of(&charging, &config),
             Duration::from_secs(MIN_PERIOD_S)
         );
+    }
+
+    #[test]
+    fn a_session_level_failure_is_told_from_a_car_level_one() {
+        // An expired token, a billing-disabled account and a rate limit
+        // belong to the session: they must reach the run loop.
+        assert!(session_level(&anyhow::Error::new(
+            api::Condition::TokenExpired
+        )));
+        assert!(session_level(&anyhow::Error::new(
+            api::Condition::AccountDisabled {
+                detail: "HTTP 403".into()
+            }
+        )));
+        assert!(session_level(&anyhow::Error::new(api::RateLimited {
+            secs: 300
+        })));
+        // A car that fell asleep, a refused refresh and a plain failure are
+        // the car's own business.
+        assert!(!session_level(&anyhow::Error::new(
+            api::Condition::VehicleAway
+        )));
+        assert!(!session_level(&anyhow::Error::new(
+            api::Condition::RefreshInvalid
+        )));
+        assert!(!session_level(&anyhow::anyhow!("anything")));
     }
 
     #[test]

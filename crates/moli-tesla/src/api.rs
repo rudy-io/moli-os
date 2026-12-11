@@ -491,6 +491,20 @@ pub async fn vehicle_data(host: &str, token: &Token, vehicle_id: &str) -> anyhow
     .await
 }
 
+/// `GET /api/1/vehicles/{id}/vehicle_data?endpoints=vehicle_config`: the
+/// car's configuration block alone (where `car_type` — the badge's source —
+/// lives), for answers whose rollup leaves the block out. A 408 here means
+/// the car went to sleep, like [`vehicle_data`].
+pub async fn vehicle_config(host: &str, token: &Token, vehicle_id: &str) -> anyhow::Result<Json> {
+    get(
+        host,
+        token,
+        &format!("/api/1/vehicles/{vehicle_id}/vehicle_data?endpoints=vehicle_config"),
+        true,
+    )
+    .await
+}
+
 /// `POST /api/1/vehicles/{id}/command/{cmd}`: the car's own answer — `result`, and
 /// its `reason` when it refuses. An inner `Ok(Err(why))` is a refusal the
 /// car explained (not a round-trip failure); a `401` is [`TOKEN_EXPIRED`].
