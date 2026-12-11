@@ -1,5 +1,5 @@
 [Unit]
-Description=Moli au mur : luminosité de l'écran selon l'heure
+Description=Moli au mur : luminosité de l'écran selon la pièce ou l'heure
 
 [Service]
 Type=oneshot

@@ -1,9 +1,9 @@
 [Unit]
-Description=Moli au mur : luminosité de l'écran toutes les 5 minutes
+Description=Moli au mur : luminosité de l'écran chaque minute
 
 [Timer]
 OnBootSec=1min
-OnCalendar=*:0/5
+OnCalendar=*:*
 Persistent=true
 
 [Install]

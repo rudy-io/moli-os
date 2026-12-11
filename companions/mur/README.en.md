@@ -8,8 +8,8 @@ have the app's wall tablet mode (System › Tablet).
 
 `install.sh` sets up console autologin, a minimal labwc session that keeps the browser open
 full screen on Moli, touch input (browser zoom and swipe-back off, the page keeps its own
-gestures), screen brightness by time of day over HDMI (DDC/CI; the screen dims at night but
-never turns off), and Wi-Fi without power saving.
+gestures), screen brightness over HDMI (DDC/CI) following the room's light when Moli knows a light
+sensor there, else the time of day (the screen dims in the dark but never turns off), and Wi-Fi without power saving.
 
 **Hardware**: Raspberry Pi 4 (2 GB or more) or 5; an HDMI touch monitor whose touch goes
 over USB (any HDMI screen and a USB mouse work for a first try); micro-HDMI to HDMI cable,
@@ -24,7 +24,8 @@ ssh <user>@moli-mur.local 'sh ~/mur/install.sh http://<moli-server>:8790 && sudo
 ```
 
 **Settings**: `/etc/moli-mur.conf` (Moli address, `ROTATION`, day and night brightness and
-hours), applied at next boot; brightness is re-read every 5 minutes.
+hours, `LIGHT_SENSOR`: a Moli point such as `z2m:0x…/illuminance`), applied at next boot;
+brightness is re-read every minute.
 
 **Power**: use the official Pi power supply (5.1 V 3 A for a Pi 4). A phone charger
 under-volts as soon as the browser works and can reboot the Pi mid-install. If the Pi does

@@ -1,25 +1,74 @@
 #!/bin/sh
-# Règle la luminosité de l'écran selon l'heure (/etc/moli-mur.conf), par DDC/CI.
-# Lancé toutes les 5 minutes par moli-mur-light.timer ; n'écrit à l'écran que si la valeur
-# change. Un écran qui ne parle pas DDC/CI : le journal le dit, rien d'autre ne bouge.
+# Règle la luminosité de l'écran par DDC/CI (/etc/moli-mur.conf).
+#
+# Avec un capteur de luminosité de la pièce (LIGHT_SENSOR, un point de Moli) : l'écran
+# suit la lumière de la pièce, de NIGHT_BRIGHTNESS dans le noir à DAY_BRIGHTNESS en
+# pleine lumière. Les dernières mesures sont lissées (médiane), et l'écran ne change que
+# d'un écart sensible : pas de clignotement quand le capteur hésite.
+# Sans capteur, ou si Moli ne répond pas : selon l'heure (DAY_START, NIGHT_START).
+#
+# Lancé chaque minute par moli-mur-light.timer. Un écran qui ne parle pas DDC/CI : le
+# journal le dit, rien d'autre ne bouge.
 set -eu
 # shellcheck source=moli-mur.conf.example
 . /etc/moli-mur.conf
 
-now=$(date +%H%M)
-day=$(printf '%s' "${DAY_START:-07:00}" | tr -d :)
-night=$(printf '%s' "${NIGHT_START:-22:00}" | tr -d :)
-if [ "$now" -ge "$day" ] && [ "$now" -lt "$night" ]; then
-  want=${DAY_BRIGHTNESS:-80}
-else
-  want=${NIGHT_BRIGHTNESS:-5}
+day_level=${DAY_BRIGHTNESS:-80}
+night_level=${NIGHT_BRIGHTNESS:-5}
+readings=/run/moli-mur-lux
+last=/run/moli-mur-light
+
+by_hour() {
+  now=$(date +%H%M)
+  day=$(printf '%s' "${DAY_START:-07:00}" | tr -d :)
+  night=$(printf '%s' "${NIGHT_START:-22:00}" | tr -d :)
+  if [ "$now" -ge "$day" ] && [ "$now" -lt "$night" ]; then echo "$day_level"; else echo "$night_level"; fi
+}
+
+# The sensor's value now, from Moli (`<device>/<key>`), or nothing.
+lux_now() {
+  device=${LIGHT_SENSOR%/*}
+  key=${LIGHT_SENSOR##*/}
+  base=$(printf '%s' "$MOLI_URL" | sed -E 's#^(https?://[^/?#]+).*#\1#')
+  curl -fsS -m 5 "$base/api/devices/$device" 2>/dev/null |
+    python3 -c 'import json, sys
+v = json.load(sys.stdin).get("state", {}).get(sys.argv[1], {}).get("value")
+if isinstance(v, (int, float)) and not isinstance(v, bool): print(v)' "$key" 2>/dev/null || true
+}
+
+want=
+reason=
+if [ -n "${LIGHT_SENSOR:-}" ]; then
+  lux=$(lux_now)
+  if [ -n "$lux" ]; then
+    # The last readings (one a minute), their median.
+    { tail -n $((${LIGHT_SMOOTHING:-5} - 1)) "$readings" 2>/dev/null || true; echo "$lux"; } >"$readings.new"
+    mv "$readings.new" "$readings"
+    lux=$(sort -n "$readings" | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }')
+    # From LIGHT_DARK lux (dark) to LIGHT_BRIGHT lux (full light), on a curve that keeps
+    # the screen low in a dim room.
+    want=$(awk -v l="$lux" -v d="${LIGHT_DARK:-0}" -v b="${LIGHT_BRIGHT:-30}" \
+      -v lo="$night_level" -v hi="$day_level" 'BEGIN {
+        f = (b > d) ? (l - d) / (b - d) : 1; if (f < 0) f = 0; if (f > 1) f = 1
+        printf "%d", lo + (hi - lo) * f ^ 1.5 + 0.5 }')
+    reason="pièce à $lux lx"
+  fi
+fi
+if [ -z "$want" ]; then
+  want=$(by_hour)
+  reason="selon l'heure"
 fi
 
-last=/run/moli-mur-light
-[ "$(cat "$last" 2>/dev/null)" = "$want" ] && exit 0
+before=$(cat "$last" 2>/dev/null || echo -1)
+[ "$before" = "$want" ] && exit 0
+# A small change is not worth a flicker, except to reach either end.
+if [ "$before" -ge 0 ] && [ "$want" -ne "$night_level" ] && [ "$want" -ne "$day_level" ]; then
+  gap=$((want - before)); [ "$gap" -lt 0 ] && gap=$((-gap))
+  [ "$gap" -lt "${LIGHT_STEP:-5}" ] && exit 0
+fi
 if ddcutil --noverify setvcp 10 "$want"; then
   echo "$want" >"$last"
-  echo "luminosité : $want"
+  echo "luminosité : $want ($reason)"
 else
   echo "l'écran ne répond pas en DDC/CI (luminosité laissée telle quelle)" >&2
 fi

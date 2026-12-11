@@ -1,5 +1,5 @@
 # Moli au mur : réglages de l'écran. Pris en compte au prochain démarrage
-# (luminosité : dans les 5 minutes).
+# (luminosité : dans la minute).
 
 # L'adresse de Moli sur le réseau de la maison. install.sh l'écrit.
 MOLI_URL=http://moli.local:8790
@@ -17,3 +17,14 @@ NIGHT_BRIGHTNESS=5
 # Heures du jour, au format HH:MM, le début avant la fin.
 DAY_START=07:00
 NIGHT_START=22:00
+
+# Suivre la lumière de la pièce : un capteur de luminosité connu de Moli, en
+# `<appareil>/<point>` (Système › Appareils), par exemple 'z2m:0x0123456789abcdef/illuminance'.
+# L'écran va alors de NIGHT_BRIGHTNESS dans le noir (LIGHT_DARK lux) à DAY_BRIGHTNESS en
+# pleine lumière (LIGHT_BRIGHT lux) ; les heures ne servent plus que si Moli ne répond pas.
+LIGHT_SENSOR=''
+LIGHT_DARK=0
+LIGHT_BRIGHT=30
+# Mesures lissées (médiane des N dernières, une par minute) ; écart minimal pour changer.
+LIGHT_SMOOTHING=5
+LIGHT_STEP=5

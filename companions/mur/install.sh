@@ -23,7 +23,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 echo "== Paquets"
 sudo apt-get update
-sudo apt-get install -y labwc wlr-randr ddcutil fonts-noto-color-emoji
+sudo apt-get install -y labwc wlr-randr ddcutil curl python3 fonts-noto-color-emoji
 if apt-cache show chromium >/dev/null 2>&1; then browser=chromium; else browser=chromium-browser; fi
 sudo apt-get install -y "$browser"
 
@@ -50,7 +50,7 @@ echo "== Programmes"
 sudo install -m 0755 "$here/moli-mur-session" /usr/local/bin/moli-mur-session
 sudo install -m 0755 "$here/moli-mur-light" /usr/local/bin/moli-mur-light
 
-echo "== Luminosité par l'écran (DDC/CI), toutes les 5 minutes"
+echo "== Luminosité par l'écran (DDC/CI), chaque minute"
 sudo install -m 0644 "$here/moli-mur-light.service" /etc/systemd/system/moli-mur-light.service
 sudo install -m 0644 "$here/moli-mur-light.timer" /etc/systemd/system/moli-mur-light.timer
 if command -v raspi-config >/dev/null 2>&1; then sudo raspi-config nonint do_i2c 0; fi

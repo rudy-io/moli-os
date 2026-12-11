@@ -13,7 +13,8 @@ Ce que fait l'installation :
   ouvre le navigateur en plein écran sur Moli, et le rouvre s'il se ferme ;
 - tactile prêt (glisser, défiler, plusieurs doigts) ; le zoom du navigateur et le retour
   arrière d'un glissé sont coupés, la page garde ses propres gestes ;
-- luminosité selon l'heure, réglée par le câble HDMI (DDC/CI) : l'écran baisse la nuit
+- luminosité réglée par le câble HDMI (DDC/CI), qui suit la lumière de la pièce si un
+  capteur de luminosité est connu de Moli, sinon l'heure : l'écran baisse dans le noir
   mais ne s'éteint jamais (un écran éteint ne se rallume pas toujours au toucher) ;
 - Wi-Fi sans mise en veille, pour que l'écran réponde tout de suite.
 
@@ -52,7 +53,9 @@ Relancer `install.sh` met l'installation à jour ; l'adresse donnée remplace l'
 
 `/etc/moli-mur.conf` (`sudo nano /etc/moli-mur.conf`), pris en compte au prochain démarrage :
 adresse de Moli, sens de l'écran (`ROTATION` : `normal`, `90`, `180`, `270`), luminosité de
-jour et de nuit et leurs heures. La luminosité est relue toutes les 5 minutes
+jour et de nuit et leurs heures, capteur de luminosité de la pièce (`LIGHT_SENSOR`, un
+point de Moli comme `z2m:0x…/illuminance`, lu par l'adresse de Moli). La luminosité est
+relue chaque minute
 (`moli-mur-light.timer`) ; `journalctl -u moli-mur-light` dit si l'écran répond en DDC/CI.
 
 ## Vérifié, et ce qui ne l'est pas encore
