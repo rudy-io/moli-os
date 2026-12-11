@@ -84,7 +84,11 @@ pub(crate) async fn read_text(path: &Path, calendar: &CalendarConfig) -> Result<
         // An online calendar not fetched yet (its address just given): no
         // file is expected until then.
         .map_err(|e| {
-            let key = if calendar.online { "premiere_lecture" } else { "fichier_absent" };
+            let key = if calendar.online {
+                "premiere_lecture"
+            } else {
+                "fichier_absent"
+            };
             problem(key, e.to_string())
         })?;
     if meta.len() > MAX_FILE {

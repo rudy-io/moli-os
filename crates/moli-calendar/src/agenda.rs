@@ -366,7 +366,8 @@ fn time_in_name(name: &str) -> Option<Time> {
             let m_end = digits(after);
             let minutes: String = chars[after..m_end].iter().collect();
             // `h` then a letter is a word (« 3 heures », « 2 hommes »).
-            let word = !colon && m_end == after && chars.get(after).is_some_and(|c| c.is_alphabetic());
+            let word =
+                !colon && m_end == after && chars.get(after).is_some_and(|c| c.is_alphabetic());
             let minute = match minutes.len() {
                 2 => minutes.parse::<i8>().ok(),
                 0 if !colon => Some(0),
@@ -407,7 +408,8 @@ impl Draft {
             && let Start::At(dt, z) = &start
             && dt.time() == Time::constant(9, 0, 0, 0)
             && let Some(Moment::At(e)) = end
-            && z.to_timestamp(*dt).is_ok_and(|at| e.duration_since(at) == SignedDuration::from_hours(1))
+            && z.to_timestamp(*dt)
+                .is_ok_and(|at| e.duration_since(at) == SignedDuration::from_hours(1))
         {
             let (day, z) = (dt.date(), z.clone());
             if let Some(time) = self.name.as_deref().and_then(time_in_name) {
@@ -1189,10 +1191,18 @@ END:VEVENT
         assert_eq!(
             shown,
             vec![
-                ("19h30 théâtre".into(), "2026-12-04T19:30".into(), "2026-12-04T20:30".into()),
+                (
+                    "19h30 théâtre".into(),
+                    "2026-12-04T19:30".into(),
+                    "2026-12-04T20:30".into()
+                ),
                 ("Courses".into(), "2026-12-05".into(), "2026-12-06".into()),
                 // Written by another app: 09:00 is its hour.
-                ("Réunion".into(), "2026-12-06T09:00".into(), "2026-12-06T10:00".into()),
+                (
+                    "Réunion".into(),
+                    "2026-12-06T09:00".into(),
+                    "2026-12-06T10:00".into()
+                ),
             ]
         );
     }

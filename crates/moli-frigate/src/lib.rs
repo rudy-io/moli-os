@@ -980,13 +980,14 @@ impl Seen {
             }
             return;
         }
-        if rest == "tracked_object_update" {
-            if let Some((camera, name)) = face(payload) {
-                if self.cameras.contains(&camera) {
-                    ctx.pulse_state(&ctx.device_id(&camera), "face", Value::Text(name.into()));
-                }
-                return;
+        // Who Frigate recognised (its face library): one event per recognition.
+        if rest == "tracked_object_update"
+            && let Some((camera, name)) = face(payload)
+        {
+            if self.cameras.contains(&camera) {
+                ctx.pulse_state(&ctx.device_id(&camera), "face", Value::Text(name.into()));
             }
+            return;
         }
         if rest == "events" || rest == "tracked_object_update" {
             let now = tokio::time::Instant::now();
