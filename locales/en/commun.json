@@ -278,7 +278,6 @@
   "commun.multiprise.noms_finis": "Done",
   "commun.multiprise.nom_de": "Name of outlet {n}",
   "commun.multiprise.nom_aide": "A cleared name gives back the original one; “USB” draws USB ports.",
-  "commun.piece.prises_allumees": "{on} of {count}",
   "commun.clim.label_consigne": "{name}: target",
   "commun.clim.label_arret": "{name}: off",
   "commun.clim.label_marche": "{name}: on",
