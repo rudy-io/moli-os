@@ -636,7 +636,11 @@ export function mount(host, { plan, onTap, shapeOf = () => 'sensor' }) {
   const render = () => renderer.render(scene, camera);
   function loop() {
     raf = 0;
-    if (controls.update()) raf = requestAnimationFrame(loop);
+    // controls.update() says « change », which wakes the loop: one frame
+    // asked for, not two (two each frame piled up into a dozen renders per
+    // frame while the view moved: the 3D stuttered).
+    const moving = controls.update();
+    if (moving && !raf) raf = requestAnimationFrame(loop);
     render();
   }
   const wake = () => {
