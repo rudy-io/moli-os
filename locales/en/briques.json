@@ -13,6 +13,8 @@
   "briques.plan.aide": "The house's plan, in 2D and 3D.",
   "briques.carte.nom": "Map",
   "briques.carte.aide": "Where the household is, from their phones.",
+  "briques.famille.nom": "Family",
+  "briques.famille.aide": "Children’s chores and routines, schedules, meals, rewards and countdowns.",
   "briques.climat.nom": "Heating",
   "briques.climat.aide": "Radiators, boiler, heat pump, Airzone gateways. Air conditioners stay in their rooms.",
   "briques.volets.nom": "Somfy shutters",
