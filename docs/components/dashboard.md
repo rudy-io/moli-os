@@ -187,7 +187,8 @@ telles que les appareils les nomment).
     impulsion donne un bouton « Impulsion », un interrupteur une bascule, un capteur binaire
     « Ouvert / Fermé » ou « Oui / Non », une mesure sa valeur et son unité), `device` (l'appareil
     avec sa propre tuile : lumière, volet, impulsions ; sinon son nom et « En ligne »), `camera`
-    (la miniature ; un toucher ouvre la page Caméras). `name` et `icon` facultatifs (ceux de
+    (la miniature, redemandée au rythme de la caméra dans `favorites.cameras`, sinon toutes les
+    15 s ; un toucher ouvre la page Caméras). `name` et `icon` facultatifs (ceux de
     l'appareil par défaut). `state`, sur un `point` seulement : un binaire lisible (le contact
     d'une porte) qui dit l'état de ce que l'impulsion commande (« Fermé », « Ouvert · il y a
     12 min ») ; ouvert, la tuile le dit dans la couleur d'alerte de la maison (`--warm`), comme
