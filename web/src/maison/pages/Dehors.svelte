@@ -14,7 +14,8 @@
   const out = $derived(home.config?.outdoor ?? {});
   const w = $derived(out.weather);
   const air = $derived(out.air);
-  const outsideCams = $derived((home.config?.favorites?.cameras ?? []).filter((c) => !/sonnette|doorbell/i.test(c.name)));
+  // A camera the house keeps off this page (`outdoor: false`) shows elsewhere only.
+  const outsideCams = $derived((home.config?.favorites?.cameras ?? []).filter((c) => c.outdoor !== false && !/sonnette|doorbell/i.test(c.name)));
   // The rooms outside, as `/api/home` says (#217): what they hold shows here too.
   const view = $derived(
     outdoorView({

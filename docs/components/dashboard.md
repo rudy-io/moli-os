@@ -131,6 +131,9 @@ telles que les appareils les nomment).
 }
 ```
 
+- `favorites.cameras[].outdoor` (facultatif, `false`) : cette caméra ne s'affiche pas sur la page
+  Dehors (où vont sinon les caméras favorites, sauf une sonnette), seulement sur les autres pages.
+  Une caméra d'une pièce extérieure reste montrée par sa pièce.
 - `favorites.climate[].sensor` / `setpoint` (facultatifs) : une clim mesure l'air à sa sortie, en
   haut du mur ; en chauffage elle lit plusieurs degrés de trop. `sensor` = un thermomètre de la
   pièce (point `appareil/clé`) : la carte affiche sa valeur (celle de la clim si le relevé a plus
