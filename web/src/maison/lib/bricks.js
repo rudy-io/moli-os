@@ -1,6 +1,7 @@
 // The bricks of the house: what a person can switch off for the whole house
 // (home.json `bricks.off`, written by PUT /api/bricks/{id}). A brick owns
-// pages of the menu; switched off, they leave every screen. Its drivers keep
+// pages of the menu and takes their names (the menu's word, never another);
+// switched off, they leave every screen. Its drivers keep
 // running and Moli still reaches its devices: only the dashboard changes.
 // Accueil, Pièces and Système are the house itself and switch off nowhere.
 //
@@ -22,6 +23,8 @@ export const BRICKS = [
   { id: 'impression', icon: 'printer3d', tabs: ['impression'] },
   { id: 'automatismes', icon: 'robot', tabs: ['automatismes'] },
   { id: 'serveurs', icon: 'server', tabs: ['infra', 'parc'] },
+  { id: 'tableau', icon: 'tablet-dashboard', tabs: ['tableau'] },
+  { id: 'cellier', icon: 'basket', tabs: ['cellier'] },
 ];
 
 const OWNER = new Map(BRICKS.flatMap((b) => b.tabs.map((tab) => [tab, b.id])));
