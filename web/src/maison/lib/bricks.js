@@ -14,6 +14,7 @@ export const BRICKS = [
   { id: 'salon', icon: 'remote', tabs: ['salon'] },
   { id: 'plan', icon: 'home-roof', tabs: ['plan'] },
   { id: 'carte', icon: 'map', tabs: ['carte'] },
+  { id: 'calendrier', icon: 'calendar', tabs: ['calendrier'] },
   { id: 'famille', icon: 'famille', tabs: ['famille'] },
   { id: 'climat', icon: 'fire', tabs: ['chauffage', 'pac', 'airzone'] },
   { id: 'volets', icon: 'shutter', tabs: ['somfy'] },

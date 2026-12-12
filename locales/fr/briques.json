@@ -13,6 +13,8 @@
   "briques.plan.aide": "Le plan de la maison, en 2D et en 3D.",
   "briques.carte.nom": "Carte",
   "briques.carte.aide": "Où sont les gens de la maison, avec leur téléphone.",
+  "briques.calendrier.nom": "Calendrier",
+  "briques.calendrier.aide": "Les journées de la famille sur l’écran mural, avec les vacances scolaires.",
   "briques.famille.nom": "Famille",
   "briques.famille.aide": "Les tâches et routines des enfants, les horaires, les repas, les récompenses et les comptes à rebours.",
   "briques.climat.nom": "Chauffage",
