@@ -406,6 +406,8 @@ pub(crate) async fn session(
         // The house's language, and those it could speak.
         "language": moli_i18n::language(),
         "languages": moli_i18n::languages(),
+        // The name the house gave its assistant (« Moli » by default).
+        "assistant": moli_i18n::assistant(),
         // May change the code: an owner, or anyone with the current code in
         // a house without owners.
         "can_change": owner || (!humans.has_owners() && humans.pin_configured()),

@@ -2,7 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { home, greeting } from '../lib/home.svelte.js';
   import { moli, ask, loadStatus, reset, suggestions } from '../lib/moli.svelte.js';
-  import { t } from '../../lib/i18n.svelte.js';
+  import { t, i18n } from '../../lib/i18n.svelte.js';
   import Thread from './Thread.svelte';
   import Composer from './Composer.svelte';
   import Mascot from './Mascot.svelte';
@@ -40,10 +40,10 @@
 <svelte:window onkeydown={onkey} />
 
 <button class="scrim" onclick={onclose} aria-label={t('moli.bulle.fermer')}></button>
-<div class="sheet" role="dialog" aria-modal="true" aria-label="Moli">
+<div class="sheet" role="dialog" aria-modal="true" aria-label={i18n.assistant}>
   <header>
     <Mascot size={96} state={mascotPhase} animated level={talk.level} />
-    <h2>Moli</h2>
+    <h2>{i18n.assistant}</h2>
     {#if moli.messages.length}
       <button class="ghost" onclick={reset} title={t('moli.nouvelle')}>{t('moli.bulle.effacer')}</button>
     {/if}

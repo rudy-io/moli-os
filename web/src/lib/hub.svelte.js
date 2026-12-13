@@ -1,5 +1,5 @@
 import { receiveAppearance, receiveGesture, resetGesture } from '../maison/lib/mascot/store.svelte.js';
-import { setLanguage, t } from './i18n.svelte.js';
+import { setAssistant, setLanguage, t } from './i18n.svelte.js';
 import { applyDriverStatus, applyDriverRegistration, applyDriverUnregistration } from './driver-status.js';
 import { cellier, reloadCellier } from '../maison/lib/cellier.svelte.js';
 
@@ -424,6 +424,7 @@ export async function refreshSession() {
       hub.session = await res.json();
       // The house speaks one language: the dashboard follows it.
       await setLanguage(hub.session.language);
+      setAssistant(hub.session.assistant);
     }
   } catch {
     /* keep the last known state */

@@ -89,6 +89,15 @@ pub struct Config {
     /// kept in memory: no voice, no recap, no conversation history).
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// The assistant's name in this house (« Moli » when absent): the one it
+    /// answers to at the door, says it has, and the dashboard shows. The
+    /// voice satellites' wake word is another matter: a model on the device.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// How a transcription may write that name (« Novah », « Nouva »): heard
+    /// as the name at the door. None: the name alone (« Moli » has its own).
+    #[serde(default)]
+    pub aliases: Vec<String>,
     /// OpenAI-compatible API (`http://` for a model on the local network).
     #[serde(default = "default_base_url")]
     pub base_url: String,
@@ -174,6 +183,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: true,
+            name: None,
+            aliases: Vec::new(),
             base_url: default_base_url(),
             model: default_model(),
             builder_model: default_builder(),
@@ -1223,7 +1234,7 @@ impl Assistant {
                 &point,
                 Value::Text(text.into()),
                 Origin::Assistant,
-                Some("Moli".into()),
+                Some(moli_i18n::assistant()),
             )
             .await
         {
@@ -1860,7 +1871,7 @@ impl Assistant {
                     &say,
                     Value::Text(message.into()),
                     Origin::Assistant,
-                    Some("Moli".into()),
+                    Some(moli_i18n::assistant()),
                     Some(asker),
                 )
                 .await
@@ -1872,7 +1883,7 @@ impl Assistant {
         self.0.hub.notice(moli_core::Notice {
             title: Some(moli_i18n::tr!("assistant.delegation.title")),
             message,
-            from: Some("Moli".into()),
+            from: Some(moli_i18n::assistant()),
             ts: moli_core::now_ms(),
             to: Some(asker.to_owned()),
         });
@@ -2009,7 +2020,7 @@ impl Assistant {
                 .voice_command(
                     &point,
                     Value::from_json(value),
-                    Some("Moli (voix)".into()),
+                    Some(format!("{} (voix)", moli_i18n::assistant())),
                     run.caller(),
                 )
                 .await
@@ -2020,7 +2031,7 @@ impl Assistant {
                     &point,
                     Value::from_json(value),
                     Origin::Assistant,
-                    Some("Moli".into()),
+                    Some(moli_i18n::assistant()),
                     run.caller(),
                 )
                 .await
@@ -2098,7 +2109,7 @@ impl Assistant {
             look,
             &lights,
             Origin::Assistant,
-            Some("Moli".into()),
+            Some(moli_i18n::assistant()),
             run.caller(),
         )
         .await;
@@ -5027,12 +5038,15 @@ mod tests {
             for (name, value) in prompt.words() {
                 text = text.replace(&format!("{{{name}}}"), &value);
             }
+            // The assistant's name: moli-i18n fills it in every word.
+            text = text.replace("{assistant}", &moli_i18n::assistant());
             assert!(placeholders(&text).is_empty(), "{:?}", placeholders(&text));
             assert!(text.contains("Style: English, two sentences at most (40 words)"));
             assert!(text.contains("Live electricity: 940 W"));
         }
         // Whatever the code fills in, the English words use no other name.
         let known = [
+            "assistant",
             "title",
             "cards",
             "protected",

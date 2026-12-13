@@ -260,7 +260,7 @@ impl Assistant {
                 changed += 1;
                 continue;
             }
-            let by = actor.clone().or_else(|| Some("Moli".into()));
+            let by = actor.clone().or_else(|| Some(moli_i18n::assistant()));
             let before = Value::from_json(&order.before);
             let hub = &self.0.hub;
             match hub

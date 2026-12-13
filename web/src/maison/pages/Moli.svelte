@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { home, greeting, longDate } from '../lib/home.svelte.js';
   import { moli, ask, loadStatus, reset, suggestions } from '../lib/moli.svelte.js';
-  import { t } from '../../lib/i18n.svelte.js';
+  import { t, i18n } from '../../lib/i18n.svelte.js';
   import Thread from '../moli/Thread.svelte';
   import Composer from '../moli/Composer.svelte';
   import MoliCards from '../moli/MoliCards.svelte';
@@ -79,7 +79,7 @@
     <section class="talk">
       <header>
         <Mascot size={96} state={mascotPhase} animated level={talk.level} />
-        <h1>Moli</h1>
+        <h1>{i18n.assistant}</h1>
         <button class="ghost" onclick={reset}>{t('moli.nouvelle')}</button>
       </header>
       <div class="scroll"><Thread inline={narrow} /></div>

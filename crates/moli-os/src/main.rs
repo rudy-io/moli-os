@@ -482,6 +482,11 @@ fn speak_and_tell_the_time(config: &Config) {
     if !moli_i18n::set_language(&language) {
         tracing::warn!(%language, "unknown language: Moli speaks {}", moli_i18n::FALLBACK);
     }
+    // The assistant's name, in every word that speaks of it (a wrong one is
+    // refused when the assistant starts, and by `check-config`).
+    if let Some(name) = config.assistant.as_ref().and_then(|a| a.called().ok()) {
+        moli_i18n::set_assistant(&name);
+    }
     tracing::info!(timezone = %config.zone.name, from = %config.zone.origin(), "the house's time zone");
     for warning in config.zone.warnings().into_iter().chain(config.warnings()) {
         tracing::warn!("{warning}");

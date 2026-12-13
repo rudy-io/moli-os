@@ -8,7 +8,7 @@
   import { personOf, aheadFor, mayGreet, spoken, join } from './lib/greeting.js';
   import { asAgenda } from './lib/famille.js';
   import { famille, loadFamille } from './lib/famille.svelte.js';
-  import { t, locale } from '../lib/i18n.svelte.js';
+  import { t, locale, i18n } from '../lib/i18n.svelte.js';
   import Icon from './ui/Icon.svelte';
   import PinSheet from './ui/PinSheet.svelte';
   import ThemeSheet from './ui/ThemeSheet.svelte';
@@ -67,10 +67,10 @@
     return () => clearTimeout(timer);
   });
 
-  // `label` is a catalogue key, said where it is shown; Moli is a name.
+  // `label` is a catalogue key, said where it is shown (the assistant's: its name).
   const NAV = [
     { path: '', label: 'commun.nav.accueil', icon: 'home' },
-    { path: 'moli', name: 'Moli', orb: true },
+    { path: 'moli', label: 'commun.nav.assistant', orb: true },
     // The remote needs a television or a speaker chosen for the living room.
     { path: 'salon', label: 'commun.nav.salon', icon: 'remote', shown: () => salonUseful(home.config) },
     { path: 'pieces', label: 'commun.nav.pieces', icon: 'light-group' },
@@ -612,7 +612,7 @@
       <div class="notice">
         <span class="bell"><Icon name="bell" size={18} /></span>
         <div>
-          <b>{n.title ?? n.from ?? 'Moli'}</b>
+          <b>{n.title ?? n.from ?? i18n.assistant}</b>
           <p>{n.message}</p>
           {#if n.title && n.from}<small>{n.from}</small>{/if}
         </div>

@@ -7,10 +7,16 @@ const others = import.meta.glob(['../../../locales/*/*.json', '!../../../locales
 
 const fallback = Object.assign({}, ...Object.values(french));
 
-export const i18n = $state({ language: 'fr', words: fallback });
+// `assistant`: the name the house gave its assistant, `{assistant}` in the words.
+export const i18n = $state({ language: 'fr', words: fallback, assistant: 'Moli' });
 
 /** The languages the dashboard can speak. */
 export const languages = ['fr', ...new Set(Object.keys(others).map((p) => p.split('/').at(-2)))].sort();
+
+/** The house's assistant is called `name` (empty: « Moli »). */
+export function setAssistant(name) {
+  i18n.assistant = name?.trim() || 'Moli';
+}
 
 /** Speaks `language` from now on (unknown: French stays). */
 export async function setLanguage(language) {
@@ -29,8 +35,8 @@ export async function setLanguage(language) {
 }
 
 /** The word for `key`: `{name}` replaced by `params.name`; with
- *  `params.count`, `key_one` or `key_other` first. A missing word shows its
- *  key (visible, so found). */
+ *  `params.count`, `key_one` or `key_other` first; `{assistant}` by the
+ *  house's assistant's name. A missing word shows its key (visible, so found). */
 export function t(key, params) {
   const words = i18n.words;
   let text = words[key];
@@ -39,7 +45,7 @@ export function t(key, params) {
   if (text == null) return key;
   // A function, not a string: a value holding « $& » stays as it is.
   if (params) for (const [name, value] of Object.entries(params)) text = text.replaceAll(`{${name}}`, () => String(value));
-  return text;
+  return text.replaceAll('{assistant}', () => i18n.assistant);
 }
 
 const rules = new Map();
