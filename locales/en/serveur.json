@@ -209,6 +209,7 @@
   "serveur.famille.nom": "A name of 1 to 80 characters",
   "serveur.famille.jour": "A day as YYYY-MM-DD",
   "serveur.famille.heure": "An hour as HH:MM",
+  "serveur.famille.fin_evenement": "A last day after the first one, a year at most",
   "serveur.famille.trop": "Too many items at once",
   "serveur.famille.zone": "A school holidays zone: A, B or C",
   "serveur.famille.pas_assez": "Not enough stars for this reward",

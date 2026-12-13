@@ -9,7 +9,10 @@
 //!   pantry's list by the page).
 //! - countdowns: a day the family waits for.
 //! - events: the family's own calendar, written here (the online calendars
-//!   are read only); a photo of a note or a poster proposes some.
+//!   are read only); a photo of a note or a poster proposes some. An event
+//!   may last several days (`last`, a year at most, all day long) and be a
+//!   quiet day for the house (`quiet`); both are left out of the file when
+//!   unused, so a book written before reads and is written the same.
 //!
 //! People are named as the calendar names them (`person` of a calendar):
 //! the children have no account. Anyone of the household reads; anyone but
@@ -185,6 +188,10 @@ pub(crate) struct Event {
     pub id: String,
     pub name: String,
     pub day: String,
+    /// Its last day (`YYYY-MM-DD`) when it lasts several days, a year at
+    /// most; none: that one day. Several days are all day long.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
     /// `HH:MM`; none: all day long.
     pub start: Option<String>,
     pub end: Option<String>,
@@ -192,6 +199,10 @@ pub(crate) struct Event {
     pub note: Option<String>,
     /// Whom it is for (calendar persons); none: the family.
     pub people: Vec<String>,
+    /// A quiet day for the house (no wake-up, announcements later): read by
+    /// the `calendar` driver like the quiet days of its own calendars.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -541,8 +552,41 @@ fn clean_countdown(c: Countdown) -> Result<Countdown, Refused> {
     })
 }
 
+/// The longest an event may last: a year.
+const MAX_EVENT_DAYS: i64 = 366;
+
+/// An event's last day: none, or that same day, when it lasts one day;
+/// refused before its first day or more than a year after it.
+fn last_day(first: &str, last: Option<&str>) -> Result<Option<String>, Refused> {
+    let Some(last) = last.map(str::trim).filter(|l| !l.is_empty()) else {
+        return Ok(None);
+    };
+    let last = day(last)?;
+    if last.as_str() == first {
+        return Ok(None);
+    }
+    let (Ok(from), Ok(to)) = (
+        first.parse::<jiff::civil::Date>(),
+        last.parse::<jiff::civil::Date>(),
+    ) else {
+        return Err(invalid("serveur.famille.fin_evenement"));
+    };
+    let days = from.until(to).map_or(-1, |span| i64::from(span.get_days()));
+    if !(1..MAX_EVENT_DAYS).contains(&days) {
+        return Err(invalid("serveur.famille.fin_evenement"));
+    }
+    Ok(Some(last))
+}
+
 fn clean_event(e: Event) -> Result<Event, Refused> {
-    let start = hour(e.start.as_deref())?;
+    let first = day(&e.day)?;
+    let last = last_day(&first, e.last.as_deref())?;
+    // Several days are all day long.
+    let start = if last.is_none() {
+        hour(e.start.as_deref())?
+    } else {
+        None
+    };
     let end = if start.is_some() {
         hour(e.end.as_deref())?
     } else {
@@ -558,12 +602,14 @@ fn clean_event(e: Event) -> Result<Event, Refused> {
     Ok(Event {
         id: id_or_new(&e.id),
         name: name(&e.name)?,
-        day: day(&e.day)?,
+        day: first,
+        last,
         start,
         end,
         location: e.location.map(|l| short(&l)).filter(|l| !l.is_empty()),
         note: e.note.map(|l| short(&l)).filter(|l| !l.is_empty()),
         people,
+        quiet: e.quiet,
     })
 }
 
@@ -1484,5 +1530,55 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn an_event_may_last_several_days_and_be_a_quiet_day() {
+        let e = clean_event(Event {
+            name: "Vacances au ski".into(),
+            day: "2027-02-13".into(),
+            last: Some(" 2027-02-20 ".into()),
+            start: Some("08:00".into()),
+            end: Some("09:00".into()),
+            quiet: true,
+            ..Event::default()
+        })
+        .ok()
+        .unwrap();
+        assert_eq!(e.last.as_deref(), Some("2027-02-20"));
+        assert!(e.quiet);
+        assert_eq!((e.start, e.end), (None, None), "several days: all day long");
+        // Its last day the same as the first: one day.
+        let one = clean_event(Event {
+            name: "Pont".into(),
+            day: "2027-05-07".into(),
+            last: Some("2027-05-07".into()),
+            ..Event::default()
+        })
+        .ok()
+        .unwrap();
+        assert_eq!(one.last, None);
+        for last in ["2027-02-12", "2028-02-14", "13/02"] {
+            assert!(
+                clean_event(Event {
+                    name: "x".into(),
+                    day: "2027-02-13".into(),
+                    last: Some(last.into()),
+                    ..Event::default()
+                })
+                .is_err(),
+                "{last}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_book_written_before_reads_the_same_and_is_written_the_same() {
+        let before = r#"{"events":[{"id":"a","name":"Spectacle","day":"2026-12-18","start":"09:00","end":"10:00","location":null,"note":null,"people":[]}]}"#;
+        let book: Book = serde_json::from_str(before).unwrap();
+        assert_eq!(book.events[0].last, None);
+        assert!(!book.events[0].quiet);
+        let again = serde_json::to_value(&book.events[0]).unwrap();
+        assert!(again.get("last").is_none() && again.get("quiet").is_none());
     }
 }

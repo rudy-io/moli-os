@@ -209,6 +209,7 @@
   "serveur.famille.nom": "Un nom de 1 à 80 caractères",
   "serveur.famille.jour": "Un jour au format AAAA-MM-JJ",
   "serveur.famille.heure": "Une heure au format HH:MM",
+  "serveur.famille.fin_evenement": "Un dernier jour après le premier, un an au plus",
   "serveur.famille.trop": "Trop d’éléments d’un coup",
   "serveur.famille.zone": "Une zone de vacances scolaires : A, B ou C",
   "serveur.famille.pas_assez": "Pas assez d’étoiles pour cette récompense",
