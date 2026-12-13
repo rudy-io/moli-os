@@ -1467,6 +1467,18 @@ test('Moli shows one of the house’s own cards, never one it does not have', ()
   assert.match(html, /Entrées\/Sorties/);
   assert.match(html, /Portail piéton/);
   assert.equal(html.match(/class="slot/g)?.length, 2, 'two slots, the unknown one empty');
+  assert.doesNotMatch(html, /Ajouter à l’accueil|Retirer de l’accueil|class="place/, 'no button without a person');
+  hub.session = { human: true };
+  try {
+    // No `home` list: the card is on the Accueil already.
+    let page = render(components.MoliCards, { props: { cards: [cards[0]], compact: true } }).body;
+    assert.match(page, /class="place[^"]*"[^>]*>.*?Retirer de l/s);
+    home.home.config = { ...home.home.config, home: ['energy'] };
+    page = render(components.MoliCards, { props: { cards: [cards[0]], compact: true } }).body;
+    assert.match(page, /class="place[^"]*"[^>]*>.*?Ajouter à l/s);
+  } finally {
+    hub.session = null;
+  }
 });
 
 test('home.json `home` chooses the Accueil’s cards and their order', () => {

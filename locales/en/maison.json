@@ -23,6 +23,8 @@
   "maison.accueil.raccourci_lancer": "{name} started",
   "maison.accueil.raccourci_eteindre": "{name} off",
   "maison.carte.carte": "House card",
+  "maison.carte.ajouter_accueil": "Add to the Accueil",
+  "maison.carte.retirer_accueil": "Take off the Accueil",
   "maison.carte.element": "Item",
   "maison.carte.indisponible": "Unavailable",
   "maison.carte.en_ligne": "Online",
