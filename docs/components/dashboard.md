@@ -166,6 +166,12 @@ telles que les appareils les nomment).
   les modes de la maison restent toujours en haut, hors de la liste : on ne peut pas les cacher par
   mégarde. Un nom inconnu est ignoré et **dit dans le journal** de Moli (à la première lecture, puis quand le
   fichier change) et par `moli-os check-config` (`lib/home-cards.js`, `moli-api` `home_layout`).
+- **Registre des cartes de l'Accueil** (`web/src/maison/lib/accueil-cards.js`, #463) : chaque carte
+  se déclare une fois (`registerCard`) : son bloc (`id`), le nom que lui donne `home`, sa place
+  (`wide`, `tiny`, `first`), ce qu'elle lit pour s'afficher (`shown`) et, si elle se dessine
+  elle-même, son `component`. L'Accueil, la liste des noms (`lib/home-cards.js`) et ses blocs
+  (`lib/accueil.svelte.js`) en découlent ; les cartes du cœur y passent comme les autres. Le
+  serveur garde sa liste (`HOME_CARDS`), vérifiée contre le registre par un test.
 - `cards` (facultatif) : les **cartes de la maison** (#343), écrites à la main pour l'instant :
   un titre, une icône et des lignes d'éléments qui réunissent ce qui sert ensemble (le portail,
   les portes du garage et leur capteur, la caméra de l'entrée…).

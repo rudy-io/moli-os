@@ -20,7 +20,8 @@ pub const MAX_ROWS: usize = 6;
 pub const MAX_ITEMS: usize = 4;
 pub const MAX_TEXT: usize = 40;
 
-/// The Accueil's cards, as `home` names them (`web/src/maison/lib/home-cards.js`).
+/// The Accueil's cards, as `home` names them: the `home` names of the
+/// dashboard's registry (`web/src/maison/lib/accueil-cards.js`), in its order.
 pub const HOME_CARDS: &[&str] = &[
     "warmth", "lights", "energy", "charts", "routines", "climate", "robot", "doorbell", "remote",
     "outdoor",
@@ -374,6 +375,21 @@ pub(crate) fn log_once(layout: &Value) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_names_follow_the_registry_of_the_dashboard() {
+        let js = include_str!("../../../web/src/maison/lib/accueil-cards.js");
+        let mut names: Vec<&str> = Vec::new();
+        for line in js.lines().filter(|l| l.starts_with("registerCard(")) {
+            if let Some(rest) = line.split("home: '").nth(1) {
+                let name = rest.split('\'').next().unwrap_or_default();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        assert_eq!(names, HOME_CARDS, "accueil-cards.js and HOME_CARDS");
+    }
 
     #[test]
     fn without_a_list_nothing_is_said() {

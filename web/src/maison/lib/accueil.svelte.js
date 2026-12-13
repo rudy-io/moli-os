@@ -4,27 +4,15 @@
 // means the house's own order.
 import { savePref } from './home.svelte.js';
 import { homeList } from './home-cards.js';
+import { accueilCards, blocksOf } from './accueil-cards.js';
 
 const KEY = 'moli.accueil';
 
-/** Every block of the home page, in the house's order. `wide` ones take the
- *  main column, `tiny` ones sit two abreast on a phone. A `first` one comes
- *  at the very top of a screen that never placed it. */
-export const BLOCKS = [
-  { id: 'warmth', wide: true, first: true },
-  { id: 'weather' },
-  { id: 'lights', wide: true },
-  { id: 'scenes', wide: true },
-  { id: 'mood', wide: true },
-  { id: 'energy' },
-  { id: 'charts' },
-  { id: 'routines' },
-  { id: 'climate', wide: true },
-  { id: 'robot' },
-  { id: 'doorbell' },
-  { id: 'remote', tiny: true },
-  { id: 'outside', tiny: true },
-];
+/** Every block of the home page, in the house's order (the registry,
+ *  accueil-cards.js). `wide` ones take the main column, `tiny` ones sit two
+ *  abreast on a phone. A `first` one comes at the very top of a screen that
+ *  never placed it. */
+export const BLOCKS = accueilCards().map(({ id, wide, tiny, first }) => ({ id, ...(wide && { wide }), ...(tiny && { tiny }), ...(first && { first }) }));
 
 /** A block's place and size: one of [`BLOCKS`], or one of the house's own
  *  cards (`custom:<id>`, in the side column). */
@@ -37,8 +25,8 @@ const meta = (id) => BLOCKS.find((b) => b.id === id) ?? { id };
 export function houseBlocks(home, cardIds = []) {
   const listed = homeList(home, cardIds);
   if (!listed) return [...cardIds.map((id) => `custom:${id}`), ...BLOCKS.map((b) => b.id)];
-  const ids = listed.flatMap((n) => (n === 'lights' ? ['lights', 'scenes', 'mood'] : n === 'outdoor' ? ['outside'] : [n]));
-  ids.splice(Math.min(1, ids.length), 0, 'weather');
+  const ids = listed.flatMap((n) => (n.startsWith('custom:') ? [n] : blocksOf(n)));
+  ids.splice(Math.min(1, ids.length), 0, ...accueilCards().filter((c) => !c.home).map((c) => c.id));
   return ids;
 }
 
