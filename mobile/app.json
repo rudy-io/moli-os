@@ -2,7 +2,7 @@
   "expo": {
     "name": "Moli",
     "slug": "moli",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -12,7 +12,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.example.moli",
-      "buildNumber": "8",
+      "buildNumber": "9",
       "entitlements": {
         "com.apple.developer.networking.wifi-info": true
       },
@@ -24,7 +24,7 @@
         "CFBundleDevelopmentRegion": "fr",
         "ITSAppUsesNonExemptEncryption": false,
         "NSMicrophoneUsageDescription": "Moli t'écoute quand tu lui parles (bouton micro ou « Parler avec Moli »).",
-        "NSCameraUsageDescription": "Moli photographie tes tickets de caisse pour le Cellier.",
+        "NSCameraUsageDescription": "Moli photographie tes tickets de caisse pour le Cellier, et les documents (convocation, programme) dont il ajoute les dates au calendrier.",
         "UIBackgroundModes": [
           "location",
           "fetch",

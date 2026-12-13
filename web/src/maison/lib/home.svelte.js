@@ -162,7 +162,8 @@ export const motion = (id) =>
 
 /** A sensor's battery (not a phone's: it charges). */
 export function lowBattery(id) {
-  if (device(id)?.points.some((p) => p.key === 'charging')) return false;
+  // A phone, or the person who carries it, is charged every day: not a cell to change.
+  if (device(id)?.points.some((p) => p.key === 'charging' || p.key === 'latitude')) return false;
   if (value(id, 'battery_low') === true || value(id, 'battery_state') === 'low') return true;
   const pct = value(id, 'battery_percentage') ?? value(id, 'battery');
   return typeof pct === 'number' && pct <= 15;

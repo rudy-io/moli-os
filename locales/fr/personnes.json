@@ -67,5 +67,8 @@
   "personnes.carte_page.rayon": "Rayon : {m} m",
   "personnes.carte_page.retirer_confirmer": "Retirer la zone {name} ? Les automatismes qui l'attendent ne se déclencheront plus.",
   "personnes.carte_page.automatismes": "Dans un automatisme : « Quand la zone de quelqu'un devient Travail », ou « Quand tout le monde est parti ».",
-  "personnes.carte.connexion": "Se connecter"
+  "personnes.carte.connexion": "Se connecter",
+  "personnes.photo.choisir": "Choisir la photo de {name}",
+  "personnes.photo.retirer": "Retirer la photo",
+  "personnes.photo.illisible": "Cette image ne se lit pas : une photo JPEG, PNG ou WebP"
 }

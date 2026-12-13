@@ -53,14 +53,15 @@ function noise(x, y) {
 }
 const fbm = (x, y) => noise(x, y) * 0.55 + noise(x * 2.1, y * 2.1) * 0.3 + noise(x * 4.3, y * 4.3) * 0.15;
 
-// The land's colours by height (metres), dark like a night chart.
+// The land's colours by height (metres): dark, but green enough to tell it
+// from the white of the clouds and the blue of the sea.
 const LAND = [
-  [0, [34, 46, 38]],
-  [250, [44, 54, 42]],
-  [800, [58, 62, 52]],
-  [1600, [84, 84, 76]],
-  [2400, [128, 126, 120]],
-  [3200, [170, 170, 166]],
+  [0, [38, 68, 48]],
+  [250, [54, 78, 50]],
+  [800, [80, 86, 58]],
+  [1600, [108, 100, 82]],
+  [2400, [148, 142, 132]],
+  [3200, [198, 198, 194]],
 ];
 function landColour(e) {
   for (let i = 1; i < LAND.length; i++) {
@@ -71,8 +72,8 @@ function landColour(e) {
   }
   return LAND.at(-1)[1];
 }
-const SEA = [18, 38, 58];
-const SEA_DEEP = [7, 15, 27];
+const SEA = [20, 54, 88];
+const SEA_DEEP = [8, 22, 46];
 
 // Rain (mm/h): light blue, green, yellow, red, like a radar.
 const RAIN = [
@@ -102,11 +103,14 @@ const WIND_BANDS = [
 
 export class WindMap {
   /** `land` and `air`: two stacked canvases of the same box. */
-  constructor(land, air, data, { still = false } = {}) {
+  constructor(land, air, data, { still = false, quiet = false } = {}) {
     this.landCanvas = land;
     this.airCanvas = air;
     this.data = data;
     this.still = still;
+    // Quiet (behind words): a lighter veil of clouds.
+    this.quiet = quiet;
+    this.active = 0;
     this.view = { x0: 0, y0: 0, x1: 1, y1: 1 };
     this.hour = 0;
     this.drawnHour = null;
@@ -129,7 +133,7 @@ export class WindMap {
     }
     this.base = null;
     this.drawnHour = null;
-    const count = clamp(Math.round((width * height) / 3200), 50, 600);
+    const count = clamp(Math.round((width * height) / 4500), 10, 420);
     this.particles = Array.from({ length: count }, () => this.spawn({}));
     this.draw();
   }
@@ -263,6 +267,9 @@ export class WindMap {
     if (!this.base) this.drawBase();
     if (this.drawnHour != null && Math.abs(this.drawnHour - this.hour) < 0.02) return;
     this.drawnHour = this.hour;
+    // As many streams as there is wind: none in a calm, all of them in a gale.
+    this.active = Math.round(this.particles.length * smooth(6, 45, this.meanSpeed()));
+    const veil = this.quiet ? 0.66 : 0.78;
     const scale = 3;
     const ow = Math.max(2, Math.round((this.w * this.dpr) / scale));
     const oh = Math.max(2, Math.round((this.h * this.dpr) / scale));
@@ -281,11 +288,16 @@ export class WindMap {
         const fx = this.fx((x / ow) * this.w);
         const cover = this.at('cloud', fx, fy) / 100;
         const n = fbm((fx - dx) * 9, (fy - dy) * 7);
-        let a = clamp(cover * 1.35 - 0.45 + (n - 0.5) * 0.9, 0, 1);
-        a = a * a * (3 - 2 * a) * 0.82;
-        let r = 236;
-        let g = 240;
-        let b = 246;
+        // White clouds with clear gaps between them, not a grey veil: thin
+        // cover leaves the land bare, a full one still lets it show through.
+        let a = clamp(cover * 1.3 - 0.62 + (n - 0.5) * 1.6, 0, 1);
+        a = a * a * (3 - 2 * a) * veil;
+        // Lit from the north-west like the land: bright tops, bluish
+        // undersides, so a cloud reads as a cloud and not as fog.
+        const lit = clamp(0.55 + (n - fbm((fx - dx) * 9 + 0.22, (fy - dy) * 7 + 0.22)) * 4, 0, 1);
+        let r = mix(176, 255, lit);
+        let g = mix(188, 255, lit);
+        let b = mix(210, 255, lit);
         const mm = this.at('rain', fx, fy);
         const rain = rainColour(mm);
         if (rain) {
@@ -327,6 +339,16 @@ export class WindMap {
     return [u / n, v / n];
   }
 
+  /** The mean wind speed (km/h) over the map at the shown hour. */
+  meanSpeed() {
+    const w = this.data.weather;
+    const n = w.grid[0] * w.grid[1];
+    const h = clamp(Math.round(this.hour), 0, this.hours() - 1) * n;
+    let s = 0;
+    for (let i = 0; i < n; i++) s += Math.hypot(w.u[h + i], w.v[h + i]);
+    return s / n;
+  }
+
   /** Pixels per frame for a speed: the stream reads well at any size. */
   speed() {
     const kmAcross = (this.data.km?.[0] ?? 400) * (this.view.x1 - this.view.x0);
@@ -342,7 +364,7 @@ export class WindMap {
     ctx.strokeStyle = 'rgba(255,255,255,0.5)';
     ctx.beginPath();
     const k = this.speed() * 14;
-    for (const p of this.particles.slice(0, 400)) {
+    for (const p of this.particles.slice(0, this.active)) {
       const fx = this.fx(p.x);
       const fy = this.fy(p.y);
       ctx.moveTo(p.x, p.y);
@@ -359,14 +381,15 @@ export class WindMap {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     // The trails fade a little each frame.
     ctx.globalCompositeOperation = 'destination-in';
-    ctx.fillStyle = 'rgba(0,0,0,0.94)';
+    ctx.fillStyle = 'rgba(0,0,0,0.955)';
     ctx.fillRect(0, 0, this.w, this.h);
     ctx.globalCompositeOperation = 'source-over';
     ctx.lineWidth = 0.85;
     ctx.lineCap = 'round';
     const k = this.speed();
     const paths = WIND_BANDS.map(() => new Path2D());
-    for (const p of this.particles) {
+    for (let i = 0; i < this.active; i++) {
+      const p = this.particles[i];
       const fx = this.fx(p.x);
       const fy = this.fy(p.y);
       const u = this.at('u', fx, fy);
@@ -374,7 +397,7 @@ export class WindMap {
       const s = Math.hypot(u, v);
       const nx = p.x + u * k;
       const ny = p.y - v * k;
-      if (p.age++ > 100 || nx < 0 || ny < 0 || nx > this.w || ny > this.h) {
+      if (p.age++ > 140 || nx < 0 || ny < 0 || nx > this.w || ny > this.h) {
         this.spawn(p);
         continue;
       }

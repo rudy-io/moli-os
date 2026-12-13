@@ -5,12 +5,12 @@
 // which ones it does not know.
 
 /** The Accueil's cards, by the name `home` gives them. */
-export const HOME_CARDS = ['lights', 'energy', 'charts', 'routines', 'climate', 'robot', 'doorbell', 'remote', 'outdoor'];
+export const HOME_CARDS = ['warmth', 'lights', 'energy', 'charts', 'routines', 'climate', 'robot', 'doorbell', 'remote', 'outdoor'];
 
 /** Stacked in one column beside the lights, as they always were. */
 const SIDE = ['energy', 'charts', 'routines'];
 
-const DEFAULT = ['lights', ...SIDE, 'climate', 'robot', 'doorbell', 'remote', 'outdoor'];
+const DEFAULT = ['warmth', 'lights', ...SIDE, 'climate', 'robot', 'doorbell', 'remote', 'outdoor'];
 
 /** A name `home` may list: one of the Accueil's cards, or `custom:<id>` for
  *  one of the house's own (`cards`, `ids` of them). */

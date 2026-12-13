@@ -135,7 +135,10 @@ export function graphPoints(graph) {
     else if (v && typeof v === 'object') {
       for (const [k, x] of Object.entries(v)) {
         if (k === 'point' && typeof x === 'string') found.add(x);
-        else if (k === 'value' && isFrom(x) && typeof x.from === 'string') found.add(x.from);
+        else if (k === 'value' && isFrom(x) && typeof x.from === 'string') {
+          found.add(x.from);
+          if (typeof x.plus === 'string' && x.plus) found.add(x.plus);
+        }
         else walk(x);
       }
     }
@@ -169,9 +172,11 @@ export function valueText(point, v) {
   if (isFrom(v)) {
     if (!v.from) return '…';
     const add = Number(v.add) || 0;
-    if (!add) return pointName(v.from);
+    // A second point added to the first (« plus chaud, moins chaud »).
+    const base = typeof v.plus === 'string' && v.plus ? `${pointName(v.from)} + ${pointName(v.plus)}` : pointName(v.from);
+    if (!add) return base;
     const size = Math.abs(add).toLocaleString(locale(), { useGrouping: false, maximumFractionDigits: 20 });
-    return `${pointName(v.from)} ${add > 0 ? '+' : '−'} ${size}${spec?.unit ? ` ${spec.unit}` : ''}`;
+    return `${base} ${add > 0 ? '+' : '−'} ${size}${spec?.unit ? ` ${spec.unit}` : ''}`;
   }
   const flag = v === true || v === 'ON' || v === 'on' ? true : v === false || v === 'OFF' || v === 'off' ? false : null;
   if (flag != null) {

@@ -117,7 +117,8 @@ telles que les appareils les nomment).
     "lights":  [{ "id": "hue:…", "name": "Salon", "icon": "sofa-outline" }],
     "climate": [{ "id": "clim-salon:…", "name": "Salon", "sensor": "z2m:…/temperature", "setpoint": "maison:cible_salon/value" }],
     "switches": [{ "point": "tuya:…/switch_1", "name": "Appareil photo", "icon": "camera" }],
-    "cameras": [{ "id": "reolink:…", "name": "Sonnette", "refresh": 10 }, { "id": "reolink:…", "name": "Allée", "refresh": 60, "battery": true }]
+    "cameras": [{ "id": "reolink:…", "name": "Sonnette", "refresh": 10 }, { "id": "reolink:…", "name": "Allée", "refresh": 60, "battery": true }],
+    "warmth": "maison:chauffage_decalage/value"
   },
   "salon":   { "tv": "tele:…", "speaker": "sonos:…", "room_light": "hue:…", "lamps": ["hue:…"] },
   "doors":   [{ "id": "tuya:…", "name": "Entrée" }],
@@ -137,6 +138,13 @@ telles que les appareils les nomment).
   `setpoint` = le point qui tient la **cible de la pièce** (un thermostat de Moli, une aide qu'un
   automatisme suit) : le cadran et − / + règlent cette cible, dans ses bornes et son unité, et
   plus la consigne de la clim. La même carte sur l'Accueil, dans les pièces et dans Moli.
+- `favorites.warmth` (facultatif) : **« Plus chaud, moins chaud »** pour toute la maison, en tête
+  de l'Accueil (carte `warmth`). Deux gros boutons et « Revenir à l'habitude » règlent un point
+  numérique, en général une aide `kind = "number"` (−2 à 2, pas de 0,5 : les bornes et le pas
+  viennent du point). Ce point ne chauffe rien seul : les automatismes de chauffage l'ajoutent à
+  leurs consignes, `{"from": "maison:chauffage_jour/value", "plus": "maison:chauffage_decalage/value"}`
+  ([automatismes](automatismes.md)). Rangez l'aide dans une pièce non protégée si la maison doit
+  pouvoir s'en servir sans code.
 - `favorites.switches` (facultatif) : les interrupteurs dont la maison se sert le plus (une prise,
   une sortie de multiprise), en haut de l'Accueil, juste sous le ciel : un appui allume ou éteint
   le point (`point` = `<appareil>/<clé>`, valeur vrai/faux), la pastille est colorée quand il est
@@ -147,7 +155,8 @@ telles que les appareils les nomment).
   d'une pièce se met lui en simple interrupteur (`lumieres:<id>/on`).
   La garde s'applique comme partout (pièce protégée, heures calmes).
 - `home` (facultatif) : les cartes de l'Accueil, **dans l'ordre** :
-  `"home": ["doorbell", "energy", "routines", "outdoor"]`. Noms : `lights` (Lumières, avec
+  `"home": ["doorbell", "energy", "routines", "outdoor"]`. Noms : `warmth` (« Plus chaud, moins
+  chaud », si `favorites.warmth`), `lights` (Lumières, avec
   Ambiance), `energy` (électricité), `charts` (graphiques de `charts`), `routines`, `climate`
   (clims), `robot`, `doorbell` (« Devant la porte »), `remote` (Télécommande), `outdoor` (Dehors), et
   `custom:<id>` pour une carte de la maison (`cards`, ci-dessous).
@@ -195,8 +204,10 @@ telles que les appareils les nomment).
     `moli-os check-config`.
   - La carte n'ouvre aucun droit : chaque ordre passe par `act` et `/api/command`, donc par la
     garde comme partout (pièce protégée, code demandé à chaque fois, heures calmes).
-  - Suites prévues (#343) : le genre `custom` de l'outil `show` de l'assistant, « Ajouter à
-    l'accueil » / « Mettre à jour » / « Retirer » par un adulte, les outils MCP.
+  - L'assistant peut montrer une carte de la maison sous sa réponse (`show`, genre `custom`,
+    voir [moli.md](moli.md)).
+  - Suites prévues (#343) : « Ajouter à l'accueil » / « Mettre à jour » / « Retirer » par un
+    adulte, les outils MCP.
 - `live_outside` (facultatif, `true`) : le direct des caméras aussi **hors de la maison** (carte « Devant la porte » de l'accueil, visionneuse des caméras). Seulement si la maison a ouvert le port WebRTC de ses caméras vers Internet (Frigate : redirection du port 8555 TCP et UDP, et l'adresse publique dans `go2rtc.webrtc.candidates`) : sans lui, le direct échouerait après 15 s et retomberait sur les images. Le port ne sert que les flux négociés par Moli (même contrôle que les images : pas d'invité, pièce protégée derrière le code). Le passé reste à la maison.
 - `scenes` : les scènes de la maison (`[[scene]]` dans `moli.toml`, voir [pilotes.md](pilotes.md))
   montrées sur l'Accueil, sous les lumières, dans cet ordre : nom, icône et couleurs de la pastille.
@@ -422,6 +433,15 @@ groupés par mois, d'abord les trois premiers mois puis tous sur demande. Une pa
 calendrier (légende en tête), « jour calme » sur un événement d'un calendrier `quiet` et sur un
 férié, « en cours » sur ce qui a commencé et n'est pas fini. Un calendrier illisible est dit
 avec sa raison. Lecture seule : ajouter un événement passe encore par le fichier `.ics`.
+
+**Le rappel de l'Accueil** (#375) : une pastille discrète après celles du moment (« Vacances de
+Noël dans 8 jours », « Demain : Noël (férié) », « Vacances de Noël, jusqu'au 3 janv. »,
+« Aujourd'hui : … ») pour le prochain événement qui a commencé ou arrive dans les **21 jours**
+(`reminder`, `reminderText`, `lib/calendars.js`). Par défaut, les jours fériés et les
+événements des calendriers `quiet` ; `home.json` › `reminders` choisit autrement :
+`["Vacances scolaires", "holidays"]` (les calendriers par leur nom, `holidays` pour les
+fériés), ou `false` pour aucun rappel. Lu à l'arrivée puis toutes les heures ; un invité ne
+lit pas les calendriers, il n'a pas de rappel.
 
 ## Programmations TaHoma en lecture seule
 

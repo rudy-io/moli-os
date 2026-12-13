@@ -58,3 +58,35 @@ export function span(item, locale) {
 
 /** Whether the line is happening today (begun before, or starting today). */
 export const ongoing = (item, today) => !!today && item.first <= today && today <= item.last;
+
+/** How far ahead the Accueil's reminder looks, in days. */
+export const REMINDER_DAYS = 21;
+
+/** The next event worth a word on the Accueil (#375): a public holiday or a
+ *  quiet calendar's event by default; with home.json `reminders`, only the
+ *  calendars it names (by name, `"holidays"` for the public holidays), and
+ *  `false` for none. Begun or within REMINDER_DAYS: `{ ...entry, days }`
+ *  (0 today or under way, 1 tomorrow); otherwise null. */
+export function reminder(data, chosen, today = data?.today) {
+  if (!data || !today || chosen === false) return null;
+  const names = Array.isArray(chosen) ? chosen : null;
+  const keep = (item) => (names ? names.includes(item.holiday ? 'holidays' : item.calendar) : item.quiet);
+  const next = entries(data).find((item) => keep(item) && item.last >= today);
+  if (!next) return null;
+  const days = Math.max(0, Math.round((day(next.first) - day(today)) / 86_400_000));
+  return days > REMINDER_DAYS ? null : { ...next, days };
+}
+
+/** The reminder in words: « Aujourd'hui : … », « … jusqu'au 3 janv. »,
+ *  « Demain : … », « … dans 8 jours » ; a holiday says it is one. */
+export function reminderText(r, t, locale) {
+  if (!r) return '';
+  const name = r.holiday ? t('maison.accueil.rappel_ferie', { name: r.name }) : r.name;
+  if (r.days > 1) return t('maison.accueil.rappel_dans', { name, count: r.days });
+  if (r.days === 1) return t('maison.accueil.rappel_demain', { name });
+  if (r.first !== r.last) {
+    const until = day(r.last).toLocaleDateString(locale, { day: 'numeric', month: 'short' });
+    return t('maison.accueil.rappel_jusqua', { name, date: until });
+  }
+  return t('maison.accueil.rappel_aujourdhui', { name });
+}

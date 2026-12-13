@@ -8,6 +8,8 @@
   import Remote from '../ui/Remote.svelte';
   import CameraTile from '../ui/CameraTile.svelte';
   import AutomationCard from './AutomationCard.svelte';
+  import CustomCard from '../ui/CustomCard.svelte';
+  import { customCard } from '../lib/home-cards.js';
 
   /** What Moli chose to show, laid out: one column in the bubble, a
    *  board on Moli's page. */
@@ -15,6 +17,9 @@
 
   const rooms = $derived(roomList());
   const cameras = $derived(home.config?.favorites?.cameras ?? []);
+  // The house's own cards (#343), as the server resolved them for this
+  // person: one a guest may not see is not there.
+  const houseCards = $derived(Array.isArray(home.config?.cards) ? home.config.cards : []);
   const wide = (c) => !compact && (c.kind === 'remote' || c.kind === 'cameras' || c.kind === 'room');
 </script>
 
@@ -38,6 +43,9 @@
             <CameraTile id={cam.id} name={cam.name} refresh={cam.refresh} battery={cam.battery} onopen={() => (location.hash = '#/cameras')} />
           {/each}
         </div>
+      {:else if card.kind === 'custom'}
+        {@const own = customCard(`custom:${card.id}`, houseCards)}
+        {#if own}<CustomCard card={own} />{/if}
       {:else if card.kind === 'automation'}
         <AutomationCard id={card.id} />
       {:else if card.kind === 'history'}

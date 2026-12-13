@@ -254,9 +254,10 @@ fn actor_of(request: &Extensions, declared: Option<String>) -> Option<String> {
         .map_or(declared, |a| Some(a.0.clone()))
 }
 
-/// Points that say where something is, on any device (a car, a tracker):
-/// the connector never reads them (as the house's assistant, house.rs).
-const PRIVATE_KEYS: [&str; 4] = ["latitude", "longitude", "accuracy", "wifi"];
+/// Points that say where something is, on any device (a car, a tracker),
+/// or who a camera recognised (`face`): the connector never reads them (as
+/// the house's assistant, house.rs).
+const PRIVATE_KEYS: [&str; 5] = ["latitude", "longitude", "accuracy", "wifi", "face"];
 
 /// Whether `id` (a device, or a point `<device>/<key>`) belongs to one of
 /// `instances`, or is a private point.
