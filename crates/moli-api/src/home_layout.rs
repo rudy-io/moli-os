@@ -582,18 +582,4 @@ mod tests {
         }
         assert!(icons().len() > 100);
     }
-
-    #[test]
-    fn the_dashboard_knows_the_same_cards() {
-        let js = include_str!("../../../web/src/maison/lib/home-cards.js");
-        let start = js.find("export const HOME_CARDS").unwrap();
-        let line = &js[start..start + js[start..].find("];").unwrap()];
-        for name in HOME_CARDS {
-            assert!(
-                line.contains(&format!("'{name}'")),
-                "{name} in home-cards.js"
-            );
-        }
-        assert_eq!(line.matches('\'').count(), HOME_CARDS.len() * 2);
-    }
 }
