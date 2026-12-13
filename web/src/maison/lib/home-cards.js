@@ -4,8 +4,10 @@
 // mistake. The server knows the same names (moli-api `home_layout`) to say
 // which ones it does not know.
 
-/** The Accueil's cards, by the name `home` gives them. */
-export const HOME_CARDS = ['warmth', 'lights', 'energy', 'charts', 'routines', 'climate', 'robot', 'doorbell', 'remote', 'outdoor'];
+import { homeNames } from './accueil-cards.js';
+
+/** The Accueil's cards, by the name `home` gives them (the registry's). */
+export const HOME_CARDS = homeNames();
 
 /** Stacked in one column beside the lights, as they always were. */
 const SIDE = ['energy', 'charts', 'routines'];
