@@ -37,7 +37,7 @@
     <PointPicker
       point={value.from}
       mode={type === 'numeric' ? 'number' : 'any'}
-      onpick={(p) => onchange?.(value.add != null ? { from: p, add: value.add } : { from: p })} />
+      onpick={(p) => onchange?.({ ...value, from: p })} />
     {#if type === 'numeric'}
       <label class="num">
         <span>{t('automatismes.champ.ecart')}</span>
@@ -47,7 +47,9 @@
           value={value.add ?? 0}
           onchange={(e) => {
             const add = Number(e.currentTarget.value) || 0;
-            onchange?.(add ? { from: value.from, add } : { from: value.from });
+            // The rest (a second point, `plus`) stays as it was.
+            const { add: _, ...rest } = value;
+            onchange?.(add ? { ...rest, add } : rest);
           }} />
         {#if spec.unit}<span>{spec.unit}</span>{/if}
       </label>

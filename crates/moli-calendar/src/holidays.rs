@@ -32,12 +32,14 @@ pub fn easter(year: i16) -> Date {
     let m = (a + 11 * h + 22 * l) / 451;
     let month = (h + l - 7 * m + 114) / 31;
     let day = (h + l - 7 * m + 114) % 31 + 1;
-    // month is 3 or 4 and day 1 to 31: both fit.
-    date(
+    // For a real (positive) year month is 3 or 4 and day 1 to 31; for any
+    // other the arithmetic means nothing, and no date is made of it.
+    Date::new(
         year,
         i8::try_from(month).unwrap_or(4),
         i8::try_from(day).unwrap_or(1),
     )
+    .unwrap_or_else(|_| Date::new(year, 4, 1).unwrap_or(Date::MIN))
 }
 
 fn after(day: Date, days: i64) -> Date {
@@ -119,6 +121,14 @@ pub fn on(day: Date, alsace_moselle: bool) -> Option<Holiday> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn easter_of_any_year_makes_a_date() {
+        for year in [-9999, -1, 0, 1, 9999] {
+            let _ = easter(year);
+            let _ = of_year(year, true);
+        }
+    }
 
     #[test]
     fn easter_falls_where_the_calendars_say() {

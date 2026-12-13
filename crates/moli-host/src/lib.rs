@@ -390,6 +390,21 @@ const AGENT_POINTS: &[(&str, &str, Shape, &str)] = &[
     ("uptime", "pilotes.host.allume_depuis", Shape::Number, "s"),
     ("claude_app", "pilotes.host.claude_ouvert", Shape::Flag, ""),
     ("codex_app", "pilotes.host.codex_ouvert", Shape::Flag, ""),
+    // A Raspberry Pi's: its processor's speed, and whether its power supply
+    // holds (too weak, the firmware slows it down and it may restart).
+    (
+        "cpu_freq",
+        "pilotes.host.frequence_processeur",
+        Shape::Number,
+        "MHz",
+    ),
+    ("undervoltage", "pilotes.host.sous_tension", Shape::Flag, ""),
+    (
+        "undervoltage_seen",
+        "pilotes.host.sous_tension_vue",
+        Shape::Flag,
+        "",
+    ),
 ];
 
 /// Orders for the agent: an agent (Moli, a script) asking gets a human's
@@ -582,6 +597,7 @@ fn apply_report(ctx: &DriverCtx, id: &DeviceId, body: &Json) {
         ("gpu_power", whole(&body["gpu"]["power"])),
         ("net_down", num(&body["net_down"])),
         ("net_up", num(&body["net_up"])),
+        ("cpu_freq", whole(&body["cpu_freq"])),
     ] {
         if let Some(value) = value {
             ctx.set_state(id, key, value);
@@ -603,6 +619,14 @@ fn apply_report(ctx: &DriverCtx, id: &DeviceId, body: &Json) {
         && total > 0.0
     {
         ctx.set_state(id, "disk", Value::Float((used / total * 100.0).round()));
+    }
+    for (key, field) in [
+        ("undervoltage", "undervoltage"),
+        ("undervoltage_seen", "undervoltage_seen"),
+    ] {
+        if let Some(seen) = body["power_supply"][field].as_bool() {
+            ctx.set_state(id, key, Value::Bool(seen));
+        }
     }
     // The apps the phone reaches the PC through.
     for (key, app) in [("claude_app", "claude"), ("codex_app", "codex")] {

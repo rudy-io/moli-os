@@ -27,6 +27,7 @@ mod changes;
 pub mod connector;
 mod connector_http;
 mod directory;
+mod family;
 mod guard;
 mod integrations;
 mod limit;
@@ -36,6 +37,7 @@ mod overkiz;
 mod pantry;
 mod people;
 mod people_api;
+mod photos;
 mod whereabouts;
 
 pub use whereabouts::INSTANCE as PEOPLE_INSTANCE;
@@ -249,9 +251,24 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
     Router::new()
         .merge(weather::routes(options.weather.clone()))
         .merge(pantry::routes(options.pantry.clone(), humans))
+        // The family's chores, routines, meals, countdowns and own events.
+        .merge(family::routes(
+            Arc::new(family::Family::open(
+                options
+                    .home_path
+                    .as_deref()
+                    .and_then(std::path::Path::parent),
+            )),
+            humans,
+        ))
         .route("/api/infra", get(rest::infra))
         .layer(Extension(rest::InfraFile(infra)))
         .route("/api/calendars", get(calendars::list))
+        .route(
+            "/api/calendars/online",
+            human_only(put(calendars::set_online), humans).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route("/api/agenda", get(calendars::agenda))
         .layer(Extension(calendars::Calendars(Arc::new(
             options.calendars.clone(),
         ))))
@@ -297,6 +314,13 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
         .route(
             "/api/people/{id}",
             put(people_api::update).delete(people_api::remove),
+        )
+        .route(
+            "/api/people/{id}/photo",
+            get(photos::get)
+                .put(photos::put)
+                .delete(photos::delete)
+                .layer(DefaultBodyLimit::max(photos::MAX)),
         )
         .route("/api/people/{id}/invite", post(people_api::invite))
         .route("/api/people/{id}/password", put(people_api::password))

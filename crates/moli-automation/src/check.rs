@@ -280,9 +280,19 @@ impl Ctx<'_> {
         let Some(from) = FromPoint::of(value) else {
             return false;
         };
+        if let Some(plus) = from.plus
+            && let Some(spec) = self.need(plus, false)
+            && !matches!(spec.kind, Kind::Numeric { .. })
+        {
+            self.push(
+                Level::Error,
+                tr!("moteur.verif.source_pas_nombre", nom = spec.label),
+            );
+        }
         if let Some(spec) = self.need(from.point, false) {
             let number = matches!(spec.kind, Kind::Numeric { .. });
-            if (from.add.is_some() || matches!(kind, Some(Kind::Numeric { .. }))) && !number {
+            let sum = from.add.is_some() || from.plus.is_some();
+            if (sum || matches!(kind, Some(Kind::Numeric { .. }))) && !number {
                 self.push(
                     Level::Error,
                     tr!("moteur.verif.source_pas_nombre", nom = spec.label),
@@ -297,7 +307,9 @@ impl Ctx<'_> {
             }
         }
         if let Some(into) = into {
-            self.guarded(into, from.point);
+            for source in from.points() {
+                self.guarded(into, source);
+            }
         }
         true
     }
@@ -744,6 +756,21 @@ fn value_words(spec: Option<&PointSpec>, v: &Json) -> String {
 /// A value an action or a rule wants: the constant, or « the Comfort of
 /// Settings + 0.5 °C » when it is read from another point.
 fn wanted_words(hub: &Hub, spec: Option<&PointSpec>, v: &Json) -> String {
+    let base = wanted_base(hub, spec, v);
+    match FromPoint::of(v).and_then(|from| from.plus) {
+        Some(plus) => {
+            let s = said(hub, plus);
+            let label = s.spec.as_ref().map_or_else(
+                || plus.rsplit('/').next().unwrap_or_default().to_owned(),
+                |p| p.label.to_string(),
+            );
+            tr!("moteur.valeur.plus", valeur = base, libelle = label)
+        }
+        None => base,
+    }
+}
+
+fn wanted_base(hub: &Hub, spec: Option<&PointSpec>, v: &Json) -> String {
     let Some(from) = FromPoint::of(v) else {
         return value_words(spec, v);
     };

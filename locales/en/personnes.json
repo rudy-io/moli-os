@@ -67,5 +67,8 @@
   "personnes.carte_page.rayon": "Radius: {m} m",
   "personnes.carte_page.retirer_confirmer": "Remove the zone {name}? Automations waiting for it will no longer fire.",
   "personnes.carte_page.automatismes": "In an automation: “When someone's zone becomes Work”, or “When everyone has left”.",
-  "personnes.carte.connexion": "Sign in"
+  "personnes.carte.connexion": "Sign in",
+  "personnes.photo.choisir": "Choose {name}'s photo",
+  "personnes.photo.retirer": "Remove the photo",
+  "personnes.photo.illisible": "This image cannot be read: a JPEG, PNG or WebP photo"
 }

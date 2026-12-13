@@ -252,6 +252,7 @@
   "pilotes.frigate.certificat_change_config": "Frigate: the certificate of {host} changed (pinned {pinned}, shown {seen}); the pinned fingerprint comes from review.cert_sha256 in the configuration. The driver stops without sending the password: another device may be answering in Frigate's place. Check before changing anything. If it really is Frigate: replace review.cert_sha256 with its new fingerprint (in full in Moli's log), then restart.",
   "pilotes.frigate.empreinte_inconnue": "unknown",
   "pilotes.frigate.aucune_image": "Frigate sent no image ({status})",
+  "pilotes.frigate.visage": "Recognised face",
   "pilotes.frigate.mouvement": "Motion",
   "pilotes.frigate.alerte": "Alert in progress",
   "pilotes.frigate.detection_active": "Detection active",
@@ -1408,5 +1409,11 @@
   "pilotes.chauffage.maison.calendrier_sans_place": "Calendar refused: the house is at its programme limit, no room for the calendar",
   "pilotes.chauffage.maison.mode_actif_refuse": "Unknown mode: one of the modes, or \"programme\"",
   "pilotes.chauffage.maison.mode_coupe": "Rooms cut by the mode",
-  "pilotes.chauffage.maison.mode_actif_absence": "During an absence, only a person's order applies a mode"
+  "pilotes.chauffage.maison.mode_actif_absence": "During an absence, only a person's order applies a mode",
+  "pilotes.calendar.adresse_absente": "Calendar “{nom}”: its online address has not been given yet (System › Calendar)",
+  "pilotes.calendar.adresse_injoignable": "Calendar “{nom}”: the online address does not answer ({erreur}); the last copy is still read",
+  "pilotes.host.frequence_processeur": "Processor speed",
+  "pilotes.host.sous_tension": "Power supply too weak",
+  "pilotes.host.sous_tension_vue": "Power supply too weak since start-up",
+  "pilotes.calendar.premiere_lecture": "Calendar “{nom}”: first read under way, its events arrive within the minute"
 }

@@ -237,6 +237,7 @@ pub fn home_only(path: &str) -> bool {
                 | "/api/assistant/listen"
                 | "/api/assistant/key"
                 | "/api/automations/import"
+                | "/api/calendars/online"
         )
 }
 
@@ -349,6 +350,7 @@ mod tests {
             "/api/session/pin",
             "/api/session/setup",
             "/api/assistant/key",
+            "/api/calendars/online",
             "/api/infra",
             "/api/integrations/tuya-cloud",
             "/api/integrations/airzone/discover",

@@ -48,7 +48,7 @@
   "commun.demander_moli": "Ask Moli",
   "commun.ambiances": "{label} moods",
   "commun.hors_ligne": "Moli is restarting or can’t be reached… trying again.",
-
+  "commun.reveiller": "Wake the screen",
   "commun.salut.nuit": "Good night",
   "commun.salut.matin": "Good morning",
   "commun.salut.apres_midi": "Good afternoon",
@@ -57,7 +57,6 @@
   "commun.relatif.minutes": "{n} min ago",
   "commun.relatif.heures": "{n} h ago",
   "commun.relatif.jours": "{n} d ago",
-
   "commun.nav.aria": "Navigation",
   "commun.nav.logo": "Moli, home",
   "commun.nav.accueil": "Home",
@@ -68,6 +67,7 @@
   "commun.nav.cameras": "Cameras",
   "commun.nav.alarme": "Alarm",
   "commun.nav.energie": "Energy",
+  "commun.nav.tableau": "Dashboard",
   "commun.nav.impression": "Printing",
   "commun.nav.pac": "Heat pump",
   "commun.nav.dehors": "Outside",
@@ -128,7 +128,6 @@
   "commun.theme_sheet.probleme.dim": "“{key}” ignored: the veil goes from 0 to 0.9",
   "commun.theme_sheet.probleme.font": "Unknown font “{key}”: figtree, system, rounded, serif or mono",
   "commun.theme_sheet.probleme.corners": "Unknown corners “{key}”: square, soft, round or pill",
-
   "commun.atelier.sous_titre": "Every device, as the drivers see it. For tinkering.",
   "commun.atelier.maison": "Home",
   "commun.atelier.connexion": "Connecting to the hub…",
@@ -138,7 +137,6 @@
   "commun.atelier.protegee_titre": "Protected room: agents have to ask for permission",
   "commun.atelier.piece_introuvable": "Protected room not found: “{room}”",
   "commun.atelier.piece_introuvable_detail": "no device is assigned to it (renamed?). Its protection no longer applies.",
-
   "commun.etage.dehors": "Outside",
   "commun.etage.toute_la_maison": "Whole house",
   "commun.filtre.ne_voir_que": "Show only…",
@@ -152,7 +150,6 @@
   "commun.filtre.cameras": "Cameras",
   "commun.filtre.medias": "TV & sound",
   "commun.filtre.aides": "Helpers",
-
   "commun.meteo.indisponible": "Weather unavailable",
   "commun.meteo.degage": "Clear sky",
   "commun.meteo.quelques_nuages": "A few clouds",
@@ -163,7 +160,6 @@
   "commun.meteo.forte_pluie": "Heavy rain",
   "commun.meteo.neige": "Snow",
   "commun.meteo.orage": "Thunderstorm",
-
   "commun.capteur.fermee": "Closed",
   "commun.capteur.ouverte": "Open",
   "commun.capteur.quelquun": "Someone",
@@ -179,7 +175,6 @@
   "commun.capteur.moyenne": "Medium",
   "commun.capteur.bonne": "Good",
   "commun.capteur.pas_de_mesure": "No readings yet.",
-
   "commun.volet.ouvrir": "Open",
   "commun.volet.stop": "Stop",
   "commun.volet.fermer": "Close",
@@ -190,7 +185,6 @@
   "commun.volet.monte": "opening",
   "commun.volet.descend": "closing",
   "commun.volet.mouvement": "moving",
-
   "commun.lampe.introuvable": "Not found",
   "commun.lampe.coupee": "Switched off at the wall",
   "commun.lampe.injoignable": "Unreachable",
@@ -222,7 +216,6 @@
   "commun.lampe.vitesse": "Fan speed",
   "commun.lampe.moins_vite": "Slower",
   "commun.lampe.plus_vite": "Faster",
-
   "commun.piece.protegee_titre": "Protected room: agents have to ask, you just need your code",
   "commun.piece.allumees_one": "{count} light on",
   "commun.piece.allumees_other": "{count} lights on",
@@ -239,6 +232,7 @@
   "commun.piece.label_eteindre": "{name}: all off",
   "commun.piece.regler": "Adjust",
   "commun.piece.regler_nom": "Adjust {name}",
+  "commun.piece.intensite_de": "{name} light levels",
   "commun.piece.coupee": "No power",
   "commun.piece.injoignable": "Unreachable",
   "commun.piece.lecture_en_cours": "Playing",
@@ -284,7 +278,6 @@
   "commun.multiprise.noms_finis": "Done",
   "commun.multiprise.nom_de": "Name of outlet {n}",
   "commun.multiprise.nom_aide": "A cleared name gives back the original one; “USB” draws USB ports.",
-
   "commun.clim.label_consigne": "{name}: target",
   "commun.clim.label_arret": "{name}: off",
   "commun.clim.label_marche": "{name}: on",
@@ -379,7 +372,6 @@
   "commun.vanne.courbe.vide": "No history for this valve yet.",
   "commun.vanne.courbe.erreur": "History unavailable.",
   "commun.vanne.courbe.resume": "{name}: temperature, setpoint and schedule, {range}",
-
   "commun.jour.jusqua": "Today until {h}:00",
   "commun.jour.habitude": "usually {kwh} kWh",
   "commun.jour.plus_chargee": "Busiest hour",
@@ -396,7 +388,6 @@
   "commun.jour.talon_legende": "base load (what never switches off)",
   "commun.jour.aujourdhui": "today",
   "commun.jour.moyenne_7j": "average of the last 7 days",
-
   "commun.code.confirmer": "Confirm with your code",
   "commun.code.cette_action": "This action",
   "commun.code.actuel": "Current code",
@@ -437,5 +428,15 @@
   "commun.volet.reconnexion": "Connecting to Moli…",
   "commun.volet.commandes_de": "Controls for {label}",
   "commun.nav.chauffage": "Heating",
-  "commun.vanne.mode.marche": "On"
+  "commun.vanne.mode.marche": "On",
+  "commun.nav.calendrier": "Calendar",
+  "commun.theme_sheet.accueil_ecran": "This screen when idle",
+  "commun.theme_sheet.accueil_ecran_aide": "The page this screen opens on, and whether it goes back to it when nobody touches it. Handy for a screen on the wall.",
+  "commun.theme_sheet.page_ouverture": "This screen's home page",
+  "commun.theme_sheet.retour": "Go back to this page",
+  "commun.theme_sheet.retour_jamais": "Never",
+  "commun.theme_sheet.retour_min": "{n} min",
+  "commun.theme_sheet.retour_aide": "After {n} minutes without a touch, the screen goes back to its home page.",
+  "commun.theme_sheet.retour_aide_jamais": "The screen stays on the page where it was left.",
+  "commun.nav.famille": "Family"
 }

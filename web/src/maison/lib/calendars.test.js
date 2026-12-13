@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calendarPresent, entries, byMonth, monthName, span, ongoing } from './calendars.js';
+import { calendarPresent, entries, byMonth, monthName, span, ongoing, reminder, reminderText } from './calendars.js';
 
 const data = {
   today: '2026-12-04',
@@ -67,3 +67,36 @@ test('a line begun before today and not over is happening', () => {
   assert.equal(ongoing({ first: '2026-12-04', last: '2026-12-04' }, '2026-12-04'), true);
   assert.equal(ongoing({ first: '2026-12-04', last: '2026-12-04' }, null), false);
 });
+
+test('the Accueil’s reminder: a holiday or a quiet day, three weeks ahead at most', () => {
+  const data = {
+    today: '2026-12-11',
+    calendars: [
+      { name: 'Vacances', quiet: true, events: [{ name: 'Vacances de Noël', first: '2026-12-19', last: '2027-01-03' }] },
+      { name: 'Anniversaires', quiet: false, events: [{ name: 'Mamie', first: '2026-12-12', last: '2026-12-12' }] },
+    ],
+    holidays: [{ name: 'Noël', day: '2026-12-25' }],
+  };
+  // By default: quiet calendars and holidays, not « Mamie ».
+  assert.deepEqual(pick(reminder(data)), { name: 'Vacances de Noël', days: 8 });
+  // home.json `reminders` names the calendars, `holidays` the holidays.
+  assert.deepEqual(pick(reminder(data, ['Anniversaires'])), { name: 'Mamie', days: 1 });
+  assert.deepEqual(pick(reminder(data, ['holidays'])), { name: 'Noël', days: 14 });
+  assert.equal(reminder(data, false), null, 'none wanted');
+  assert.equal(reminder(data, ['Vacances'], '2026-11-01'), null, 'more than three weeks ahead: silent');
+  // Under way: today.
+  assert.deepEqual(pick(reminder(data, null, '2026-12-28')), { name: 'Vacances de Noël', days: 0 });
+  assert.equal(reminder(data, null, '2027-01-04'), null, 'over');
+  assert.equal(reminder(null), null);
+});
+
+test('the reminder in words', () => {
+  const t = (key, p) => `${key}|${JSON.stringify(p)}`;
+  assert.match(reminderText({ name: 'Vacances', first: '2026-12-19', last: '2027-01-03', days: 8 }, t, 'fr'), /rappel_dans\|.*"count":8/);
+  assert.match(reminderText({ name: 'Noël', first: '2026-12-25', last: '2026-12-25', days: 1, holiday: true }, t, 'fr'), /rappel_demain\|.*rappel_ferie/);
+  assert.match(reminderText({ name: 'Vacances', first: '2026-12-19', last: '2027-01-03', days: 0 }, t, 'fr'), /rappel_jusqua\|.*"date":"3 janv\."/);
+  assert.match(reminderText({ name: 'Congé', first: '2026-12-11', last: '2026-12-11', days: 0 }, t, 'fr'), /rappel_aujourdhui/);
+  assert.equal(reminderText(null, t, 'fr'), '');
+});
+
+const pick = (r) => (r ? { name: r.name, days: r.days } : r);

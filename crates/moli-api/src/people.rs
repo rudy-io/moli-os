@@ -626,6 +626,12 @@ impl People {
         lock(&self.book).clone()
     }
 
+    /// Where the people's photos are kept (beside `people.json`), if the
+    /// house keeps files.
+    pub(crate) fn photos_dir(&self) -> Option<PathBuf> {
+        Some(self.path.as_deref()?.parent()?.join("photos"))
+    }
+
     /// Whether an owner can sign in (a password set, or an e-mail Access
     /// vouches for): until then, the house's code manages the people (else
     /// the first owner, created but not yet invited, could never be). An
