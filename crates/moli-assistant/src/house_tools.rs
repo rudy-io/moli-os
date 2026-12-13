@@ -973,7 +973,7 @@ impl Assistant {
                     &target,
                     Value::from_json(&value),
                     Origin::Assistant,
-                    Some("Moli".into()),
+                    Some(moli_i18n::assistant()),
                     asker.as_deref(),
                 )
                 .await;
@@ -1016,7 +1016,7 @@ impl Assistant {
                 to: None,
                 title: Some(moli_i18n::tr!("assistant.house.reminder_title")),
                 message: said.clone(),
-                from: Some("Moli".into()),
+                from: Some(moli_i18n::assistant()),
                 ts: moli_core::now_ms(),
             });
             for phone in hub.writable_points("push") {
@@ -1025,7 +1025,7 @@ impl Assistant {
                         &phone,
                         Value::Text(said.clone().into()),
                         Origin::Assistant,
-                        Some("Moli".into()),
+                        Some(moli_i18n::assistant()),
                         asker.as_deref(),
                     )
                     .await;

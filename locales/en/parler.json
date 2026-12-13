@@ -1,7 +1,7 @@
 {
   "parler.titre": "Make the house speak",
-  "parler.sous_titre": "Write a sentence, pick where Moli says it: the doorbell, an Echo, the Sonos, the voice satellite…",
-  "parler.texte": "What Moli should say",
+  "parler.sous_titre": "Write a sentence, pick where {assistant} says it: the doorbell, an Echo, the Sonos, the voice satellite…",
+  "parler.texte": "What {assistant} should say",
   "parler.placeholder": "Dinner is ready!",
   "parler.envoi": "Sending…",
   "parler.dire": "Say",

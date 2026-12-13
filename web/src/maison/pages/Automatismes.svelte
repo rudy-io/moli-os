@@ -6,7 +6,7 @@
   import Summary from '../auto/Summary.svelte';
   import { home, note, relative } from '../lib/home.svelte.js';
   import { api, asHuman, pending, liveRuns, CATALOG, CANCELLED } from '../lib/auto.svelte.js';
-  import { t } from '../../lib/i18n.svelte.js';
+  import { t, i18n } from '../../lib/i18n.svelte.js';
 
   /** « The n8n of the house »: what runs by itself, and a way to ask for
    *  more in plain words. */
@@ -99,7 +99,7 @@
   const imported = $derived((list ?? []).filter((i) => i.automation.author === 'import' && !i.live));
 
   const triggerIcon = (a) => CATALOG[a.graph.nodes.find((n) => CATALOG[n.type]?.family === 'trigger')?.type]?.icon ?? 'robot';
-  const AUTHOR = { assistant: 'Moli', import: 'HA' };
+  const AUTHOR = $derived({ assistant: i18n.assistant, import: 'HA' });
 </script>
 
 {#snippet tile(item)}

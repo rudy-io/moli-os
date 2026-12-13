@@ -7,6 +7,10 @@
 //! parameters, `_one` / `_other` suffixes for plurals. They are embedded at
 //! build time.
 //!
+//! The house also names its assistant (`[assistant] name`, « Moli » by
+//! default): every word that speaks of it says `{assistant}`, filled here
+//! for all of them, so no caller has to pass it.
+//!
 //! A missing word falls back to French, then to its key: visible, so found.
 
 use std::collections::HashMap;
@@ -83,6 +87,36 @@ pub fn language() -> String {
         .clone()
 }
 
+/// The assistant's name when the house gives it none.
+pub const DEFAULT_ASSISTANT: &str = "Moli";
+
+fn assistant_name() -> &'static RwLock<String> {
+    static NAME: OnceLock<RwLock<String>> = OnceLock::new();
+    NAME.get_or_init(|| RwLock::new(DEFAULT_ASSISTANT.to_owned()))
+}
+
+/// The house's assistant is called `name` from now on (`{assistant}` in
+/// every word). An empty name brings back the default.
+pub fn set_assistant(name: &str) {
+    let name = name.trim();
+    *assistant_name()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = if name.is_empty() {
+        DEFAULT_ASSISTANT.to_owned()
+    } else {
+        name.to_owned()
+    };
+}
+
+/// The house's assistant's name (« Moli » unless the house chose another).
+#[must_use]
+pub fn assistant() -> String {
+    assistant_name()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
 /// The word for `key` in the house's language.
 #[must_use]
 pub fn tr(key: &str) -> String {
@@ -98,7 +132,10 @@ pub fn trf(key: &str, args: &[(&str, &dyn Display)]) -> String {
     let in_fallback = |k: &str| words(FALLBACK).and_then(|w| w.get(k));
     let found = pick(&language, key, args, &in_language)
         .or_else(|| pick(FALLBACK, key, args, &in_fallback));
-    found.map_or_else(|| key.to_owned(), |template| render(template, args))
+    found.map_or_else(
+        || key.to_owned(),
+        |template| render_named(template, args, &assistant()),
+    )
 }
 
 /// The template for `key` among the words `get` knows: the plural form for
@@ -134,6 +171,17 @@ fn singular(language: &str, n: f64) -> bool {
     }
 }
 
+/// `{name}` replaced by each argument, then `{assistant}` by the house's
+/// assistant's name (unless an argument already gave it).
+fn render_named(template: &str, args: &[(&str, &dyn Display)], assistant: &str) -> String {
+    let text = render(template, args);
+    if args.iter().any(|(name, _)| *name == "assistant") {
+        text
+    } else {
+        text.replace("{assistant}", assistant)
+    }
+}
+
 /// `{name}` replaced by each argument.
 fn render(template: &str, args: &[(&str, &dyn Display)]) -> String {
     let mut text = template.to_owned();
@@ -165,6 +213,26 @@ mod tests {
         assert_eq!(tr!("absent.key", name = "Sam"), "absent.key");
         assert!(!set_language("xx"), "an unknown language is refused");
         assert_eq!(language(), "fr");
+    }
+
+    #[test]
+    fn the_assistant_is_called_by_the_houses_name() {
+        let none: [(&str, &dyn Display); 0] = [];
+        assert_eq!(
+            render_named("Demande à {assistant}…", &none, "Nova"),
+            "Demande à Nova…"
+        );
+        // A caller that names it on purpose wins.
+        let given: [(&str, &dyn Display); 1] = [("assistant", &"Moli")];
+        assert_eq!(
+            render_named("Tu es {assistant}.", &given, "Nova"),
+            "Tu es Moli."
+        );
+        // Without a name chosen, the words are those they always were.
+        assert_eq!(
+            render_named("Parler à {assistant}", &none, DEFAULT_ASSISTANT),
+            "Parler à Moli"
+        );
     }
 
     #[test]
