@@ -117,5 +117,9 @@
   "famille.emmene": "Takes",
   "famille.recupere": "Picks up",
   "famille.personne": "nobody",
-  "famille.changer_ce_jour": "Change that day"
+  "famille.changer_ce_jour": "Change that day",
+  "famille.evenement.jusquau": "until",
+  "famille.evenement.dernier_jour": "Last day (optional)",
+  "famille.evenement.calme": "Quiet day",
+  "famille.evenement.calme_aide": "Counts as a weekend for the house’s automations"
 }

@@ -15,10 +15,11 @@
    *  `photo`: start by choosing a photo. */
   let { event = null, day, persons = [], photo = false, onclose } = $props();
 
-  const blank = (d) => ({ name: '', day: d, start: '18:00', end: '19:00', location: '', note: '', people: [] });
+  const blank = (d) => ({ name: '', day: d, last: '', start: '18:00', end: '19:00', location: '', note: '', people: [], quiet: false });
   // The editor opens for one event: its first values only.
-  let draft = $state(untrack(() => (event ? { ...event, people: [...(event.people ?? [])], start: event.start ?? null, end: event.end ?? null } : blank(day))));
-  let allDay = $state(untrack(() => !!event && !event.start));
+  let draft = $state(untrack(() => (event ? { ...event, people: [...(event.people ?? [])], start: event.start ?? null, end: event.end ?? null, last: event.last ?? '', quiet: !!event.quiet } : blank(day))));
+  // Several days are all day long.
+  let allDay = $state(untrack(() => !!event && (!event.start || !!event.last)));
   let busy = $state(false);
   let message = $state('');
   // Reading a photo: null, 'reading', or the events found.
@@ -41,11 +42,14 @@
     return {
       name: e.name,
       day: e.day,
+      // Its last day, when it lasts several days (all day long).
+      last: whole && e.last && e.last > e.day ? e.last : null,
       start: whole ? null : e.start || null,
       end: whole ? null : e.end || null,
       location: e.location || null,
       note: e.note || null,
       people: e.people ?? [],
+      quiet: !!e.quiet,
     };
   }
 
@@ -165,7 +169,15 @@
         <input class="inline time" type="time" value={draft.start ?? '18:00'} onchange={(e) => (draft.start = e.currentTarget.value)} aria-label={t('famille.evenement.debut')} />
         <span>–</span>
         <input class="inline time" type="time" value={draft.end ?? ''} onchange={(e) => (draft.end = e.currentTarget.value)} aria-label={t('famille.evenement.fin')} />
+      {:else}
+        <span>{t('famille.evenement.jusquau')}</span>
+        <input class="inline until" type="date" min={draft.day} bind:value={draft.last} aria-label={t('famille.evenement.dernier_jour')} />
       {/if}
+    </div>
+    <div class="row">
+      <Icon name="moon" size={20} />
+      <button class="pill" class:on={draft.quiet} aria-pressed={draft.quiet} onclick={() => (draft.quiet = !draft.quiet)}>{t('famille.evenement.calme')}</button>
+      <span class="aside">{t('famille.evenement.calme_aide')}</span>
     </div>
     <div class="row">
       <Icon name="map" size={20} />
@@ -261,8 +273,14 @@
     flex: 1;
   }
 
-  .row .inline.time {
+  .row .inline.time,
+  .row .inline.until {
     flex: 0 0 auto;
+  }
+
+  .aside {
+    color: var(--ink-3);
+    font-size: 15px;
   }
 
   .pill,

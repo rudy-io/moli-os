@@ -117,5 +117,9 @@
   "famille.emmene": "Emmène",
   "famille.recupere": "Récupère",
   "famille.personne": "personne",
-  "famille.changer_ce_jour": "Changer ce jour-là"
+  "famille.changer_ce_jour": "Changer ce jour-là",
+  "famille.evenement.jusquau": "jusqu’au",
+  "famille.evenement.dernier_jour": "Dernier jour (facultatif)",
+  "famille.evenement.calme": "Jour calme",
+  "famille.evenement.calme_aide": "Compte comme un week-end pour les automatismes de la maison"
 }
