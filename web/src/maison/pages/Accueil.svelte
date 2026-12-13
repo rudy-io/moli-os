@@ -302,7 +302,7 @@
       pageShown &&
       !idle &&
       !!hub.devices[bell.id]?.live &&
-      !protectedRoom(roomOf(hub.devices[bell.id]) ?? '') &&
+      (hub.session?.human === true || !protectedRoom(roomOf(hub.devices[bell.id]) ?? '')) &&
       noLive !== bell.id,
   );
 
