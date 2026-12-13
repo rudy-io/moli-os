@@ -18,7 +18,7 @@ ports = []
 [needs]
 secrets = []
 vars = []
-options = ["calendar", "alsace_moselle", "timezone"]
+options = ["calendar", "alsace_moselle", "timezone", "school_holidays_quiet"]
 
 [origin]
 reused = "aucun code repris : jours fériés calculés (algorithme de Pâques de Meeus), lecture iCalendar (RFC 5545) écrite pour Moli, vérifiée sur le calendrier scolaire publié par l'Éducation nationale"

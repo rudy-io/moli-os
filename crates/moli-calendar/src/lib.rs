@@ -2,8 +2,10 @@
 //!
 //! - « Jours »: `weekend`, `holiday` (and `holiday_name`), `workday`
 //!   (neither), and `quiet_day`: weekend, holiday, or an event today in a
-//!   calendar marked `quiet`. The French public holidays are worked out
-//!   here, with no network ([`holidays`]).
+//!   calendar marked `quiet`, or a quiet day of the family book
+//!   ([`famille`]: its events marked `quiet`, and its zone's school holidays
+//!   with `school_holidays_quiet`). The French public holidays are worked
+//!   out here, with no network ([`holidays`]).
 //! - One device per calendar declared (`[[driver.options.calendar]]`): its
 //!   events come from an iCalendar file in the data folder ([`ics`]), put
 //!   there by hand (an export, the school calendar of a zone…), or, for an
@@ -17,6 +19,7 @@
 //! `timezone`: the points are worked out again every minute.
 
 pub mod agenda;
+pub mod famille;
 pub mod holidays;
 pub mod ics;
 pub mod online;
@@ -55,6 +58,9 @@ pub struct Config {
     pub alsace_moselle: bool,
     #[serde(default, rename = "calendar")]
     pub calendars: Vec<CalendarConfig>,
+    /// The school holidays of the family book's zone make the day quiet.
+    #[serde(default)]
+    pub school_holidays_quiet: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -111,6 +117,8 @@ pub struct Calendar {
     config: Config,
     /// Each calendar's file, in the data folder.
     files: Vec<PathBuf>,
+    /// The data folder, where the family book is.
+    data_dir: PathBuf,
 }
 
 /// A file of the data folder: a relative path that stays in it.
@@ -167,7 +175,11 @@ impl Calendar {
                     .with_context(|| format!("calendar {id:?}"))?,
             );
         }
-        Ok(Self { config, files })
+        Ok(Self {
+            config,
+            files,
+            data_dir: data_dir.to_path_buf(),
+        })
     }
 
     /// The calendars declared, in order.
@@ -370,6 +382,144 @@ async fn refresh(
     }
 }
 
+/// A file of the data folder, read again only when it changed.
+enum Reread {
+    Unchanged,
+    Absent,
+    Text(String),
+    Failed(String),
+}
+
+async fn reread(path: &Path, read: &mut Option<(SystemTime, u64)>) -> Reread {
+    let Ok(meta) = tokio::fs::metadata(path).await else {
+        *read = None;
+        return Reread::Absent;
+    };
+    let stamp = (
+        meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        meta.len(),
+    );
+    if *read == Some(stamp) {
+        return Reread::Unchanged;
+    }
+    if meta.len() > MAX_FILE {
+        *read = None;
+        return Reread::Failed(format!("more than {} MiB", MAX_FILE / 1024 / 1024));
+    }
+    match tokio::fs::read(path).await {
+        Ok(bytes) => {
+            *read = Some(stamp);
+            Reread::Text(String::from_utf8_lossy(&bytes).into_owned())
+        }
+        Err(e) => {
+            *read = None;
+            Reread::Failed(e.to_string())
+        }
+    }
+}
+
+/// The family book's quiet days as the driver keeps them.
+#[derive(Default)]
+struct FamilyDays {
+    book: famille::Family,
+    book_read: Option<(SystemTime, u64)>,
+    book_problem: Option<String>,
+    /// The school holidays of the book's zone (`None`: not read yet), from
+    /// the copy of that zone.
+    holidays: Option<Vec<ics::Event>>,
+    holidays_of: Option<String>,
+    holidays_read: Option<(SystemTime, u64)>,
+    holidays_problem: Option<String>,
+}
+
+impl FamilyDays {
+    /// Reads the book again if it changed, and the copy of its zone's school
+    /// holidays when they count. A book that cannot be read keeps what was
+    /// read before (a file being rewritten), and says why.
+    async fn refresh(&mut self, data_dir: &Path, holidays_count: bool, tz: &TimeZone) {
+        match reread(&data_dir.join(famille::FILE), &mut self.book_read).await {
+            Reread::Unchanged => {}
+            Reread::Absent => {
+                self.book = famille::Family::default();
+                self.book_problem = None;
+            }
+            Reread::Text(text) => match famille::parse(&text) {
+                Ok(book) => {
+                    self.book = book;
+                    self.book_problem = None;
+                }
+                Err(e) => {
+                    self.book_read = None;
+                    self.book_problem = Some(e.to_string());
+                }
+            },
+            Reread::Failed(e) => self.book_problem = Some(e),
+        }
+        let zone = self.book.zone.clone().filter(|_| holidays_count);
+        if zone != self.holidays_of {
+            self.holidays = None;
+            self.holidays_read = None;
+            self.holidays_problem = None;
+            self.holidays_of.clone_from(&zone);
+        }
+        let Some(zone) = zone else {
+            return;
+        };
+        let file = famille::holidays_file(&zone);
+        match reread(&data_dir.join(&file), &mut self.holidays_read).await {
+            Reread::Unchanged => {}
+            Reread::Absent => {
+                self.holidays_problem = Some(moli_i18n::tr!(
+                    "pilotes.calendar.vacances_absentes",
+                    zone = zone,
+                    fichier = file
+                ));
+            }
+            Reread::Text(text) => {
+                self.holidays = Some(famille::school_holidays(&text, tz));
+                self.holidays_problem = None;
+            }
+            Reread::Failed(e) => {
+                self.holidays_problem = Some(moli_i18n::tr!(
+                    "pilotes.calendar.vacances_illisibles",
+                    fichier = file,
+                    erreur = e
+                ));
+            }
+        }
+    }
+
+    /// Why part of the book is not read, said for a person.
+    fn problems(&self) -> impl Iterator<Item = String> + '_ {
+        self.book_problem
+            .iter()
+            .map(|e| {
+                moli_i18n::tr!(
+                    "pilotes.calendar.famille_illisible",
+                    fichier = famille::FILE,
+                    erreur = e
+                )
+            })
+            .chain(self.holidays_problem.iter().cloned())
+    }
+
+    /// The book's quiet days as calendars: its quiet events, always read
+    /// (no book: none), and its zone's school holidays when they count.
+    fn as_loaded(&self, holidays_count: bool) -> Vec<Loaded> {
+        let mut out = vec![Loaded {
+            events: Some(self.book.quiet.clone()),
+            ..Loaded::default()
+        }];
+        if holidays_count && self.book.zone.is_some() {
+            out.push(Loaded {
+                events: self.holidays.clone(),
+                ..Loaded::default()
+            });
+        }
+        out
+    }
+}
+
 fn publish_calendar(ctx: &DriverCtx, id: &DeviceId, events: &[ics::Event], today: Date) {
     let names = ics::on(events, today);
     ctx.set_state(id, "on", Value::Bool(!names.is_empty()));
@@ -455,6 +605,7 @@ async fn run(driver: &Calendar, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         .iter()
         .map(|_| online::Fetched::default())
         .collect();
+    let mut family = FamilyDays::default();
     let mut said = String::new();
     loop {
         let day = today();
@@ -472,6 +623,9 @@ async fn run(driver: &Calendar, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                 publish_calendar(ctx, &ids[i], events, day);
             }
         }
+        family
+            .refresh(&driver.data_dir, config.school_holidays_quiet, &tz)
+            .await;
         for (i, state) in loaded.iter().enumerate() {
             // An online calendar says first why it could not be fetched (its
             // last copy, if any, is still read).
@@ -479,7 +633,12 @@ async fn run(driver: &Calendar, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                 problems.insert(i, problem);
             }
         }
-        let now_said = problems.values().copied().collect::<Vec<_>>().join(" · ");
+        let now_said = problems
+            .values()
+            .map(|p| (*p).to_owned())
+            .chain(family.problems())
+            .collect::<Vec<_>>()
+            .join(" · ");
         if now_said != said {
             if now_said.is_empty() {
                 ctx.clear_warning();
@@ -488,12 +647,14 @@ async fn run(driver: &Calendar, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             }
             said = now_said;
         }
+        let from_family = family.as_loaded(config.school_holidays_quiet);
         let quiet = config
             .calendars
             .iter()
             .zip(&loaded)
             .filter(|(c, _)| c.quiet)
-            .map(|(_, l)| l);
+            .map(|(_, l)| l)
+            .chain(&from_family);
         publish_days(
             ctx,
             &days_id,
@@ -535,6 +696,7 @@ mod tests {
             timezone: "Europe/Paris".into(),
             alsace_moselle: false,
             calendars,
+            school_holidays_quiet: false,
         }
     }
 
@@ -636,5 +798,61 @@ mod tests {
             quiet(date(2026, 12, 22), &[&never_read, &school]),
             Value::Bool(true)
         );
+    }
+    #[tokio::test]
+    async fn the_family_book_gives_its_quiet_days() {
+        let dir = std::env::temp_dir().join(format!("moli-famille-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tz = TimeZone::get("Europe/Paris").unwrap();
+        let workday = date(2027, 2, 15);
+        let christmas_week = date(2026, 12, 22);
+        let days = |family: &FamilyDays, count: bool, day: Date| {
+            quiet_day(
+                &Day::of(day, false),
+                quiet_event(family.as_loaded(count).iter(), day),
+            )
+        };
+        // No book: no quiet day from it, and nothing to say.
+        let mut family = FamilyDays::default();
+        family.refresh(&dir, true, &tz).await;
+        assert_eq!(days(&family, true, workday), Value::Bool(false));
+        assert_eq!(family.problems().count(), 0);
+        // A quiet event; the zone's holidays not downloaded yet.
+        std::fs::write(
+            dir.join(famille::FILE),
+            r#"{"school_zone": "A", "events": [{"id": "1", "name": "Ski", "day": "2027-02-13", "last": "2027-02-19", "quiet": true}]}"#,
+        )
+        .unwrap();
+        family.refresh(&dir, false, &tz).await;
+        assert_eq!(days(&family, false, workday), Value::Bool(true));
+        assert_eq!(
+            days(&family, false, christmas_week),
+            Value::Bool(false),
+            "holidays off"
+        );
+        family.refresh(&dir, true, &tz).await;
+        assert_eq!(
+            days(&family, true, christmas_week),
+            Value::Null,
+            "copy not there yet"
+        );
+        assert_eq!(family.problems().count(), 1);
+        std::fs::copy(
+            format!(
+                "{}/../../integrations/calendar/fixtures/zone-a.ics",
+                env!("CARGO_MANIFEST_DIR")
+            ),
+            dir.join(famille::holidays_file("A")),
+        )
+        .unwrap();
+        family.refresh(&dir, true, &tz).await;
+        assert_eq!(days(&family, true, christmas_week), Value::Bool(true));
+        assert_eq!(family.problems().count(), 0);
+        // A book being rewritten: what was read stays, and it says why.
+        std::fs::write(dir.join(famille::FILE), "{").unwrap();
+        family.refresh(&dir, true, &tz).await;
+        assert_eq!(days(&family, true, workday), Value::Bool(true));
+        assert_eq!(family.problems().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

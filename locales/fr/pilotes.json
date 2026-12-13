@@ -1349,7 +1349,7 @@
   "pilotes.calendar.ferie": "Jour férié",
   "pilotes.calendar.ferie_nom": "Nom du jour férié",
   "pilotes.calendar.jour_ouvre": "Jour ouvré (ni week-end ni férié)",
-  "pilotes.calendar.jour_calme": "Jour calme (week-end, férié ou événement d'un calendrier calme)",
+  "pilotes.calendar.jour_calme": "Jour calme (week-end, férié, événement d'un calendrier calme ou jour calme de la famille)",
   "pilotes.calendar.aujourdhui": "Événement aujourd'hui",
   "pilotes.calendar.evenement": "Événement du jour",
   "pilotes.calendar.prochain": "Prochain événement (date)",
@@ -1415,5 +1415,8 @@
   "pilotes.host.frequence_processeur": "Vitesse du processeur",
   "pilotes.host.sous_tension": "Alimentation trop faible",
   "pilotes.host.sous_tension_vue": "Alimentation trop faible depuis le démarrage",
-  "pilotes.calendar.premiere_lecture": "Calendrier « {nom} » : première lecture en cours, ses événements arrivent dans la minute"
+  "pilotes.calendar.premiere_lecture": "Calendrier « {nom} » : première lecture en cours, ses événements arrivent dans la minute",
+  "pilotes.calendar.famille_illisible": "Calendrier : le carnet de la famille ({fichier}) ne se lit pas ({erreur}) ; ses jours calmes lus avant restent comptés",
+  "pilotes.calendar.vacances_absentes": "Calendrier : les vacances scolaires de la zone {zone} ne sont pas encore là ({fichier}) : ouvrir la page Famille une fois pour les télécharger",
+  "pilotes.calendar.vacances_illisibles": "Calendrier : les vacances scolaires ({fichier}) ne se lisent pas ({erreur})"
 }
