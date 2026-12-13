@@ -1133,6 +1133,7 @@ RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR\r\nEND:VEVENT\r\n";
                         person: None,
                     },
                 ],
+                school_holidays_quiet: false,
             },
             std::path::Path::new("/data"),
         )

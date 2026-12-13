@@ -3837,6 +3837,7 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
         timezone: "Europe/Paris".into(),
         alsace_moselle: false,
         calendars: vec![declared("conges", false), declared("absent", true), online],
+        school_holidays_quiet: false,
     };
     let calendar = Arc::new(moli_calendar::Calendar::new(config, &data).unwrap());
     let house = guest_house("calendars", |options| {

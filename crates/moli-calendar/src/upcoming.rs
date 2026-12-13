@@ -212,6 +212,7 @@ mod tests {
                 timezone: "Europe/Paris".into(),
                 alsace_moselle: false,
                 calendars,
+                school_holidays_quiet: false,
             },
             Path::new("/data"),
         )
@@ -349,6 +350,7 @@ mod tests {
                 timezone: "Europe/Paris".into(),
                 alsace_moselle: false,
                 calendars: vec![declared("vacances", true), declared("absent", false)],
+                school_holidays_quiet: false,
             },
             &dir,
         )

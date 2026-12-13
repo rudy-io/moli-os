@@ -12,7 +12,9 @@
    zone (jeu de données « Calendrier scolaire » sur data.education.gouv.fr) ; le télécharger une
    fois, le remplacer quand une nouvelle année est publiée.
 4. Déclarer `kind = "calendar"`, `alsace_moselle`, et un `[[driver.options.calendar]]` par
-   calendrier (`id`, `name`, `file` facultatif, `online`, `color` facultative, `quiet`) ; `moli-os check-config`, redémarrer.
+   calendrier (`id`, `name`, `file` facultatif, `online`, `color` facultative, `quiet`) ;
+   `school_holidays_quiet = true` si les vacances scolaires de la zone choisie dans Famille
+   doivent rendre les jours calmes ; `moli-os check-config`, redémarrer.
 5. Tester : l'appareil « Jours » dit `weekend`, `holiday`, `workday` et `quiet_day` pour
    aujourd'hui ; chaque calendrier dit `on` et son prochain événement. Si le pilote signale un
    fichier absent : vérifier le chemin (relatif au dossier `data`). La page « Calendrier » montre

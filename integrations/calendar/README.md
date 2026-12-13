@@ -15,6 +15,14 @@ mur. **Rien ne sort de la maison** : un calendrier en ligne est seulement lu.
 - `quiet_day` : week-end, férié, ou un événement aujourd'hui dans un calendrier `quiet = true`.
   Tant qu'un calendrier `quiet` n'a jamais pu être lu, un jour ouvré est inconnu (`null`).
 
+**Les jours calmes de la famille** : le pilote lit aussi, sans jamais l'écrire, le carnet de la
+page Famille (`famille.json` du dossier `data`). Un événement coché « jour calme » (`quiet`)
+rend calme chacun de ses jours (`day` à `last`). Avec `school_holidays_quiet = true` (non par
+défaut), les vacances scolaires de la zone choisie dans Famille comptent aussi, lues dans la
+copie que la page garde à côté du carnet (`vacances-scolaires-<zone>.ics`, les jours propres
+aux enseignants écartés) ; tant que cette copie manque, le pilote le dit et un jour ouvré des
+vacances reste inconnu. Sans carnet, rien ne change. Le carnet est relu dès qu'il change.
+
 **Un appareil par calendrier** (`[[driver.options.calendar]]`), lu dans un fichier iCalendar
 (`.ics`) du dossier `data` (`file`, par défaut `calendars/<id>.ics`) :
 

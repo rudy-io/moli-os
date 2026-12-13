@@ -1349,7 +1349,7 @@
   "pilotes.calendar.ferie": "Public holiday",
   "pilotes.calendar.ferie_nom": "Public holiday's name",
   "pilotes.calendar.jour_ouvre": "Working day (neither weekend nor holiday)",
-  "pilotes.calendar.jour_calme": "Quiet day (weekend, public holiday or an event of a quiet calendar)",
+  "pilotes.calendar.jour_calme": "Quiet day (weekend, public holiday, an event of a quiet calendar or a quiet day of the family)",
   "pilotes.calendar.aujourdhui": "Event today",
   "pilotes.calendar.evenement": "Today's event",
   "pilotes.calendar.prochain": "Next event (date)",
@@ -1415,5 +1415,8 @@
   "pilotes.host.frequence_processeur": "Processor speed",
   "pilotes.host.sous_tension": "Power supply too weak",
   "pilotes.host.sous_tension_vue": "Power supply too weak since start-up",
-  "pilotes.calendar.premiere_lecture": "Calendar “{nom}”: first read under way, its events arrive within the minute"
+  "pilotes.calendar.premiere_lecture": "Calendar “{nom}”: first read under way, its events arrive within the minute",
+  "pilotes.calendar.famille_illisible": "Calendar: the family book ({fichier}) cannot be read ({erreur}); its quiet days read before still count",
+  "pilotes.calendar.vacances_absentes": "Calendar: the school holidays of zone {zone} are not there yet ({fichier}): open the Family page once to download them",
+  "pilotes.calendar.vacances_illisibles": "Calendar: the school holidays ({fichier}) cannot be read ({erreur})"
 }

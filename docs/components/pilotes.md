@@ -2245,7 +2245,14 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
   `[[driver.options.calendar]]` : `id` (minuscules, chiffres, `_`, `-` ; pas `days`), `name`,
   `file` (chemin relatif au dossier `data`, sans `..` : un fichier hors du dossier est refusé
   avec les options ; par défaut `calendars/<id>.ics`), `quiet` (`false`), `online` (`false`),
-  `color` (`#rrggbb`, facultative).
+  `color` (`#rrggbb`, facultative) ; `school_holidays_quiet` (`false`).
+- **Carnet de la famille** (`src/famille.rs`) : `famille.json` du dossier `data`, lu seulement
+  (jamais écrit), relu quand sa date ou sa taille change. Ses événements `quiet` (`day` à `last`
+  inclus) comptent dans `quiet_day` comme ceux d'un calendrier `quiet` ; pas de carnet : aucun.
+  Avec `school_holidays_quiet`, les vacances de `school_zone` aussi, lues dans la copie
+  `vacances-scolaires-<zone>.ics` écrite à côté par `GET /api/famille/vacances` (« enseignant »
+  écarté) ; copie absente : avertissement, et un jour ouvré reste inconnu. Carnet illisible :
+  avertissement, ce qui était lu reste compté.
 - **Calendriers en ligne** (`src/online.rs`) : `online = true` ; l'adresse secrète iCal est le
   secret `url_<id>` de l'instance, donné par une personne de la maison dans Système › Calendrier
   (`PUT /api/calendars/online`, `humain`, gardée à la maison ; 2048 caractères au plus ;
