@@ -4345,10 +4345,24 @@ async fn a_person_chooses_the_cards_of_the_accueil() {
     // No list yet: taking the lights off writes the Accueil as it was, less them.
     let (status, body) = request_with(&addr, "DELETE", "/api/home/cards/lights", None, &pin).await;
     assert_eq!(status, 200, "{body}");
+    let after = serde_json::from_str::<Json>(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        "{\n  \"cards\": [{ \"id\": \"entrees\", \"title\": \"Entrées\", \"rows\": [] }],\n  \"outdoor\": \"z2m:x\",\n  \"home\": [\"custom:entrees\",\"warmth\",\"energy\",\"charts\",\"routines\",\"climate\",\"robot\",\"doorbell\",\"remote\",\"outdoor\"]\n}\n"
+        after["home"],
+        serde_json::json!([
+            "custom:entrees",
+            "warmth",
+            "energy",
+            "charts",
+            "routines",
+            "climate",
+            "robot",
+            "doorbell",
+            "remote",
+            "outdoor"
+        ])
     );
+    assert_eq!(after["outdoor"], "z2m:x", "the rest of the file stays");
+    assert_eq!(after["cards"][0]["title"], "Entrées");
     let (status, _) = request_with(
         &addr,
         "DELETE",

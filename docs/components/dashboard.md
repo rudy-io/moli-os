@@ -209,8 +209,8 @@ telles que les appareils les nomment).
   - Une personne (code de la maison) choisit où va une carte de la maison (#343) : sous une
     carte que l'assistant montre, « Ajouter à l'accueil » ou « Retirer de l'accueil », pour
     toute la maison (« Personnaliser » sur l'Accueil reste le choix d'un écran). Seule la liste `home`
-    de `home.json` change, réécrite par le serveur à sa place dans le fichier : le reste,
-    écrit à la main, garde son ordre et sa mise en forme. Sans liste, retirer une carte en
+    de `home.json` change ; le fichier est réécrit comme pour les briques et les appareils
+    masqués (un seul écrivain à la fois, fichier temporaire puis renommage). Sans liste, retirer une carte en
     écrit une : l'Accueil tel qu'il était, sans elle. La carte reste dans `cards`.
     Journalisé (réglage `home.home`). `POST` / `DELETE /api/home/cards/{name}`.
   - Suites prévues (#343) : les outils MCP.
