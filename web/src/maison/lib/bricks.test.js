@@ -9,6 +9,8 @@ test('give each page to one brick at most, and never the house itself', () => {
   assert.equal(new Set(owned).size, owned.length);
   for (const path of ['', 'pieces', 'systeme']) assert.equal(brickOf(path), null);
   assert.equal(brickOf('parc'), 'serveurs');
+  assert.equal(brickOf('famille'), 'famille');
+  assert.equal(brickOf('calendrier'), 'calendrier');
 });
 
 test('read the switched-off list, ignoring what is not a word', () => {
