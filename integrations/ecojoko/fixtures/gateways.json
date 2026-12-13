@@ -1,0 +1,12 @@
+{
+  "gateways": [
+    {
+      "gateway_id": "gw-000001",
+      "name": "Maison",
+      "devices": [
+        { "device_id": "pm-000001", "device_type": "POWER_METER", "name": "Compteur" },
+        { "device_id": "th-000001", "device_type": "TEMP_HUM", "name": "Sonde" }
+      ]
+    }
+  ]
+}
