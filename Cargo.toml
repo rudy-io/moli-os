@@ -20,6 +20,7 @@ moli-airplay = { path = "crates/moli-airplay" }
 moli-cast = { path = "crates/moli-cast" }
 moli-airzone = { path = "crates/moli-airzone" }
 moli-voltalis = { path = "crates/moli-voltalis" }
+moli-zendure = { path = "crates/moli-zendure" }
 moli-z2m = { path = "crates/moli-z2m" }
 moli-zigbee = { path = "crates/moli-zigbee" }
 moli-zwave = { path = "crates/moli-zwave" }
