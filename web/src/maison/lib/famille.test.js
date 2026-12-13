@@ -57,6 +57,9 @@ test('the family\'s own events go in their people\'s calendars', () => {
     ['famille', '2026-12-20T10:00', '2026-12-20T11:30', false],
   ]);
   assert.equal(got[0].moli, 'x');
+  // Several days: all day long, to the end of its last day.
+  const ski = asAgenda([{ id: 's', name: 'Ski', day: '2027-02-13', last: '2027-02-20', start: null, end: null, people: [], quiet: true }], calendars);
+  assert.deepEqual([ski[0].start, ski[0].end, ski[0].all_day], ['2027-02-13', '2027-02-21', true]);
 });
 
 test('a schedule: its weekdays, the first Wednesday of the month, never on holidays', () => {

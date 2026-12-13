@@ -55,7 +55,7 @@ export function asAgenda(events, calendars) {
     const homes = e.people?.length ? [...new Set(e.people.map((p) => ofPerson(p) ?? family))] : [family];
     for (const cal of homes) {
       if (!cal) continue;
-      const timed = !!e.start;
+      const timed = !!e.start && !e.last;
       out.push({
         instance: cal.instance,
         calendar: cal.id,
@@ -63,7 +63,7 @@ export function asAgenda(events, calendars) {
         location: e.location ?? null,
         all_day: !timed,
         start: timed ? `${e.day}T${e.start}` : e.day,
-        end: timed ? `${e.day}T${e.end ?? hourAfter(e.start)}` : addDays(e.day, 1),
+        end: timed ? `${e.day}T${e.end ?? hourAfter(e.start)}` : addDays(e.last ?? e.day, 1),
         moli: e.id,
         note: e.note ?? null,
       });
