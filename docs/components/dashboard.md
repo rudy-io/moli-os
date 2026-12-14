@@ -443,7 +443,10 @@ apparaît sans toucher à la page.
 
 ## La carte « Calendrier » (`ui/CalendarCard.svelte`)
 
-Dans Système, pour une maison qui a un pilote `calendar` (`calendarPresent`, `lib/calendars.js`) :
+Dans Système, pour une maison dont le pilote `calendar` (`calendarPresent`, `lib/calendars.js`)
+déclare au moins un calendrier (fichier `.ics` ou adresse en ligne) ; sans calendrier déclaré, la
+carte ne s'affiche pas (le carnet de la famille et les fériés sont déjà sur les pages Calendrier et
+Famille) :
 les événements des calendriers et les jours fériés des douze mois à venir (`/api/calendars`),
 groupés par mois, d'abord les trois premiers mois puis tous sur demande. Une pastille par
 calendrier (légende en tête), « jour calme » sur un événement d'un calendrier `quiet` et sur un

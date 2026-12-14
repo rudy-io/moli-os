@@ -2,12 +2,15 @@
   import { onMount } from 'svelte';
   import { hub, home, note } from '../lib/home.svelte.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
-  import { calendarPresent, entries, byMonth, monthName, span, ongoing, DOTS } from '../lib/calendars.js';
+  import { calendarPresent, calendarsDeclared, entries, byMonth, monthName, span, ongoing, DOTS } from '../lib/calendars.js';
   import Icon from './Icon.svelte';
 
   /** Système › Calendrier: the house's calendars and the public holidays,
    *  the twelve months ahead (`/api/calendars`), read only. Shown in a house
-   *  with a `calendar` driver. Three months first, the twelve on request. */
+   *  whose `calendar` driver declares calendars (`.ics` files, online
+   *  addresses): with none, the family book and the public holidays are on
+   *  the Calendrier and Famille pages already. Three months first, the
+   *  twelve on request. */
   const FIRST_MONTHS = 3;
 
   let data = $state(null);
@@ -68,12 +71,13 @@
   });
 
   const present = $derived(calendarPresent(hub.drivers));
+  const declared = $derived(calendarsDeclared(data, error));
   const months = $derived(byMonth(entries(data)));
   const shown = $derived(all ? months : months.slice(0, FIRST_MONTHS));
   const dot = (index) => (index < 0 ? 'var(--warm-ink)' : DOTS[index % DOTS.length]);
 </script>
 
-{#if present}
+{#if present && declared}
   <section class="card calendar" aria-label={t('systeme.calendrier.titre')}>
     <div class="head">
       <span class="icon"><Icon name="calendar" size={20} /></span>

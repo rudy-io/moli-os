@@ -4,6 +4,13 @@
 /** A `calendar` driver is declared: the card only shows then. */
 export const calendarPresent = (drivers) => (drivers ?? []).some((d) => d.kind === 'calendar');
 
+/** Whether Système shows its « Calendrier » card once `/api/calendars` is
+ *  read: only when the driver declares calendars (`.ics` files, online
+ *  addresses), or to say why they could not be read. Before the answer, the
+ *  card stays. With none, the family book and the public holidays are on the
+ *  Calendrier and Famille pages already. */
+export const calendarsDeclared = (data, error = '') => !data || !!error || (data.calendars ?? []).length > 0;
+
 /** The colour of each calendar's dot, in the order they are declared. */
 export const DOTS = ['var(--cool)', 'var(--warm)', 'var(--good)', 'var(--alert)', 'var(--sun)'];
 

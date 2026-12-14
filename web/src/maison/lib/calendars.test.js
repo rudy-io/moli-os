@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calendarPresent, entries, byMonth, monthName, span, ongoing, reminder, reminderText } from './calendars.js';
+import { calendarPresent, calendarsDeclared, entries, byMonth, monthName, span, ongoing, reminder, reminderText } from './calendars.js';
 
 const data = {
   today: '2026-12-04',
@@ -100,3 +100,10 @@ test('the reminder in words', () => {
 });
 
 const pick = (r) => (r ? { name: r.name, days: r.days } : r);
+
+test('the card of Système shows only with a declared calendar', () => {
+  assert.equal(calendarsDeclared(null), true, 'before the answer, the card stays');
+  assert.equal(calendarsDeclared({ calendars: [{ id: 'vacances' }] }), true);
+  assert.equal(calendarsDeclared({ calendars: [] }), false, 'the family book and the holidays only: no card');
+  assert.equal(calendarsDeclared({ calendars: [] }, 'Bad Gateway'), true, 'an error is said');
+});
