@@ -226,6 +226,28 @@ fn legacy_signature(
     }
 }
 
+/// The cryptography behind every TLS connection, in one place.
+///
+/// rustls deprecated its ring provider in 0.23.48 because ring has no
+/// post-quantum key exchange; nothing it already did became unsafe. Its
+/// replacement, aws-lc-rs, brings a C library into the static image: a change
+/// to make on its own, not with a version bump.
+#[allow(deprecated)]
+pub fn tls_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+/// The same for appliances of the house: X25519 is offered first, as before
+/// rustls 0.23.48, which moved P-384 to the front. Small devices may not know
+/// P-384, or be slow at it; it stays available, last.
+fn lan_tls_provider() -> Arc<CryptoProvider> {
+    let mut provider = Arc::unwrap_or_clone(tls_provider());
+    provider
+        .kx_groups
+        .sort_by_key(|group| group.name() == rustls::NamedGroup::secp384r1);
+    Arc::new(provider)
+}
+
 /// TLS for web APIs: certificates checked against the public CAs (Mozilla's
 /// list, built in: the image has no system store).
 pub fn public_tls() -> Arc<ClientConfig> {
@@ -234,12 +256,11 @@ pub fn public_tls() -> Arc<ClientConfig> {
         let roots = rustls::RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
-        let config =
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .expect("ring supports the default protocol versions")
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+        let config = ClientConfig::builder_with_provider(tls_provider())
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         Arc::new(config)
     }))
 }
@@ -262,7 +283,7 @@ impl PinnedTls {
     /// `pin`: the fingerprint recorded earlier (hex, any case, `:` allowed),
     /// `None` to pin the first certificate seen.
     pub fn new(pin: Option<String>) -> anyhow::Result<Self> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = lan_tls_provider();
         let pin = Arc::new(Pin {
             expected: Mutex::new(pin.map(|pin| normalize(&pin))),
             seen: Mutex::new(None),
@@ -295,7 +316,7 @@ impl PinnedTls {
             bail!("no certificate in the client certificate PEM");
         }
         let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).context("client key (PEM)")?;
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = lan_tls_provider();
         let pin = Arc::new(Pin {
             expected: Mutex::new(pin.map(|pin| normalize(&pin))),
             seen: Mutex::new(None),
@@ -412,11 +433,10 @@ impl PinnedHttps {
             bail!("no authority certificate in the PEM");
         }
         ServerName::try_from(name.to_owned()).context("certificate name")?;
-        let config =
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+        let config = ClientConfig::builder_with_provider(lan_tls_provider())
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         Ok(Self {
             host: host.to_owned(),
             port,
@@ -1099,6 +1119,33 @@ mod plain_tests {
 }
 
 #[cfg(test)]
+mod provider_tests {
+    use super::*;
+    use rustls::NamedGroup;
+
+    #[test]
+    fn appliances_are_offered_x25519_first_and_p384_last() {
+        let groups = |pinned: &PinnedTls| {
+            let provider = pinned.config.crypto_provider();
+            provider
+                .kx_groups
+                .iter()
+                .map(|group| group.name())
+                .collect::<Vec<_>>()
+        };
+        let pinned = PinnedTls::new(None).unwrap();
+        assert_eq!(
+            groups(&pinned),
+            [
+                NamedGroup::X25519,
+                NamedGroup::secp256r1,
+                NamedGroup::secp384r1
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
 mod body_tests {
     use super::*;
 
@@ -1234,17 +1281,15 @@ mod dispatch_tests {
             .unwrap()
             .signed_by(&box_key, &maker)
             .unwrap();
-        let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![leaf.der().clone()],
-            rustls::pki_types::PrivatePkcs8KeyDer::from(box_key.serialize_der()).into(),
-        )
-        .unwrap();
+        let server = rustls::ServerConfig::builder_with_provider(tls_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![leaf.der().clone()],
+                rustls::pki_types::PrivatePkcs8KeyDer::from(box_key.serialize_der()).into(),
+            )
+            .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
