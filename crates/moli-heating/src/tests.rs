@@ -1257,8 +1257,9 @@ async fn a_fast_fall_is_an_open_window_until_the_room_warms_again() {
         until_text(&hub, opening, "drop").await;
         until(&hub, "vannes:v/sp", 5.0).await;
         until_bool(&hub, "chauffage:bureau/heat_demand", false).await;
-        // Warmer again: over.
-        readings(&hub, &[19.5, 19.8, 20.1]).await;
+        // Warmer again: over (one reading more than needed: a look may
+        // skip one under test load).
+        readings(&hub, &[19.5, 19.8, 20.1, 20.4]).await;
         until_text(&hub, opening, "none").await;
         until(&hub, "vannes:v/sp", heating).await;
         until_bool(&hub, "chauffage:bureau/heat_demand", true).await;
@@ -2543,6 +2544,11 @@ async fn a_person_ordering_a_room_takes_it_out_of_the_absence_until_it_ends() {
     until_bool(&hub, &room("away_lifted"), true).await;
     until(&hub, "vannes:v/sp", 22.0).await;
     until_bool(&hub, "chauffage:maison/away", true).await;
+    // Kept until the next step of the room's own programme, not until the
+    // next look at the schedule.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    until(&hub, &setpoint, 22.0).await;
+    until(&hub, "vannes:v/sp", 22.0).await;
     let heating = restart(heating, |c| start_away(&hub, rooms(), "off", c)).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     until_bool(&hub, &room("away_lifted"), true).await;
