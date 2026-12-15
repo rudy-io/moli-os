@@ -23,6 +23,9 @@
     const d = device(deviceOf(item));
     return itemTile(item, d, deviceKind(d));
   };
+  // A camera's pace: the one the house gave it among its cameras
+  // (`favorites.cameras[].refresh`), else every 15 s.
+  const pace = (id) => (home.config?.favorites?.cameras ?? []).find((c) => c.id === id)?.refresh ?? 15;
   const live = (item) => hub.connected === true && device(deviceOf(item))?.online !== false;
   const writable = (item) => {
     const [id, key] = splitPoint(item.point);
@@ -92,7 +95,7 @@
       {#each row as item, i (i)}
         {@const kind = tile(item)}
         {#if kind === 'camera'}
-          <div class="cam"><CameraTile id={item.camera} name={label(item)} refresh={15} onopen={() => (location.hash = '#/cameras')} /></div>
+          <div class="cam"><CameraTile id={item.camera} name={label(item)} refresh={pace(item.camera)} onopen={() => (location.hash = '#/cameras')} /></div>
         {:else if kind === 'light'}
           <LightTile id={item.device} name={item.name ?? null} icon={item.icon ?? 'light'} />
         {:else if kind === 'cover'}

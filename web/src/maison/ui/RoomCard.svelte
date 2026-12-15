@@ -5,6 +5,7 @@
   import Icon from './Icon.svelte';
   import { impulseIcon } from '../lib/icons.js';
   import LightTile from './LightTile.svelte';
+  import Slider from './Slider.svelte';
   import ClimateCard from './ClimateCard.svelte';
   import ValveCard from './ValveCard.svelte';
   import RadiatorTile from './RadiatorTile.svelte';
@@ -277,6 +278,24 @@
 
   let open = $state(null);
 
+  // Every lit lamp that dims gets its slider in the card itself: the level is
+  // the first thing people adjust, it must not hide behind the ⚙.
+  const dimmers = $derived(
+    room.lights.filter(
+      (d) => reachable(d.id) && isOn(d.id) && d.points.some((p) => p.key === 'brightness' && p.access?.write),
+    ),
+  );
+  // The level under the finger, then what was sent, until the lamp answers.
+  let live = $state({});
+  const timers = {};
+  function dim(d, v) {
+    live[d.id] = v;
+    clearTimeout(timers[d.id]);
+    timers[d.id] = setTimeout(() => delete live[d.id], 4000);
+    act(`${d.id}/brightness`, v, nameOf(d.id));
+  }
+  $effect(() => () => Object.values(timers).forEach(clearTimeout));
+
   /** What a device measuring its own draw (a plug with a meter) pulls now, in W;
    *  null when it measures nothing or has no reading. */
   function drawOf(d) {
@@ -404,6 +423,25 @@
         </div>
       {/each}
     </div>
+    {#if dimmers.length}
+      <div class="dims" role="group" aria-label={t('commun.piece.intensite_de', { name: room.name })}>
+        {#each dimmers as d (d.id)}
+          {@const level = live[d.id] ?? value(d.id, 'brightness') ?? 100}
+          <div class="dim">
+            <span class="dim-ico"><Icon name="sun" size={16} /></span>
+            <span class="dim-name">{nameOf(d.id)}</span>
+            <Slider
+              min={1}
+              max={100}
+              value={level}
+              label={t('commun.lampe.luminosite', { label: nameOf(d.id) })}
+              onlive={(v) => (live[d.id] = v)}
+              oncommit={(v) => dim(d, v)} />
+            <b class="num">{t('commun.pourcent', { n: Math.round(level) })}</b>
+          </div>
+        {/each}
+      </div>
+    {/if}
     {#if open && pads.some((p) => p.d.id === open)}
       {@const pad = pads.find((p) => p.d.id === open)}
       {#if pad?.isCover}
@@ -732,6 +770,43 @@
   }
 
   .pad.on small {
+    color: var(--warm-ink);
+  }
+
+  /* The levels of the lit lamps, one line each, under the pads. */
+  .dims {
+    display: grid;
+    gap: 2px;
+    margin-top: 10px;
+    padding: 4px 12px;
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+  }
+
+  .dim {
+    display: grid;
+    grid-template-columns: auto minmax(0, 7.5em) 1fr 3.2em;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .dim-ico {
+    display: grid;
+    place-items: center;
+    color: var(--warm);
+  }
+
+  .dim-name {
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dim b {
+    font-size: 13px;
+    text-align: right;
     color: var(--warm-ink);
   }
 

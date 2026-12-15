@@ -6,7 +6,7 @@
   "salon.tele_allumee": "La télé est allumée",
   "salon.soiree": "Une soirée à lancer",
   "salon.veille": "En veille",
-  "salon.aide_allumee": "Navigue avec la télécommande, ou demande à Moli.",
+  "salon.aide_allumee": "Navigue avec la télécommande, ou demande à {assistant}.",
   "salon.aide_eteinte": "Appuie sur le bouton rouge pour l’allumer.",
   "salon.ouvrir_une_appli": "Ouvrir une appli",
   "salon.ouvrir": "Ouvrir {app}",

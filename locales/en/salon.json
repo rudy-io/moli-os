@@ -6,7 +6,7 @@
   "salon.tele_allumee": "The TV is on",
   "salon.soiree": "Time for a night in",
   "salon.veille": "On standby",
-  "salon.aide_allumee": "Browse with the remote, or ask Moli.",
+  "salon.aide_allumee": "Browse with the remote, or ask {assistant}.",
   "salon.aide_eteinte": "Press the red button to turn it on.",
   "salon.ouvrir_une_appli": "Open an app",
   "salon.ouvrir": "Open {app}",

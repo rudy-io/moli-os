@@ -21,6 +21,38 @@ transcribe_model = "gpt-4o-mini-transcribe"   # voix → texte ; "" = pas de voi
 
 L'heure que Moli connaît est celle de la maison : `[server] timezone`.
 
+`enabled = false` : pas d'assistant du tout dans cette maison. Rien ne démarre et rien n'est gardé en
+mémoire : ni voix, ni récapitulatif, ni historique des échanges. Sans section `[assistant]`, Moli est
+là quand même, en attente d'une clé.
+
+### Son nom
+
+```toml
+[assistant]
+name = "Nova"                    # absent : « Moli »
+aliases = ["Novah", "Nouva"]     # facultatif : comment une transcription peut l'écrire
+```
+
+Chaque maison choisit le nom de son assistant ; « Moli » reste celui du projet et le nom par défaut.
+Le nom (des lettres, avec espaces, tirets ou apostrophes, 24 caractères au plus) est vérifié par
+`moli-os check-config`. Il est repris partout où l'assistant parle de lui ou est nommé : sa consigne
+(« Tu es Nova… »), le tableau de bord (`/api/session` et `/api/system` le donnent ; les textes de
+`locales/*` qui parlent de l'assistant disent `{assistant}`, rempli par `moli-i18n` et par `t()` dans
+l'interface), le journal (« Nova (voix) ») et le récapitulatif. Ce qui parle du **produit** (Moli OS,
+l'appli Moli, « redémarrer Moli ») garde « Moli ».
+
+**À la sonnette**, la reconnaissance se fait sur le texte transcrit : le nouveau nom marche tout de
+suite (« Hey Nova… », « Dis Nova… », « Énova »), avec les mêmes tolérances qu'avant (majuscules,
+accents, mot collé à celui d'avant, nom de plusieurs mots entendu en un ou en plusieurs). Les
+façons dont une transcription écrit le nom ne se devinent pas : `aliases` les liste. Avec un nom
+choisi, « Moli » n'appelle plus l'assistant à la porte, sauf s'il est dans `aliases`. Les enceintes
+de la maison, elles, ne disent jamais ni le nom, ni « Moli », ni un autre mot de réveil : un boîtier
+vocal peut encore réagir à « Hey Moli ».
+
+**Le mot de réveil des boîtiers vocaux est une autre affaire** : il est détecté sur l'appareil par un
+modèle microWakeWord, et changer le nom ne le change pas. Voir « Le mot de réveil » dans
+[satellite-vocal.md](satellite-vocal.md).
+
 `quiet_during_tv = true` : un boîtier vocal se tait tant qu'un écran joue dans sa pièce, sauf s'il a fait
 quelque chose (voir [satellite-vocal.md](satellite-vocal.md)).
 
@@ -174,7 +206,11 @@ numérotés `d1…dN` et leurs points) et les 25 outils du contrat (`tools/model
    `action (appui) [single|double|hold]` ; jamais une clé seule, ni un appui présenté comme un état.
 2. Boucle d'outils (6 tours maxi, le dernier sans outil) :
    - `show(cards)` : ce que l'écran affiche (`device`, `room`, `energy`, `weather`,
-     `remote`, `cameras`, `history`) ; cartes inventées ou masquées refusées.
+     `remote`, `cameras`, `history`, `custom`) ; cartes inventées ou masquées refusées.
+     `custom` : une carte de la maison (`home.json` › `cards`, #343) par son `id`, que le
+     prompt liste (« Cartes de la maison ») ; affichée comme sur l'Accueil, telle que le
+     serveur l'a résolue pour la personne (un invité n'a que ce qu'il peut voir), boutons
+     compris : chaque ordre passe par la garde.
    - `set(point, value)` : agit en `Origin::Assistant` → la garde s'applique comme à tout
      agent ; un ordre retenu revient à l'écran avec un bouton « Autoriser » (code PIN si
      besoin).

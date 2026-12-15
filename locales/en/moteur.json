@@ -12,6 +12,7 @@
   "moteur.verif.declencheur_inutile": "This trigger leads nowhere.",
   "moteur.verif.choisir_valeur": "Choose a device and a value.",
   "moteur.verif.appareil_introuvable": "Device not found ({appareil}).",
+  "moteur.verif.pas_camera": "{appareil} gives no image: it cannot go with the message.",
   "moteur.verif.valeur_absente": "“{appareil}” has no “{valeur}” value.",
   "moteur.verif.lecture_seule": "“{nom}” cannot be controlled, it can only be read.",
   "moteur.verif.comparaison_nombres": "Greater than / less than: only for numbers.",
@@ -36,8 +37,8 @@
   "moteur.verif.telephone": "No paired phone can receive notifications: install the Moli app.",
   "moteur.verif.ouvrir_sans_telephone": "« Open the app » only works with the phone: tick Phone as well.",
   "moteur.verif.voix": "No speaker can make announcements yet: nothing will be said out loud.",
-  "moteur.verif.ecrit_vide": "Tell Moli what to write.",
-  "moteur.verif.moli_absent": "Moli isn’t connected: this node won’t write anything.",
+  "moteur.verif.ecrit_vide": "Tell {assistant} what to write.",
+  "moteur.verif.moli_absent": "{assistant} isn’t connected: this node won’t write anything.",
   "moteur.verif.position_inconnue": "The house’s location is unknown ([automations] latitude/longitude): sunrise and sunset will come from the weather.",
   "moteur.verif.source_illisible": "Unreadable value from another point: it needs “from” (device/key) and, optionally, “add” (a number).",
   "moteur.verif.source_pas_nombre": "“{nom}” is not a number: it cannot be used here.",
@@ -56,6 +57,7 @@
   "moteur.valeur.depuis_ecart": "the “{libelle}” of {appareil} {ecart}",
   "moteur.valeur.reglage": "“{libelle}”",
   "moteur.valeur.reglage_ecart": "“{libelle}” {ecart}",
+  "moteur.valeur.plus": "{valeur} + “{libelle}”",
 
   "moteur.duree.h": "{heures} h",
   "moteur.duree.h_min": "{heures} h {minutes} min",
@@ -162,7 +164,8 @@
   "moteur.action.attendre": "wait {duree}",
   "moteur.action.attendre_que": "wait until {regle} (at most {duree})",
   "moteur.action.prevenir": "notify {lieux}: “{message}”",
-  "moteur.action.ecrire": "have Moli write a message",
+  "moteur.action.avec_image": "{action}, with the image of {camera}",
+  "moteur.action.ecrire": "have {assistant} write a message",
 
   "moteur.lieu.maison": "the house",
   "moteur.lieu.voix": "out loud",
@@ -174,10 +177,10 @@
   "moteur.etape.attendrait": "would wait {secondes} s",
   "moteur.etape.attendrait_jusqua": "would wait up to {secondes} s",
   "moteur.etape.au_plus": "at most {secondes} s",
-  "moteur.etape.texte_moli": "(text from Moli)",
-  "moteur.etape.moli_ecrirait": "Moli would write the text",
-  "moteur.etape.moli_absent": "Moli isn’t connected",
-  "moteur.etape.moli_lent": "Moli did not answer in time",
+  "moteur.etape.texte_moli": "(text from {assistant})",
+  "moteur.etape.moli_ecrirait": "{assistant} would write the text",
+  "moteur.etape.moli_absent": "{assistant} isn’t connected",
+  "moteur.etape.moli_lent": "{assistant} did not answer in time",
   "moteur.etape.declencheur_milieu": "trigger in the middle of the graph",
   "moteur.etape.retenu": "held back by the guard: {raison}",
   "moteur.etape.source_vide": "no value to read in {point}",
@@ -188,6 +191,8 @@
   "moteur.canal.annonce": "announcement",
   "moteur.canal.telephone": "phone",
   "moteur.canal.echec": "{canal} ({point}): {erreur}",
+  "moteur.canal.sans_image": "without the image of {camera} ({erreur})",
+  "moteur.canal.image_trop_lente": "it did not come in time",
 
   "moteur.pourquoi.essai": "Dry run",
   "moteur.pourquoi.main": "Started manually",
@@ -197,7 +202,7 @@
   "moteur.pourquoi.interrompu": "{pourquoi} · interrupted by a Moli restart",
 
   "moteur.qui.personne": "a person (house code)",
-  "moteur.qui.moli": "Moli",
+  "moteur.qui.moli": "{assistant}",
   "moteur.qui.agent": "an agent",
   "moteur.qui.import": "the Home Assistant import",
   "moteur.qui.agent_admin": "an admin agent",
@@ -217,5 +222,7 @@
   "moteur.refus.ouverture": "It acts on a lock, a garage door or a gate: a person approves it.",
   "moteur.verif.semaines": "The rhythm goes from 1 to 8 weeks.",
   "moteur.verif.semaine_depart": "One week in several needs its starting week (a date, 2026-09-23).",
-  "moteur.decrit.semaines": "{texte}, one week in {n} (from the week of {depuis})"
+  "moteur.decrit.semaines": "{texte}, one week in {n} (from the week of {depuis})",
+  "moteur.verif.image_protegee": "{camera} is in « {piece} », protected: its image only goes with a message if a person wrote it in [guard] notify_images (moli.toml).",
+  "moteur.canal.image_protegee": "camera in « {piece} », protected, and not in [guard] notify_images"
 }

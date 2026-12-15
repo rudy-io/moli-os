@@ -18,6 +18,11 @@
     return [...listed, ...others].map((c) => ({ ...c, locked: protectedRoom(roomOf(hub.devices[c.id]) ?? '') }));
   });
 
+  // A camera in a protected room plays live for a human session (the code),
+  // as the server allows its images and its live view; for anyone else, its
+  // images only (the server would refuse the offer).
+  const liveAllowed = (cam) => !cam.locked || hub.session?.human === true;
+
   let open = $state(null);
   let startWith = $state(null); // an event to play as the viewer opens
   const current = $derived(cameras.find((c) => c.id === open));
@@ -130,8 +135,8 @@
       {#key current.id}
         {#if pastOf(current.id)}
           <!-- Its past from the NVR: frieze, events, recordings, zones. -->
-          <CameraReview id={current.id} name={current.name} start={startWith} live={hub.devices[current.id]?.live && !current.locked && atHome} battery={current.battery} />
-        {:else if hub.devices[current.id]?.live && !current.locked && liveHere && noLive !== current.id}
+          <CameraReview id={current.id} name={current.name} start={startWith} live={hub.devices[current.id]?.live && liveAllowed(current) && atHome} battery={current.battery} />
+        {:else if hub.devices[current.id]?.live && liveAllowed(current) && liveHere && noLive !== current.id}
           <!-- Live video, played by this browser straight from the camera. -->
           <div class="live-slot"><LiveVideo id={current.id} onfail={() => (noLive = current.id)} /></div>
         {:else}

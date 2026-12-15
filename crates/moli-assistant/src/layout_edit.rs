@@ -122,6 +122,87 @@ pub fn set_brick(path: &Path, brick: &str, on: bool) -> Result<()> {
     write(path, &document)
 }
 
+/// The Accueil's list (`home`) before and after a person's change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeList {
+    /// `None`: the file had no list (the Accueil shows every card).
+    pub before: Option<Vec<String>>,
+    /// `None`: still no list (adding a card that is already shown).
+    pub after: Option<Vec<String>>,
+}
+
+/// Puts a card on the Accueil (`on`, at the end of `home`) or takes it off
+/// (it stays in `cards`), for the whole house. `known` are the Accueil's own
+/// cards; `custom:<id>` names one of the house's `cards`. Without a list,
+/// adding changes nothing (the card is shown already) and removing writes
+/// one: the Accueil as it was, without that card. `Ok(None)`: a name the
+/// Accueil does not know; nothing is written.
+pub fn set_home_card(
+    path: &Path,
+    name: &str,
+    on: bool,
+    known: &[&str],
+) -> Result<Option<HomeList>> {
+    let _one_at_a_time = EDITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut document = read(path)?;
+    let root = document
+        .as_object_mut()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "home.json is not an object"))?;
+    let ids: Vec<String> = root
+        .get("cards")
+        .and_then(Json::as_array)
+        .map(|cards| {
+            cards
+                .iter()
+                .filter_map(|c| c.get("id")?.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let is_known = |n: &str| {
+        known.contains(&n)
+            || n.strip_prefix("custom:")
+                .is_some_and(|id| ids.iter().any(|i| i == id))
+    };
+    if !is_known(name) {
+        return Ok(None);
+    }
+    let before: Option<Vec<String>> = root.get("home").and_then(Json::as_array).map(|list| {
+        let mut seen: Vec<String> = Vec::new();
+        for n in list.iter().filter_map(Json::as_str) {
+            if is_known(n) && !seen.iter().any(|s| s == n) {
+                seen.push(n.to_owned());
+            }
+        }
+        seen
+    });
+    let after = match (before.clone(), on) {
+        (None, true) => None,
+        (None, false) => Some(
+            ids.iter()
+                .map(|id| format!("custom:{id}"))
+                .chain(known.iter().map(|n| (*n).to_owned()))
+                .filter(|n| n != name)
+                .collect(),
+        ),
+        (Some(mut list), true) => {
+            if !list.iter().any(|n| n == name) {
+                list.push(name.to_owned());
+            }
+            Some(list)
+        }
+        (Some(list), false) => Some(list.into_iter().filter(|n| n != name).collect()),
+    };
+    if after != before
+        && let Some(list) = &after
+    {
+        root.insert("home".into(), json!(list));
+        write(path, &document)?;
+    }
+    Ok(Some(HomeList { before, after }))
+}
+
 /// Renames a room, the old name kept as an alias (so labels and devices that
 /// still say the old name keep resolving to the room). A room the file does
 /// not list yet (the devices name it) is added.
@@ -336,10 +417,71 @@ mod tests {
     }
 
     #[test]
+    fn a_card_goes_on_and_off_the_accueil_and_the_rest_of_the_file_stays() {
+        const KNOWN: &[&str] = &["warmth", "lights", "energy"];
+        let path = file(Some(
+            r#"{"title":"Chez nous","cards":[{"id":"portail","title":"Entrées"}]}"#,
+        ));
+        // No list: adding changes nothing, the card is shown already.
+        let added = set_home_card(&path, "custom:portail", true, KNOWN)
+            .unwrap()
+            .unwrap();
+        assert_eq!((added.before, added.after), (None, None));
+        assert!(json_of(&path).get("home").is_none());
+        // Removing writes the Accueil as it was, without the card.
+        let removed = set_home_card(&path, "lights", false, KNOWN)
+            .unwrap()
+            .unwrap();
+        assert_eq!(removed.before, None);
+        let written = json_of(&path);
+        assert_eq!(
+            written["home"],
+            json!(["custom:portail", "warmth", "energy"])
+        );
+        assert_eq!(written["title"], "Chez nous");
+        assert_eq!(written["cards"][0]["title"], "Entrées");
+        // Back at the end of the list.
+        let back = set_home_card(&path, "lights", true, KNOWN)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            back.after,
+            Some(vec![
+                "custom:portail".into(),
+                "warmth".into(),
+                "energy".into(),
+                "lights".into()
+            ])
+        );
+        // A name the Accueil does not know: nothing written.
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            set_home_card(&path, "custom:absente", true, KNOWN).unwrap(),
+            None
+        );
+        assert_eq!(
+            set_home_card(&path, "inconnue", false, KNOWN).unwrap(),
+            None
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn a_card_and_a_brick_changed_one_after_the_other_both_stay() {
+        let path = file(Some(r#"{"home":["energy","lights"]}"#));
+        set_home_card(&path, "energy", false, &["energy", "lights"]).unwrap();
+        set_brick(&path, "plan", false).unwrap();
+        let written = json_of(&path);
+        assert_eq!(written["home"], json!(["lights"]));
+        assert_eq!(written["bricks"]["off"], json!(["plan"]));
+    }
+
+    #[test]
     fn a_file_that_is_not_json_is_never_overwritten() {
         let path = file(Some("{ pas du json"));
         assert!(set_hidden(&path, "a:1", true).is_err());
         assert!(rename_room(&path, "Salon", "Séjour").is_err());
+        assert!(set_home_card(&path, "energy", false, &["energy"]).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ pas du json");
     }
 

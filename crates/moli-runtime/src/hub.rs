@@ -52,6 +52,9 @@ pub struct HubOptions {
     /// Devices (ids) a mirror still commands, on purpose: one speaker to try
     /// announcements on while the rest of the house stays the real one's.
     pub mirror_except: Vec<String>,
+    /// Where the history of configuration changes and its restore points
+    /// live. `None` keeps the history in memory, without restore points.
+    pub changes: Option<crate::changes::ChangesOptions>,
 }
 
 impl Default for HubOptions {
@@ -68,6 +71,7 @@ impl Default for HubOptions {
             command_timeout: Duration::from_secs(5),
             mirror: false,
             mirror_except: Vec::new(),
+            changes: None,
         }
     }
 }
@@ -255,6 +259,9 @@ struct Prepared {
     /// changes nothing when it was; a momentary point (a gate's pulse) is
     /// never resent.
     confirm: bool,
+    /// An image the order carries to its driver (a camera's, for a
+    /// message): beside the value, never in it, so never journaled.
+    attachment: Option<Arc<crate::media::Image>>,
 }
 
 /// An order held for a human, and who asked for it.
@@ -467,6 +474,8 @@ struct Inner {
     /// The latest order sent to each point, numbered: a followed order gives
     /// way to a newer one on the same point (see [`CONFIRM_WINDOW`]).
     orders: Mutex<HashMap<PointId, u64>>,
+    /// The history of configuration changes (labels, automations).
+    changes: crate::changes::Changes,
     opts: HubOptions,
     started: Instant,
 }
@@ -652,6 +661,7 @@ impl Hub {
             published: Mutex::new(HashMap::new()),
             voice: std::sync::OnceLock::new(),
             orders: Mutex::new(HashMap::new()),
+            changes: crate::changes::Changes::open(opts.changes.clone()),
             opts,
             started: Instant::now(),
         })))
@@ -865,7 +875,24 @@ impl Hub {
         actor: Option<String>,
         caller: Option<&str>,
     ) -> Result<(), CommandError> {
-        self.command_judged(point, value, origin, actor, caller, false)
+        self.command_judged(point, value, origin, actor, caller, false, None)
+            .await
+    }
+
+    /// [`Hub::command`] with an image beside the value, for the driver that
+    /// sends it on (a message with a camera's image). The order is judged,
+    /// journaled and followed as any other; the image is never journaled,
+    /// and an order held for a human does not keep it (it leaves without,
+    /// once approved). A driver that takes no image ignores it.
+    pub async fn command_with_image(
+        &self,
+        point: &PointId,
+        value: Value,
+        origin: Origin,
+        actor: Option<String>,
+        image: Arc<crate::media::Image>,
+    ) -> Result<(), CommandError> {
+        self.command_judged(point, value, origin, actor, None, false, Some(image))
             .await
     }
 
@@ -882,10 +909,11 @@ impl Hub {
         actor: Option<String>,
         caller: Option<&str>,
     ) -> Result<(), CommandError> {
-        self.command_judged(point, value, Origin::Assistant, actor, caller, true)
+        self.command_judged(point, value, Origin::Assistant, actor, caller, true, None)
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn command_judged(
         &self,
         point: &PointId,
@@ -894,6 +922,7 @@ impl Hub {
         actor: Option<String>,
         caller: Option<&str>,
         voice: bool,
+        attachment: Option<Arc<crate::media::Image>>,
     ) -> Result<(), CommandError> {
         let started = Instant::now();
         // Absurd inputs are refused before anything, and journaled without
@@ -919,7 +948,7 @@ impl Hub {
         // `0` and `0.0` are one number), not as it was spelt.
         let result = match self.prepare(point, &value) {
             Err(e) => Err(e),
-            Ok(prepared) => match self.verdict_for(
+            Ok(mut prepared) => match self.verdict_for(
                 point,
                 &prepared.value,
                 if voice && self.voice_light(point, &prepared.value) {
@@ -928,7 +957,10 @@ impl Hub {
                     origin
                 },
             ) {
-                Verdict::Allow => self.send_followed(prepared, origin, actor.as_ref()).await,
+                Verdict::Allow => {
+                    prepared.attachment = attachment;
+                    self.send_followed(prepared, origin, actor.as_ref()).await
+                }
                 Verdict::Approval(reason) => {
                     let id = self.hold(
                         point,
@@ -1070,6 +1102,7 @@ impl Hub {
             commands,
             inside,
             confirm: false,
+            attachment: None,
         })
     }
 
@@ -1439,6 +1472,39 @@ impl Hub {
             }
         }
         None
+    }
+
+    /// Why an automation may not attach this camera's image to a message:
+    /// the protected room (or device) it is in, unless a person listed it in
+    /// `[guard] notify_images`. Read again when the message leaves.
+    #[must_use]
+    pub fn notify_image_refused(&self, camera: &DeviceId) -> Option<String> {
+        let protection = self
+            .protected_room(camera)
+            .or_else(|| self.protected_device(camera))?;
+        let listed = self
+            .0
+            .opts
+            .guard
+            .notify_images
+            .iter()
+            .any(|c| c == camera.as_str());
+        (!listed).then_some(protection)
+    }
+
+    /// `[guard] notify_images` entries that are no camera the hub knows: a
+    /// typo, a device gone, or something that gives no image.
+    #[must_use]
+    pub fn notify_images_not_cameras(&self) -> Vec<String> {
+        let model = self.read();
+        self.0
+            .opts
+            .guard
+            .notify_images
+            .iter()
+            .filter(|c| !model.snapshots.contains_key(&DeviceId::from(c.as_str())))
+            .cloned()
+            .collect()
     }
 
     /// Protected devices the hub does not know: a typo, or a device gone.
@@ -1921,6 +1987,31 @@ impl Hub {
         );
     }
 
+    /// Journals a remote connector's event (connector.rs): who, which grant,
+    /// which assistant, never a token.
+    pub fn record_connector(
+        &self,
+        origin: Origin,
+        actor: Option<String>,
+        event: moli_core::ConnectorEvent,
+        grant: Option<String>,
+        client: Option<String>,
+        scope: Option<String>,
+    ) {
+        self.record(
+            origin,
+            actor,
+            Action::Connector {
+                event,
+                grant,
+                client,
+                scope,
+            },
+            Outcome::Ok,
+            Instant::now(),
+        );
+    }
+
     /// Every writable point with this key (`announce`…), without copying
     /// the model: cheap enough for a check run on every automation.
     #[must_use]
@@ -1968,6 +2059,28 @@ impl Hub {
         Some(name)
     }
 
+    /// Lets go of what is only kept for a moment: published media past their
+    /// few minutes, camera images past their freshness. Without it, the last
+    /// announcements and one image per camera stayed in memory for good.
+    pub fn forget_stale_media(&self) {
+        self.0
+            .published
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, (at, _)| at.elapsed() < PUBLISHED_TTL);
+        self.0
+            .images
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, slot| match slot.try_lock() {
+                Ok(last) => last
+                    .as_ref()
+                    .is_some_and(|(at, _)| at.elapsed() < IMAGE_FRESH),
+                // Someone is fetching an image right now: theirs to keep.
+                Err(_) => true,
+            });
+    }
+
     /// A media published a few minutes ago, by its name.
     #[must_use]
     pub fn published_media(&self, name: &str) -> Option<crate::media::Image> {
@@ -2012,10 +2125,20 @@ impl Hub {
         actor: Option<String>,
     ) -> Result<Label, LabelError> {
         let started = Instant::now();
+        let begun = self.0.changes.begin(origin, actor.as_deref()).await;
+        let before = self.label_json(device);
         let result = match self.label_verdict(device, &patch, origin) {
             Some(reason) => Err(LabelError::Guarded(reason)),
             None => self.write_label(device, patch).await,
         };
+        if result.is_ok() {
+            let target = crate::changes::Target::Label {
+                device: device.clone(),
+            };
+            self.0
+                .changes
+                .record(&begun, target, before, self.label_json(device));
+        }
         let outcome = match &result {
             Ok(_) => Outcome::Ok,
             Err(e) => Outcome::Err(e.to_string()),
@@ -2050,9 +2173,19 @@ impl Hub {
     ) -> Result<Label, LabelError> {
         let started = Instant::now();
         let renames = matches!(origin, Origin::Ui | Origin::System | Origin::Household);
+        let begun = self.0.changes.begin(origin, actor.as_deref()).await;
+        let before = self.label_json(device);
         let result = self
             .write_point_label(device, key, name, renames || !named_elsewhere, renames)
             .await;
+        if result.is_ok() {
+            let target = crate::changes::Target::Label {
+                device: device.clone(),
+            };
+            self.0
+                .changes
+                .record(&begun, target, before, self.label_json(device));
+        }
         let outcome = match &result {
             Ok(_) => Outcome::Ok,
             Err(e) => Outcome::Err(e.to_string()),
@@ -2069,6 +2202,123 @@ impl Hub {
             started,
         );
         result
+    }
+
+    /// The history of configuration changes and its restore points.
+    #[must_use]
+    pub fn changes(&self) -> &crate::changes::Changes {
+        &self.0.changes
+    }
+
+    /// A device's label as the history keeps it (`null`: none).
+    #[must_use]
+    pub fn label_json(&self, device: &DeviceId) -> serde_json::Value {
+        self.read()
+            .labels
+            .get(device)
+            .and_then(|l| serde_json::to_value(l).ok())
+            .unwrap_or(serde_json::Value::Null)
+    }
+
+    /// Puts a whole label back (« Défaire »: what the history says it was).
+    /// The caller checked that nobody changed it since. Moving a device out
+    /// of or into a protected room stays a person's, as for any label; the
+    /// rule that an agent never renames does not hold here: the name put
+    /// back is the one that was there.
+    pub async fn restore_label(
+        &self,
+        device: &DeviceId,
+        label: Label,
+        origin: Origin,
+        actor: Option<String>,
+    ) -> Result<Label, LabelError> {
+        let started = Instant::now();
+        let begun = self.0.changes.begin(origin, actor.as_deref()).await;
+        let before = self.label_json(device);
+        let moves = self.read().labels.get(device).and_then(|l| l.room.clone()) != label.room;
+        let guarded = (moves && !matches!(origin, Origin::Ui | Origin::System))
+            .then(|| {
+                let rooms = self.rooms_of(device);
+                let rooms: Vec<&str> = rooms.iter().map(String::as_str).collect();
+                self.0.opts.guard.room_change_needs_human(&rooms)
+            })
+            .flatten();
+        let result = match guarded {
+            Some(why) => Err(LabelError::Guarded(moli_i18n::tr!(
+                "serveur.garde.changer_piece_humain",
+                why = why
+            ))),
+            None => self.write_whole_label(device, label).await,
+        };
+        if result.is_ok() {
+            let target = crate::changes::Target::Label {
+                device: device.clone(),
+            };
+            self.0
+                .changes
+                .record(&begun, target, before, self.label_json(device));
+        }
+        let outcome = match &result {
+            Ok(_) => Outcome::Ok,
+            Err(e) => Outcome::Err(e.to_string()),
+        };
+        let written = result.as_ref().ok().cloned().unwrap_or_default();
+        self.record(
+            origin,
+            actor,
+            Action::Label {
+                device: device.clone(),
+                label: written,
+            },
+            outcome,
+            started,
+        );
+        result
+    }
+
+    async fn write_whole_label(
+        &self,
+        device: &DeviceId,
+        label: Label,
+    ) -> Result<Label, LabelError> {
+        let _guard = self.0.label_write.lock().await;
+        let mut next = {
+            let model = self.read();
+            if !model.devices.contains_key(device) {
+                return Err(LabelError::UnknownDevice);
+            }
+            model.labels.clone()
+        };
+        let label = Label {
+            name: label
+                .name
+                .map(|n| clean_label(&n))
+                .filter(|n| !n.is_empty()),
+            room: label
+                .room
+                .map(|r| clean_label(&r))
+                .filter(|r| !r.is_empty()),
+            points: label
+                .points
+                .into_iter()
+                .map(|(k, v)| (k, clean_label(&v)))
+                .filter(|(_, v)| !v.is_empty())
+                .collect(),
+        };
+        if label.is_empty() {
+            next.remove(device);
+        } else {
+            next.insert(device.clone(), label.clone());
+        }
+        if let Some(path) = &self.0.opts.labels_path {
+            labels::save(path, &next).await?;
+        }
+        self.write().labels = next;
+        self.emit(Event::LabelChanged {
+            device: device.clone(),
+            label: label.clone(),
+        });
+        Ok(label)
     }
 
     /// `may_name`: the caller may name a point that has no name yet;
@@ -2224,6 +2474,7 @@ impl Hub {
             commands,
             inside,
             confirm,
+            attachment: None,
         })
     }
 
@@ -2396,6 +2647,7 @@ impl Hub {
             commands,
             inside: _,
             confirm: _,
+            attachment,
         } = prepared;
         let (reply, answer) = oneshot::channel();
         commands
@@ -2405,6 +2657,7 @@ impl Hub {
                 key,
                 value,
                 origin,
+                attachment,
                 deadline: Instant::now() + self.0.opts.command_timeout,
                 reply,
             })

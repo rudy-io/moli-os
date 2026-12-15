@@ -1,18 +1,56 @@
 <script>
   import { onMount } from 'svelte';
-  import { hub } from '../lib/home.svelte.js';
+  import { hub, home, note } from '../lib/home.svelte.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
-  import { calendarPresent, entries, byMonth, monthName, span, ongoing, DOTS } from '../lib/calendars.js';
+  import { calendarPresent, calendarsDeclared, entries, byMonth, monthName, span, ongoing, DOTS } from '../lib/calendars.js';
   import Icon from './Icon.svelte';
 
   /** Système › Calendrier: the house's calendars and the public holidays,
    *  the twelve months ahead (`/api/calendars`), read only. Shown in a house
-   *  with a `calendar` driver. Three months first, the twelve on request. */
+   *  whose `calendar` driver declares calendars (`.ics` files, online
+   *  addresses): with none, the family book and the public holidays are on
+   *  the Calendrier and Famille pages already. Three months first, the
+   *  twelve on request. */
   const FIRST_MONTHS = 3;
 
   let data = $state(null);
   let error = $state('');
   let all = $state(false);
+  // The online calendar whose address is being given, and the address typed.
+  let giving = $state(null);
+  let address = $state('');
+  let busy = $state(false);
+
+  /** An online calendar's secret address, given by a person (code asked):
+   *  kept encrypted by Moli, never shown again. */
+  async function give() {
+    const c = giving;
+    if (!c) return;
+    busy = true;
+    try {
+      const res = await fetch('/api/calendars/online', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'x-moli-origin': 'ui' },
+        body: JSON.stringify({ instance: c.instance, id: c.id, url: address.trim() }),
+      });
+      if (res.status === 403) {
+        home.held = { label: t('systeme.calendrier.adresse_titre', { nom: c.name }), reason: 'ton code', custom: give };
+        return;
+      }
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? res.statusText);
+      giving = null;
+      address = '';
+      note(t('systeme.calendrier.adresse_gardee', { nom: c.name }), 'info');
+      // The driver fetches it within the minute.
+      setTimeout(load, 70_000);
+      await load();
+    } catch (e) {
+      note(t('systeme.calendrier.adresse_erreur', { message: e.message }), 'error');
+    } finally {
+      busy = false;
+    }
+  }
 
   async function load() {
     try {
@@ -33,12 +71,13 @@
   });
 
   const present = $derived(calendarPresent(hub.drivers));
+  const declared = $derived(calendarsDeclared(data, error));
   const months = $derived(byMonth(entries(data)));
   const shown = $derived(all ? months : months.slice(0, FIRST_MONTHS));
   const dot = (index) => (index < 0 ? 'var(--warm-ink)' : DOTS[index % DOTS.length]);
 </script>
 
-{#if present}
+{#if present && declared}
   <section class="card calendar" aria-label={t('systeme.calendrier.titre')}>
     <div class="head">
       <span class="icon"><Icon name="calendar" size={20} /></span>
@@ -61,7 +100,29 @@
         <li><span class="dot" style:background={dot(-1)}></span>{t('systeme.calendrier.ferie')}</li>
       </ul>
 
-      {#each data.calendars.filter((c) => !c.read) as c (`${c.instance}:${c.id}`)}
+      {#each data.calendars.filter((c) => c.online) as c (`${c.instance}:${c.id}`)}
+        <div class="online">
+          <span class="ico" class:done={c.address}><Icon name={c.address ? 'ok' : 'lock'} size={16} /></span>
+          <span class="text">
+            <b>{c.name}</b>
+            <small class="muted">{c.address ? t('systeme.calendrier.adresse_donnee') : t('systeme.calendrier.adresse_absente')}</small>
+          </span>
+          <button class="btn" onclick={() => { giving = giving?.id === c.id && giving?.instance === c.instance ? null : c; address = ''; }}>
+            {c.address ? t('systeme.calendrier.remplacer') : t('systeme.calendrier.donner')}
+          </button>
+        </div>
+        {#if giving?.id === c.id && giving?.instance === c.instance}
+          <form class="give" onsubmit={(e) => (e.preventDefault(), give())} autocomplete="off">
+            <label>
+              {t('systeme.calendrier.adresse_label')}
+              <input bind:value={address} type="password" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" />
+            </label>
+            <small class="muted">{t('systeme.calendrier.adresse_aide')}</small>
+            <button class="btn primary" disabled={busy || !address.trim()}>{busy ? '…' : t('systeme.calendrier.enregistrer')}</button>
+          </form>
+        {/if}
+      {/each}
+      {#each data.calendars.filter((c) => !c.read && !(c.online && c.address === false)) as c (`${c.instance}:${c.id}`)}
         <p class="problem"><Icon name="warning" size={16} />{c.problem ?? t('systeme.calendrier.illisible', { nom: c.name })}</p>
       {/each}
       {#each data.calendars.filter((c) => c.more) as c (`${c.instance}:${c.id}`)}
@@ -100,6 +161,85 @@
 {/if}
 
 <style>
+  .online {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+  }
+
+  .online .ico {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--warm-soft);
+    color: var(--warm-ink);
+  }
+
+  .online .ico.done {
+    background: var(--good-soft);
+    color: var(--good);
+  }
+
+  .online .text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+  }
+
+  .give {
+    display: grid;
+    gap: 8px;
+    padding: 4px 2px;
+  }
+
+  .give label {
+    display: grid;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .give input {
+    min-height: 42px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+  }
+
+  .btn {
+    flex: none;
+    justify-self: start;
+    border: 0;
+    padding: 9px 16px;
+    border-radius: 999px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  .btn.primary {
+    background: var(--cool);
+    color: var(--on-cool);
+  }
+
+  .btn:disabled {
+    opacity: 0.5;
+  }
+
   .calendar {
     display: grid;
     gap: 14px;

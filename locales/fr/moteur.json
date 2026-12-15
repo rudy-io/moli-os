@@ -12,6 +12,7 @@
   "moteur.verif.declencheur_inutile": "Ce déclencheur ne mène à rien.",
   "moteur.verif.choisir_valeur": "Choisis un appareil et une valeur.",
   "moteur.verif.appareil_introuvable": "Appareil introuvable ({appareil}).",
+  "moteur.verif.pas_camera": "{appareil} ne donne pas d'image : elle ne peut pas accompagner le message.",
   "moteur.verif.valeur_absente": "« {appareil} » n'a pas de valeur « {valeur} ».",
   "moteur.verif.lecture_seule": "« {nom} » ne se commande pas, on peut seulement le lire.",
   "moteur.verif.comparaison_nombres": "Plus grand / plus petit : seulement pour des nombres.",
@@ -36,8 +37,8 @@
   "moteur.verif.telephone": "Aucun téléphone appairé ne reçoit de notification : installer l'appli Moli.",
   "moteur.verif.ouvrir_sans_telephone": "« Ouvrir l'appli » ne sert qu'avec le téléphone : cocher aussi Téléphone.",
   "moteur.verif.voix": "Aucune enceinte ne sait encore faire d'annonce : rien ne sera dit à voix haute.",
-  "moteur.verif.ecrit_vide": "Dis à Moli ce qu'il doit écrire.",
-  "moteur.verif.moli_absent": "Moli n'est pas branché : ce nœud n'écrira rien.",
+  "moteur.verif.ecrit_vide": "Dis à {assistant} ce qu'il doit écrire.",
+  "moteur.verif.moli_absent": "{assistant} n'est pas branché : ce nœud n'écrira rien.",
   "moteur.verif.position_inconnue": "Position de la maison inconnue ([automations] latitude/longitude) : le soleil se lira sur la météo.",
   "moteur.verif.source_illisible": "Valeur lue ailleurs illisible : il faut « from » (appareil/valeur) et, en option, « add » (un nombre).",
   "moteur.verif.source_pas_nombre": "« {nom} » n'est pas un nombre : il ne peut pas servir ici.",
@@ -56,6 +57,7 @@
   "moteur.valeur.depuis_ecart": "« {libelle} » de {appareil} {ecart}",
   "moteur.valeur.reglage": "« {libelle} »",
   "moteur.valeur.reglage_ecart": "« {libelle} » {ecart}",
+  "moteur.valeur.plus": "{valeur} + « {libelle} »",
 
   "moteur.duree.h": "{heures} h",
   "moteur.duree.h_min": "{heures} h {minutes}",
@@ -162,7 +164,8 @@
   "moteur.action.attendre": "attendre {duree}",
   "moteur.action.attendre_que": "attendre que {regle} (au plus {duree})",
   "moteur.action.prevenir": "prévenir {lieux} : « {message} »",
-  "moteur.action.ecrire": "faire écrire un message par Moli",
+  "moteur.action.avec_image": "{action}, avec l'image de {camera}",
+  "moteur.action.ecrire": "faire écrire un message par {assistant}",
 
   "moteur.lieu.maison": "la maison",
   "moteur.lieu.voix": "à voix haute",
@@ -174,10 +177,10 @@
   "moteur.etape.attendrait": "attendrait {secondes} s",
   "moteur.etape.attendrait_jusqua": "attendrait jusqu'à {secondes} s",
   "moteur.etape.au_plus": "au plus {secondes} s",
-  "moteur.etape.texte_moli": "(texte de Moli)",
-  "moteur.etape.moli_ecrirait": "Moli écrirait le texte",
-  "moteur.etape.moli_absent": "Moli n'est pas branché",
-  "moteur.etape.moli_lent": "Moli n'a pas répondu à temps",
+  "moteur.etape.texte_moli": "(texte de {assistant})",
+  "moteur.etape.moli_ecrirait": "{assistant} écrirait le texte",
+  "moteur.etape.moli_absent": "{assistant} n'est pas branché",
+  "moteur.etape.moli_lent": "{assistant} n'a pas répondu à temps",
   "moteur.etape.declencheur_milieu": "déclencheur au milieu du graphe",
   "moteur.etape.retenu": "retenu par la garde : {raison}",
   "moteur.etape.source_vide": "pas de valeur à lire dans {point}",
@@ -188,6 +191,8 @@
   "moteur.canal.annonce": "annonce",
   "moteur.canal.telephone": "téléphone",
   "moteur.canal.echec": "{canal} ({point}) : {erreur}",
+  "moteur.canal.sans_image": "sans l'image de {camera} ({erreur})",
+  "moteur.canal.image_trop_lente": "elle n'est pas venue à temps",
 
   "moteur.pourquoi.essai": "Essai à blanc",
   "moteur.pourquoi.main": "Lancée à la main",
@@ -197,7 +202,7 @@
   "moteur.pourquoi.interrompu": "{pourquoi} · interrompu par un redémarrage de Moli",
 
   "moteur.qui.personne": "une personne (code)",
-  "moteur.qui.moli": "Moli",
+  "moteur.qui.moli": "{assistant}",
   "moteur.qui.agent": "un agent",
   "moteur.qui.import": "l'import Home Assistant",
   "moteur.qui.agent_admin": "un agent d'administration",
@@ -217,5 +222,7 @@
   "moteur.refus.ouverture": "Il agit sur une serrure, une porte de garage ou un portail : une personne le valide.",
   "moteur.verif.semaines": "Le rythme va de 1 à 8 semaines.",
   "moteur.verif.semaine_depart": "Une semaine sur plusieurs a besoin de sa semaine de départ (une date, 2026-09-23).",
-  "moteur.decrit.semaines": "{texte}, une semaine sur {n} (à partir de la semaine du {depuis})"
+  "moteur.decrit.semaines": "{texte}, une semaine sur {n} (à partir de la semaine du {depuis})",
+  "moteur.verif.image_protegee": "{camera} est dans « {piece} », protégée : son image ne part dans un message que si une personne l'a écrite dans [guard] notify_images (moli.toml).",
+  "moteur.canal.image_protegee": "caméra dans « {piece} », protégée, et absente de [guard] notify_images"
 }

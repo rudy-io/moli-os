@@ -7,7 +7,9 @@
    *  several rooms take the look; the one in place is marked. Names, icons
    *  and colours come from the house's layout (`scenes` in `home.json`),
    *  which also picks which ones show and in which order. With a rhythm of
-   *  the day, a switch says whether lights follow it. */
+   *  the day, a switch says whether lights follow it. `plain`: in a card
+   *  of its own (no line above). */
+  let { plain = false } = $props();
   const ID = 'scenes:maison';
   const d = $derived(device(ID));
   const point = (key) => d?.points.find((p) => p.key === key && p.access?.write);
@@ -31,7 +33,7 @@
 </script>
 
 {#if list.length || hasRhythm}
-  <div class="scenes">
+  <div class="scenes" class:plain>
     <div class="head">
       <span class="title"><Icon name="movie" size={16} />{t('maison.accueil.scenes')}</span>
       {#if hasRhythm}
@@ -61,6 +63,13 @@
     border-top: 1px solid var(--line);
     display: grid;
     gap: 12px;
+  }
+
+  /* In a card of its own: no line above. */
+  .scenes.plain {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
   }
 
   .head {

@@ -71,6 +71,7 @@ timezone = "Europe/Paris"
 # protected_rooms = ["Chambre", "Chambre des enfants"]
 # protected_devices = ["z2m:0x00124b0000aa0013"]   # whatever their room
 # protected_points = ["z2m:0x00124b0000aa0014/state_l2"]   # one value only (a strip's outlet)
+# notify_images = ["frigate:allee"]   # protected-room cameras whose image may go with a message
 #
 # [guard.quiet_hours]
 # from = "21:00"
@@ -89,6 +90,13 @@ timezone = "Europe/Paris"
 # order nor an automation acting on one, unless:
 # [mcp.admin]
 # openings = true
+
+# The remote connector: Claude, ChatGPT… reach the house from the Internet
+# with a grant a person gives in the dashboard (System page, Connectors card),
+# behind the house's tunnel or proxy (docs/components/connecteur.md).
+# [mcp.remote]
+# url = "https://home.example/connector/mcp"
+# max_days = 365
 
 # Energy: cumulative counters (Wh or kWh) become kWh and cost per hour,
 # kept forever in data/energy.db. Roles: grid (billed: the reference),
@@ -407,6 +415,7 @@ base_topic = "zigbee2mqtt"
 # node = "pve"                 # only when the cluster has several nodes
 # full_percent = 90            # memory, disk or storage above this: a problem
 # backup_hours = 26            # no successful backup for this long: a problem
+
 # La voiture (son API officielle) : batterie, autonomie, recharge, puissance,
 # portes, mode vigie et les six commandes (charge, verrou, vigie). Le compte
 # se connecte une fois depuis le tableau de bord, réservé au propriétaire
@@ -433,6 +442,15 @@ base_topic = "zigbee2mqtt"
 # poll_charging_s = 300                            # lecture complète pendant la recharge
 # poll_idle_s = 600                                # éveillée et au repos (branchée sans charge y compris)
 # poll_asleep_s = 3600                             # endormie
+
+# Segway Navimow robotic mowers, through Navimow's cloud. Signed in from the dashboard (System → Navimow
+# account); needs the master key (the session is kept in the vault). See integrations/navimow/onboarding.md.
+# [[driver]]
+# id = "navimow"
+# kind = "navimow"
+#
+# [driver.options]
+# poll_secs = 30
 
 # Moli, l'assistant (API compatible OpenAI). Clé : <source> | moli-os secrets set assistant api_key
 # [assistant]

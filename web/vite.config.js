@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 // The dashboard's words live in locales/ at the repository's root: without
 // them every text would show its key, so the build refuses to go on.
@@ -11,7 +12,15 @@ if (!existsSync(new URL('../locales/fr', import.meta.url))) {
 // `MOLI_URL=http://192.168.1.x:8790 npm run dev` to develop against a live hub.
 const target = process.env.MOLI_URL ?? 'http://127.0.0.1:8790';
 
+// `node --test` runs each test file in its own process. Sharing
+// node_modules/.vite, they would rewrite the bundles another one is reading
+// (ERR_OUTDATED_OPTIMIZED_DEP) or wait for ever: each has its own cache,
+// gone with it.
+const testCache = process.env.NODE_TEST_CONTEXT && fileURLToPath(new URL(`node_modules/.vite-test/${process.pid}`, import.meta.url));
+if (testCache) process.once('exit', () => rmSync(testCache, { recursive: true, force: true }));
+
 export default defineConfig({
+  ...(testCache && { cacheDir: testCache }),
   plugins: [svelte()],
   build: { target: 'es2022', cssCodeSplit: false, reportCompressedSize: true },
   // The catalogues (locales/, at the repository's root) are shared with the server.

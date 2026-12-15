@@ -1,7 +1,7 @@
 {
   "parler.titre": "Faire parler la maison",
-  "parler.sous_titre": "Écris une phrase, choisis où Moli la dit : la sonnette, une Echo, la Sonos, le boîtier vocal…",
-  "parler.texte": "Ce que Moli doit dire",
+  "parler.sous_titre": "Écris une phrase, choisis où {assistant} la dit : la sonnette, une Echo, la Sonos, le boîtier vocal…",
+  "parler.texte": "Ce que {assistant} doit dire",
   "parler.placeholder": "À table !",
   "parler.envoi": "Envoi…",
   "parler.dire": "Dire",

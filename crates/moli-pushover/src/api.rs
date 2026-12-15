@@ -1,6 +1,7 @@
 //! The Pushover API, as little of it as Moli needs: check the keys, read the
-//! month's quota, send a message. Form-encoded requests to `api.pushover.net`,
-//! the answers bounded. The application token and the user key go only in
+//! month's quota, send a message, with a camera's image when an automation
+//! joins one. Form-encoded requests to `api.pushover.net` (multipart with an
+//! image), the answers bounded. The application token and the user key go only in
 //! request bodies (and, for the quota, in the query Pushover asks for): never
 //! in an error, never in a log.
 
@@ -11,11 +12,15 @@ use http::header::{CONTENT_TYPE, HeaderMap};
 use http::{Method, Request, StatusCode};
 use http_body_util::Full;
 use moli_runtime::BoxFuture;
+use moli_runtime::media::Image;
 use serde_json::Value as Json;
 
 pub(crate) const HOST: &str = "api.pushover.net";
 const LIMIT: Duration = Duration::from_secs(15);
 const MAX_BODY: usize = 64 * 1024;
+/// Pushover takes images up to 5 MB; a larger one is left out, the text
+/// still leaves.
+pub(crate) const MAX_IMAGE: usize = 5_000_000;
 /// Pushover's own explanations, a line at most.
 const MAX_WHY: usize = 200;
 
@@ -95,6 +100,7 @@ pub(crate) struct Options {
     pub sound: Option<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Client<'a> {
     web: &'a dyn Web,
     token: String,
@@ -144,11 +150,13 @@ impl<'a> Client<'a> {
         })
     }
 
-    /// Sends one message; the quota Pushover reports along, when it does.
+    /// Sends one message, with `image` when there is one Pushover takes (an
+    /// image, 5 MB at most); the quota Pushover reports along, when it does.
     pub(crate) async fn send(
         &self,
         message: &Message,
         options: &Options,
+        image: Option<&Image>,
     ) -> Result<Option<Quota>, Failure> {
         let devices = options.devices.join(",");
         let priority = options.priority.to_string();
@@ -157,7 +165,7 @@ impl<'a> Client<'a> {
             ("user", &self.user),
             ("title", &message.title),
             ("message", &message.body),
-            // The text stays text: no HTML, no link, no attachment.
+            // The text stays text: no HTML, no link.
             ("html", "0"),
             ("priority", &priority),
         ];
@@ -167,9 +175,14 @@ impl<'a> Client<'a> {
         if let Some(sound) = &options.sound {
             fields.push(("sound", sound));
         }
-        let (headers, _) = self
-            .exchange(post("/1/messages.json", form(&fields)))
-            .await?;
+        let request = match image
+            .filter(|i| attachable(i))
+            .and_then(|i| multipart("/1/messages.json", &fields, i))
+        {
+            Some(request) => request,
+            None => post("/1/messages.json", form(&fields)),
+        };
+        let (headers, _) = self.exchange(request).await?;
         Ok(quota(&headers))
     }
 
@@ -239,6 +252,26 @@ fn quota(headers: &HeaderMap) -> Option<Quota> {
     })
 }
 
+/// An image Pushover takes: its type says image, its size fits.
+pub(crate) fn attachable(image: &Image) -> bool {
+    moli_net::multipart::image_type(&image.content_type).is_some()
+        && !image.bytes.is_empty()
+        && image.bytes.len() <= MAX_IMAGE
+}
+
+/// `multipart/form-data`: the fields, then the image as `attachment`
+/// (`moli_net::multipart`: random boundary, image type from a fixed list).
+fn multipart(path: &str, fields: &[(&str, &str)], image: &Image) -> Option<Request<Full<Bytes>>> {
+    let (content_type, body) =
+        moli_net::multipart::form(fields, "attachment", &image.content_type, &image.bytes)?;
+    Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(CONTENT_TYPE, content_type)
+        .body(Full::new(Bytes::from(body)))
+        .ok()
+}
+
 /// `application/x-www-form-urlencoded`, as browsers write it.
 pub(crate) fn form(fields: &[(&str, &str)]) -> String {
     let mut out = String::new();
@@ -280,6 +313,7 @@ pub(crate) mod fake {
     pub struct Asked {
         pub method: String,
         pub path: String,
+        pub content_type: String,
         pub body: String,
     }
 
@@ -323,6 +357,12 @@ pub(crate) mod fake {
                 self.asked.lock().unwrap().push(Asked {
                     method: head.method.to_string(),
                     path: head.uri.to_string(),
+                    content_type: head
+                        .headers
+                        .get(CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or_default()
+                        .to_owned(),
                     body: String::from_utf8_lossy(&body).into_owned(),
                 });
                 let reply = self.script.lock().unwrap().pop_front();
@@ -380,7 +420,7 @@ mod tests {
             priority: 1,
             sound: Some("magic".into()),
         };
-        let quota = client.send(&message(), &options).await.unwrap();
+        let quota = client.send(&message(), &options, None).await.unwrap();
         assert_eq!(
             quota,
             Some(Quota {
@@ -403,11 +443,70 @@ mod tests {
         assert!(!body.contains("url=") && !body.contains("attachment"));
     }
 
+    fn jpeg(size: usize) -> Image {
+        let mut bytes = vec![0xFF, 0xD8, 0xFF];
+        bytes.resize(size, b'x');
+        Image {
+            content_type: "image/jpeg".into(),
+            bytes,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_image_leaves_as_the_attachment_of_a_multipart_form() {
+        let web = Fake::default().then(Fake::ok());
+        let client = Client::new(&web, TOKEN.into(), USER.into());
+        client
+            .send(&message(), &Options::default(), Some(&jpeg(1000)))
+            .await
+            .unwrap();
+        let asked = &web.asked()[0];
+        let boundary = asked
+            .content_type
+            .strip_prefix("multipart/form-data; boundary=")
+            .expect("multipart");
+        let body = &asked.body;
+        assert!(body.starts_with(&format!("--{boundary}\r\n")));
+        assert!(body.ends_with(&format!("\r\n--{boundary}--\r\n")));
+        assert!(body.contains(&format!("name=\"token\"\r\n\r\n{TOKEN}\r\n")));
+        assert!(body.contains("name=\"message\"\r\n\r\nLe linge est prêt & sec\r\n"));
+        assert!(body.contains("name=\"html\"\r\n\r\n0\r\n"));
+        assert!(body.contains(
+            "name=\"attachment\"; filename=\"image.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+        ));
+        assert!(body.contains(&"x".repeat(997)));
+    }
+
+    #[tokio::test]
+    async fn an_image_too_big_or_not_an_image_stays_home_and_the_text_leaves() {
+        let web = Fake::default().then(Fake::ok()).then(Fake::ok());
+        let client = Client::new(&web, TOKEN.into(), USER.into());
+        let big = jpeg(MAX_IMAGE + 1);
+        let text = Image {
+            content_type: "text/html".into(),
+            bytes: b"<html>".to_vec(),
+        };
+        for image in [&big, &text] {
+            client
+                .send(&message(), &Options::default(), Some(image))
+                .await
+                .unwrap();
+        }
+        for asked in web.asked() {
+            assert_eq!(asked.content_type, "application/x-www-form-urlencoded");
+            assert!(asked.body.contains("message=Le+linge"));
+            assert!(!asked.body.contains("attachment"));
+        }
+    }
+
     #[tokio::test]
     async fn without_devices_or_sound_the_account_decides() {
         let web = Fake::default().then(Fake::ok());
         let client = Client::new(&web, TOKEN.into(), USER.into());
-        assert_eq!(client.send(&message(), &Options::default()).await, Ok(None));
+        assert_eq!(
+            client.send(&message(), &Options::default(), None).await,
+            Ok(None)
+        );
         let body = &web.asked()[0].body;
         assert!(!body.contains("device=") && !body.contains("sound="));
         assert!(body.contains("priority=0"));
@@ -422,7 +521,7 @@ mod tests {
         ));
         let client = Client::new(&web, TOKEN.into(), USER.into());
         let failure = client
-            .send(&message(), &Options::default())
+            .send(&message(), &Options::default(), None)
             .await
             .unwrap_err();
         assert!(matches!(failure, Failure::Refused { status: 400, .. }));
@@ -443,7 +542,7 @@ mod tests {
         ));
         let client = Client::new(&web, TOKEN.into(), USER.into());
         assert_eq!(
-            client.send(&message(), &Options::default()).await,
+            client.send(&message(), &Options::default(), None).await,
             Err(Failure::Quota {
                 reset: Some(1_800_000_000)
             })
@@ -464,19 +563,19 @@ mod tests {
         let client = Client::new(&web, TOKEN.into(), USER.into());
         let o = Options::default();
         assert_eq!(
-            client.send(&message(), &o).await,
+            client.send(&message(), &o, None).await,
             Err(Failure::Server { status: 503 })
         );
         assert!(matches!(
-            client.send(&message(), &o).await,
+            client.send(&message(), &o, None).await,
             Err(Failure::Network(_))
         ));
         assert_eq!(
-            client.send(&message(), &o).await,
+            client.send(&message(), &o, None).await,
             Err(Failure::Server { status: 200 })
         );
         assert!(matches!(
-            client.send(&message(), &o).await,
+            client.send(&message(), &o, None).await,
             Err(Failure::Refused { status: 200, .. })
         ));
     }

@@ -74,7 +74,7 @@ pub(crate) async fn system(
         { "id": "energy", "name": moli_i18n::tr!("serveur.systeme.brique.energy"), "active": energy.is_some(), "facts": energy_facts },
         { "id": "automations", "name": moli_i18n::tr!("serveur.systeme.brique.automations"), "active": autos.is_some(), "facts": automation_facts },
         {
-            "id": "assistant", "name": "Moli",
+            "id": "assistant", "name": moli_i18n::assistant(),
             "active": moli.as_ref().is_some_and(|m| m.status()["ready"] == json!(true)),
             "facts": moli.as_ref().map(moli_assistant::Assistant::status).unwrap_or_default(),
         },

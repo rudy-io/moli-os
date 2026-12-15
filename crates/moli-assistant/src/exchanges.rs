@@ -125,7 +125,8 @@ struct OnDisk {
 impl Exchanges {
     /// Reads what the file holds, keeps the last 30 days and rewrites it.
     pub(crate) fn open(&self, path: PathBuf, now_ms: i64) {
-        let old: VecDeque<Exchange> = std::fs::read_to_string(&path)
+        // Only the last lines that could be kept: never the whole file.
+        let old: VecDeque<Exchange> = moli_runtime::tail::last_lines(&path, MAX)
             .unwrap_or_default()
             .lines()
             .filter_map(|line| serde_json::from_str(line).ok())
@@ -155,7 +156,9 @@ impl Exchanges {
         };
         // Pruned while Moli runs too, not only at start (this exchange kept).
         if disk.added + 1 >= PRUNE_EVERY || now_ms - disk.pruned_ms >= PRUNE_AFTER_MS {
-            rewrite(&path, &keep(kept.clone(), now_ms));
+            // Pruned in place (the memory keeps the same 30 days as the file), not on a copy.
+            kept.retain(|e| e.at >= now_ms - KEEP_MS);
+            rewrite(&path, &kept);
             disk.added = 0;
             disk.pruned_ms = now_ms;
         } else if let Ok(line) = line {
@@ -194,16 +197,19 @@ fn keep(mut all: VecDeque<Exchange>, now_ms: i64) -> VecDeque<Exchange> {
 /// The file, whole: written aside, flushed, then renamed over the old one
 /// (never half written).
 fn rewrite(path: &Path, kept: &VecDeque<Exchange>) {
-    let text: String = kept
-        .iter()
-        .filter_map(|e| serde_json::to_string(e).ok())
-        .map(|line| line + "\n")
-        .collect();
     let aside = path.with_extension("jsonl.tmp");
+    // Line by line through a small buffer: never the whole file as one string.
     let written = std::fs::File::create(&aside)
-        .and_then(|mut f| {
-            f.write_all(text.as_bytes())?;
-            f.sync_all()
+        .and_then(|f| {
+            let mut out = std::io::BufWriter::new(f);
+            for e in kept {
+                if serde_json::to_writer(&mut out, e).is_ok() {
+                    out.write_all(b"\n")?;
+                }
+            }
+            out.into_inner()
+                .map_err(std::io::IntoInnerError::into_error)?
+                .sync_all()
         })
         .and_then(|()| std::fs::rename(&aside, path));
     if let Err(e) = written {

@@ -50,6 +50,12 @@ pub struct GuardPolicy {
     /// a room (`protect_unassigned`), `dashboard = "pin"` and the code each
     /// time keep holding it. Off by default; written by a person, in the file.
     pub voice_lights: bool,
+    /// Cameras whose image an automation may attach to a message although
+    /// they are in a protected room or a protected device (a camera filming
+    /// the drive from the garage). Ids, written by a person, in the file:
+    /// no surface adds one. Only for `notify`: snapshots for agents, the
+    /// dashboard and the TV keep their own rules.
+    pub notify_images: Vec<String>,
 }
 
 /// Orders on a point: the point, and the values concerned (none listed:
@@ -186,7 +192,8 @@ pub struct QuietStatus {
 /// spaces, and accents (typed or not, in whatever Unicode form): « Petite
 /// chambre » is « petite  chambre », « Chambre a coucher » is « Chambre à
 /// coucher ». Erring towards a match only ever protects more.
-pub(crate) fn same_room(a: &str, b: &str) -> bool {
+#[must_use]
+pub fn same_room(a: &str, b: &str) -> bool {
     // Decompose, then drop the accents: « Chambre a coucher » typed without
     // its accent is still « Chambre à coucher ».
     let norm = |s: &str| {
@@ -384,6 +391,7 @@ mod tests {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         }
     }
 
@@ -444,6 +452,7 @@ mod tests {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         };
         // No protected room, no quiet hours: a script, an agent, the command
         // line and the dashboard without a code still wait for the code.
@@ -545,6 +554,7 @@ mod tests {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         };
         let night = at("2026-10-02T21:30:00Z");
         assert!(matches!(
@@ -609,6 +619,7 @@ mod tests {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         };
         assert!(quiet_salon.room_change_needs_human(&["salon"]).is_some());
         assert!(quiet_salon.room_change_needs_human(&["Grenier"]).is_none());
@@ -626,6 +637,7 @@ mod tests {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         };
         assert!(matches!(
             p.check(&[], Origin::Mcp, at("2026-10-03T12:00:00Z")),

@@ -8,9 +8,11 @@
   import Rules from '../moli/Rules.svelte';
   import AlexaAccount from '../ui/AlexaAccount.svelte';
   import EngieAccount from '../ui/EngieAccount.svelte';
+  import NavimowAccount from '../ui/NavimowAccount.svelte';
   import DashboardCode from '../ui/DashboardCode.svelte';
   import WallCard from '../ui/WallCard.svelte';
   import PeopleCard from '../ui/PeopleCard.svelte';
+  import ConnectorsCard from '../ui/ConnectorsCard.svelte';
   import CalendarCard from '../ui/CalendarCard.svelte';
   import BricksCard from '../ui/BricksCard.svelte';
   import { hub, home, hidden, watches } from '../lib/home.svelte.js';
@@ -189,6 +191,9 @@
 
   <DashboardCode />
 
+  <!-- Only with [mcp.remote]: the assistants let in from the Internet. -->
+  <ConnectorsCard />
+
   <!-- What the house shows, for every screen. -->
   <BricksCard />
 
@@ -211,6 +216,8 @@
     <a class="more-link" href="#/airzone/installation">{t('systeme.airzone.entry_court')}<Icon name="chevron-right" size={16} /></a>
   {/if}
 
+  <a class="somfy-entry" href="#/historique"><Icon name="history" size={24} /><span><strong>{t('systeme.historique.titre')}</strong><br />{t('systeme.historique.entree')}</span><Icon name="chevron-right" size={20} /></a>
+
   <AssistantSettings />
 
   <AssistantExchanges />
@@ -219,6 +226,8 @@
   <AlexaAccount />
 
   <EngieAccount />
+
+  <NavimowAccount />
 
   <TuyaCloudKeys />
 

@@ -109,7 +109,7 @@ async fn http_failures_invalid_json_and_timeout_are_not_success() {
         (StatusCode::INTERNAL_SERVER_ERROR, "{}", 0),
         (StatusCode::OK, "{", 0),
         (StatusCode::OK, "", 0),
-        (StatusCode::OK, "{}", 100),
+        (StatusCode::OK, "{}", 5_000),
     ] {
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = calls.clone();
@@ -145,7 +145,7 @@ async fn http_failures_invalid_json_and_timeout_are_not_success() {
                 "PUT",
                 "hvac",
                 &json!({"systemID":1,"zoneID":2,"on":1}),
-                Duration::from_millis(40)
+                Duration::from_millis(500)
             )
             .await
             .is_err()
@@ -723,14 +723,12 @@ async fn tls_server(
     }
     let private_key =
         rustls::pki_types::PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der());
-    let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(vec![certificate.cert.der().clone()], private_key.into())
-    .unwrap();
+    let server = rustls::ServerConfig::builder_with_provider(moli_net::tls_provider())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.cert.der().clone()], private_key.into())
+        .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let count = Arc::new(AtomicUsize::new(0));

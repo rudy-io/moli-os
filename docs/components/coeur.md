@@ -130,6 +130,10 @@ un humain.**
   obéi ; son éditeur signale l'appareil.
 - `protected_points` : la même règle pour une seule valeur (`"<appareil>/<clé>"`) : la prise
   d'une multiprise derrière un ordinateur ou un congélateur, sans protéger ses voisines.
+- `notify_images` : les caméras d'une pièce (ou d'un appareil) protégée dont un automatisme
+  peut joindre l'image à un message (une caméra de garage qui filme l'allée). Sans elle, la
+  vérification refuse une telle caméra et l'envoi la retire. Messages seulement (voir
+  [automatismes](automatismes.md)).
 - `quiet_hours` : une plage horaire (par exemple 21 h → 7 h 30, fuseau de la config), pour
   toutes les pièces ou celles listées dans `rooms`.
 - **Commandes de machine** (sémantique `control` : mettre en pause ou annuler une impression

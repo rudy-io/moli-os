@@ -67,6 +67,21 @@ export async function reloadLayout() {
   }
 }
 
+/** A card put on the Accueil (`on`) or taken off it, by a person (#343):
+ *  home.json `home` rewritten by the server, the layout read again. */
+export async function placeCard(name, on) {
+  try {
+    const res = await fetch(`/api/home/cards/${encodeURIComponent(name)}`, { method: on ? 'POST' : 'DELETE' });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error ?? res.statusText);
+    await reloadLayout();
+    return true;
+  } catch (err) {
+    note(err.message, 'warn');
+    return false;
+  }
+}
+
 export function note(text, tone = 'info') {
   // The same words already on screen: once is enough (fifteen volume presses
   // that all fail must not stack fifteen banners).
@@ -162,7 +177,8 @@ export const motion = (id) =>
 
 /** A sensor's battery (not a phone's: it charges). */
 export function lowBattery(id) {
-  if (device(id)?.points.some((p) => p.key === 'charging')) return false;
+  // A phone, or the person who carries it, is charged every day: not a cell to change.
+  if (device(id)?.points.some((p) => p.key === 'charging' || p.key === 'latitude')) return false;
   if (value(id, 'battery_low') === true || value(id, 'battery_state') === 'low') return true;
   const pct = value(id, 'battery_percentage') ?? value(id, 'battery');
   return typeof pct === 'number' && pct <= 15;
@@ -341,6 +357,7 @@ export function deviceKind(d) {
   const known = knownDeviceKind(d);
   if (known) return known;
   if (alarmPoint(d)) return 'alarm';
+  if (has(d, 'mow') && has(d, 'dock') && has(d, 'battery')) return 'mower';
   if (has(d, 'clean') && has(d, 'battery')) return 'vacuum';
   if (isHeatSource(d)) return 'source';
   // A heat pump, or a heating circuit (the three set points a thermostat or a valve never has together).

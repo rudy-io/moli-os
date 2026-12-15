@@ -148,7 +148,7 @@ impl Assistant {
             point,
             Value::Text(text.into()),
             Origin::Assistant,
-            Some("Moli".into()),
+            Some(moli_i18n::assistant()),
         )
         .await
         .map_err(|e| e.to_string())?;

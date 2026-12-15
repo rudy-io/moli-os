@@ -796,6 +796,7 @@ fn guarded_hub() -> HubOptions {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         },
         ..HubOptions::default()
     }
@@ -1319,6 +1320,7 @@ async fn groups_are_guarded_by_their_members_rooms_and_lost_rooms_are_reported()
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         },
         ..HubOptions::default()
     })
@@ -1879,6 +1881,7 @@ fn quiet_all_day() -> HubOptions {
             code_each_time: vec![],
             agents_may: vec![],
             voice_lights: false,
+            notify_images: Vec::new(),
         },
         ..HubOptions::default()
     }

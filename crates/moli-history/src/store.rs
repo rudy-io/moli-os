@@ -176,6 +176,9 @@ impl Store {
         writer.pragma_update(None, "journal_mode", "WAL")?;
         writer.pragma_update(None, "synchronous", "NORMAL")?;
         writer.busy_timeout(Duration::from_secs(5))?;
+        // Page caches live in the process (2 MB each by default): small ones,
+        // the system already keeps the file's pages.
+        writer.pragma_update(None, "cache_size", -1024)?;
         writer.execute_batch(SCHEMA)?;
 
         let read_only = || -> Result<Connection, HistoryError> {
@@ -184,6 +187,7 @@ impl Store {
                 OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
             )?;
             conn.busy_timeout(Duration::from_secs(5))?;
+            conn.pragma_update(None, "cache_size", -512)?;
             Ok(conn)
         };
         let reader = read_only()?;

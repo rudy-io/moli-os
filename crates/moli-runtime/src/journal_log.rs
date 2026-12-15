@@ -3,19 +3,21 @@
 //! journal entry never blocks the async runtime.
 //!
 //! The file is bounded: past `TRIM_AT_BYTES`, it is rewritten with its last
-//! `KEEP_LINES` lines (startup reads it whole: it must stay small), and the
+//! `KEEP_LINES` lines (startup and trimming read only its tail), and the
 //! whole previous file is kept beside it as `journal.jsonl.1`: what a burst
 //! of commands pushes out of the live file is still on disk. Write failures
 //! are counted and shown on `/api/health`, never silent.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 
 use moli_core::JournalEntry;
+
+use crate::tail::{last_lines, tail_start};
 
 const TRIM_AT_BYTES: u64 = 8 * 1024 * 1024;
 const KEEP_LINES: usize = 2_000;
@@ -29,7 +31,9 @@ pub(crate) struct JournalLog {
 impl JournalLog {
     /// Opens (or creates) the log and returns its last `keep` entries.
     pub(crate) fn open(path: &Path, keep: usize) -> io::Result<(Self, Vec<Arc<JournalEntry>>)> {
-        let mut entries: Vec<Arc<JournalEntry>> = match std::fs::read_to_string(path) {
+        // Only the tail is read: the file may hold megabytes the process
+        // never needs (parsing them all made a peak the allocator kept).
+        let mut entries: Vec<Arc<JournalEntry>> = match last_lines(path, keep) {
             Ok(text) => text
                 .lines()
                 .filter_map(|line| serde_json::from_str(line).ok())
@@ -107,19 +111,15 @@ fn append_to(path: &Path) -> io::Result<File> {
 /// whole file becoming the previous generation; returns the reopened file
 /// and its size.
 fn trim(path: &Path) -> io::Result<(File, u64)> {
-    let text = std::fs::read_to_string(path)?;
-    let lines: Vec<&str> = text.lines().collect();
-    let kept = &lines[lines.len().saturating_sub(KEEP_LINES)..];
     let tmp = path.with_extension("jsonl.tmp");
     {
-        let mut out = BufWriter::new(File::create(&tmp)?);
-        for line in kept {
-            out.write_all(line.as_bytes())?;
-            out.write_all(b"\n")?;
-        }
-        out.into_inner()
-            .map_err(io::IntoInnerError::into_error)?
-            .sync_all()?;
+        // Streamed from where the kept lines start: never the whole file in memory.
+        let mut file = File::open(path)?;
+        let start = tail_start(&mut file, KEEP_LINES)?;
+        file.seek(SeekFrom::Start(start))?;
+        let mut out = File::create(&tmp)?;
+        io::copy(&mut file, &mut out)?;
+        out.sync_all()?;
     }
     std::fs::rename(path, previous(path))?;
     std::fs::rename(&tmp, path)?;

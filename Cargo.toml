@@ -19,7 +19,9 @@ moli-announce = { path = "crates/moli-announce" }
 moli-airplay = { path = "crates/moli-airplay" }
 moli-cast = { path = "crates/moli-cast" }
 moli-airzone = { path = "crates/moli-airzone" }
+moli-ecojoko = { path = "crates/moli-ecojoko" }
 moli-voltalis = { path = "crates/moli-voltalis" }
+moli-zendure = { path = "crates/moli-zendure" }
 moli-z2m = { path = "crates/moli-z2m" }
 moli-zigbee = { path = "crates/moli-zigbee" }
 moli-zwave = { path = "crates/moli-zwave" }
@@ -35,6 +37,7 @@ moli-profile = { path = "crates/moli-profile" }
 moli-enedis = { path = "crates/moli-enedis" }
 moli-grdf = { path = "crates/moli-grdf" }
 moli-solcast = { path = "crates/moli-solcast" }
+moli-navimow = { path = "crates/moli-navimow" }
 moli-linky-tic = { path = "crates/moli-linky-tic" }
 moli-energy = { path = "crates/moli-energy" }
 moli-tuya = { path = "crates/moli-tuya" }
@@ -92,7 +95,7 @@ moli-pantry = { path = "crates/moli-pantry" }
 aes = "0.8"
 anyhow = "1"
 base64 = { version = "0.23", default-features = false, features = ["std"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "macros"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "form", "tokio", "macros"] }
 crc32fast = "1"
 earshot = "1.2"
 symphonia-bundle-flac = "0.6"
@@ -130,6 +133,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-util = "0.7"
 toml = "1"
+tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.7", features = ["compression-gzip", "compression-br", "trace"] }
 tracing = "0.1"
 webpki-roots = "1"

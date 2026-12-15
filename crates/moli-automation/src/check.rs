@@ -225,6 +225,48 @@ impl Ctx<'_> {
         Some(spec)
     }
 
+    /// The camera whose image a message carries: a device that gives images.
+    /// Its image leaves the house with the message, so a camera in a
+    /// protected room (or in none, with `protect_unassigned`) counts among
+    /// the protected rooms reached: an adult approves knowing it.
+    fn camera(&mut self, id: &str) {
+        let device = DeviceId::from(id);
+        match self.hub.device(&device) {
+            None => self.push(
+                Level::Error,
+                tr!("moteur.verif.appareil_introuvable", appareil = id),
+            ),
+            Some(view) if !view.camera => self.push(
+                Level::Error,
+                tr!(
+                    "moteur.verif.pas_camera",
+                    appareil = name(&view.device, &view.label)
+                ),
+            ),
+            Some(view) => {
+                // A protected room's image never leaves without a person:
+                // only one listed by hand in `[guard] notify_images` does,
+                // and then an adult approves it knowingly (counted below).
+                if let Some(protection) = self.hub.notify_image_refused(&device) {
+                    self.push(
+                        Level::Error,
+                        tr!(
+                            "moteur.verif.image_protegee",
+                            camera = name(&view.device, &view.label),
+                            piece = protection
+                        ),
+                    );
+                }
+                if let Some(room) = self.hub.protected_room(&device) {
+                    self.protected.push(room);
+                }
+                if let Some(name) = self.hub.protected_device(&device) {
+                    self.protected.push(name);
+                }
+            }
+        }
+    }
+
     /// A value read from another point (`{"from": …}`): that point exists and
     /// holds what `kind` takes (a number when `add` is there). Written into
     /// `into`, it must not let whoever writes the source choose what a guard
@@ -238,9 +280,19 @@ impl Ctx<'_> {
         let Some(from) = FromPoint::of(value) else {
             return false;
         };
+        if let Some(plus) = from.plus
+            && let Some(spec) = self.need(plus, false)
+            && !matches!(spec.kind, Kind::Numeric { .. })
+        {
+            self.push(
+                Level::Error,
+                tr!("moteur.verif.source_pas_nombre", nom = spec.label),
+            );
+        }
         if let Some(spec) = self.need(from.point, false) {
             let number = matches!(spec.kind, Kind::Numeric { .. });
-            if (from.add.is_some() || matches!(kind, Some(Kind::Numeric { .. }))) && !number {
+            let sum = from.add.is_some() || from.plus.is_some();
+            if (sum || matches!(kind, Some(Kind::Numeric { .. }))) && !number {
                 self.push(
                     Level::Error,
                     tr!("moteur.verif.source_pas_nombre", nom = spec.label),
@@ -255,7 +307,9 @@ impl Ctx<'_> {
             }
         }
         if let Some(into) = into {
-            self.guarded(into, from.point);
+            for source in from.points() {
+                self.guarded(into, source);
+            }
         }
         true
     }
@@ -487,8 +541,12 @@ fn check_node(
             message,
             channels,
             open_app,
+            image,
             ..
         } => {
+            if let Some(camera) = image {
+                c.camera(camera);
+            }
             if message.trim().is_empty() {
                 c.push(Level::Error, tr!("moteur.verif.message_vide"));
             }
@@ -578,6 +636,12 @@ fn reachable(graph: &Graph) -> HashSet<&str> {
 }
 
 // ---- the sentence ------------------------------------------------------------
+
+/// A camera as a person calls it (its label, else its native name, else its id).
+fn camera_name(hub: &Hub, id: &str) -> String {
+    hub.device(&DeviceId::from(id))
+        .map_or_else(|| id.to_owned(), |v| name(&v.device, &v.label))
+}
 
 fn name(device: &Device, label: &Label) -> String {
     label
@@ -692,6 +756,21 @@ fn value_words(spec: Option<&PointSpec>, v: &Json) -> String {
 /// A value an action or a rule wants: the constant, or « the Comfort of
 /// Settings + 0.5 °C » when it is read from another point.
 fn wanted_words(hub: &Hub, spec: Option<&PointSpec>, v: &Json) -> String {
+    let base = wanted_base(hub, spec, v);
+    match FromPoint::of(v).and_then(|from| from.plus) {
+        Some(plus) => {
+            let s = said(hub, plus);
+            let label = s.spec.as_ref().map_or_else(
+                || plus.rsplit('/').next().unwrap_or_default().to_owned(),
+                |p| p.label.to_string(),
+            );
+            tr!("moteur.valeur.plus", valeur = base, libelle = label)
+        }
+        None => base,
+    }
+}
+
+fn wanted_base(hub: &Hub, spec: Option<&PointSpec>, v: &Json) -> String {
     let Some(from) = FromPoint::of(v) else {
         return value_words(spec, v);
     };
@@ -1109,6 +1188,7 @@ fn action_words(step: &Step, hub: &Hub) -> String {
             message,
             channels,
             open_app,
+            image,
             ..
         } => {
             let mut places = Vec::new();
@@ -1139,11 +1219,20 @@ fn action_words(step: &Step, hub: &Hub) -> String {
             } else {
                 ""
             };
-            tr!(
+            let said = tr!(
                 "moteur.action.prevenir",
                 lieux = to,
                 message = format!("{short}{more}")
-            )
+            );
+            match image {
+                // Who approves sees that an image leaves the house.
+                Some(camera) => tr!(
+                    "moteur.action.avec_image",
+                    action = said,
+                    camera = camera_name(hub, camera)
+                ),
+                None => said,
+            }
         }
         Step::Write { .. } => tr!("moteur.action.ecrire"),
         _ => String::new(),

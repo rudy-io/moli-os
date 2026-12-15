@@ -9,6 +9,7 @@
 //! [`Event`]: moli_core::Event
 
 mod addresses;
+pub mod changes;
 mod device_cache;
 #[cfg(test)]
 mod device_cache_tests;
@@ -25,6 +26,7 @@ mod secrets;
 mod state_cache;
 mod stats;
 pub mod supervisor;
+pub mod tail;
 pub mod voice;
 pub mod voice_visual;
 

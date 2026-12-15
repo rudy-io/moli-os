@@ -482,6 +482,11 @@ fn speak_and_tell_the_time(config: &Config) {
     if !moli_i18n::set_language(&language) {
         tracing::warn!(%language, "unknown language: Moli speaks {}", moli_i18n::FALLBACK);
     }
+    // The assistant's name, in every word that speaks of it (a wrong one is
+    // refused when the assistant starts, and by `check-config`).
+    if let Some(name) = config.assistant.as_ref().and_then(|a| a.called().ok()) {
+        moli_i18n::set_assistant(&name);
+    }
     tracing::info!(timezone = %config.zone.name, from = %config.zone.origin(), "the house's time zone");
     for warning in config.zone.warnings().into_iter().chain(config.warnings()) {
         tracing::warn!("{warning}");
@@ -507,6 +512,10 @@ fn open_hub(config: &Config) -> anyhow::Result<Hub> {
         guard: config.guard.policy()?,
         mirror: config.server.mirror,
         mirror_except: config.server.mirror_except.clone(),
+        changes: Some(moli_runtime::changes::ChangesOptions {
+            data_dir: config.server.data_dir.clone(),
+            config_files: backup::CONFIG_FILES.iter().map(|&f| f.to_owned()).collect(),
+        }),
         ..HubOptions::default()
     })
     .context("cannot open the data directory (labels, journal, secrets)")
@@ -600,6 +609,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         demo: config.server.demo,
         mcp_disabled_tools: config.mcp.disabled_tools()?,
         mcp_admin_openings: config.mcp.admin.openings,
+        connector: config.mcp.connector(),
         household: Some(household),
         phones: gates.phones,
         vehicles: gates.vehicles,
@@ -796,8 +806,8 @@ fn home_layout_warnings(path: &std::path::Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The home's own assistant: always there (without `[assistant]`, with its
-/// defaults), waiting for a key given from the dashboard if it has none.
+/// The home's own assistant: there unless switched off (without `[assistant]`,
+/// with its defaults), waiting for a key given from the dashboard if it has none.
 fn start_assistant(
     config: &Config,
     hub: &Hub,
@@ -805,6 +815,11 @@ fn start_assistant(
     history: Option<&moli_history::History>,
 ) -> anyhow::Result<Option<moli_assistant::Assistant>> {
     let mut settings = config.assistant.clone().unwrap_or_default();
+    // Switched off (`[assistant] enabled = false`): not started at all.
+    if !settings.enabled {
+        tracing::info!("assistant switched off ([assistant] enabled = false)");
+        return Ok(None);
+    }
     // Without [assistant], its defaults: but the house's clock, always.
     settings.timezone.clone_from(&config.zone.name);
     // The forecast's location: the one the automations already know.
@@ -1498,12 +1513,14 @@ fn housekeeping(hub: &Hub, cancel: &CancellationToken) -> tokio::task::JoinHandl
         let mut rounds = 0u32;
         let mut unmatched: Vec<String> = Vec::new();
         let mut unmatched_devices: Vec<String> = Vec::new();
+        let mut not_cameras: Vec<String> = Vec::new();
         loop {
             tokio::select! {
                 () = cancel.cancelled() => break,
                 _ = tick.tick() => {}
             }
             hub.expire_approvals();
+            hub.forget_stale_media();
             rounds = rounds.wrapping_add(1);
             // Logged once per change, not every round.
             let lost = hub.unmatched_protected_rooms();
@@ -1520,6 +1537,13 @@ fn housekeeping(hub: &Hub, cancel: &CancellationToken) -> tokio::task::JoinHandl
                     tracing::warn!(devices = ?lost, "protected devices unknown: protection not applying");
                 }
                 unmatched_devices = lost;
+            }
+            let lost = hub.notify_images_not_cameras();
+            if rounds > 1 && lost != not_cameras {
+                if !lost.is_empty() {
+                    tracing::warn!(cameras = ?lost, "[guard] notify_images: no camera by these ids, no image will leave");
+                }
+                not_cameras = lost;
             }
             if !rounds.is_multiple_of(STATE_FLUSH_ROUNDS) {
                 continue;
@@ -1596,11 +1620,14 @@ const KINDS: &[&str] = &[
     "recycleapp",
     "calendar",
     "engie",
+    "navimow",
     "tapo",
     "lifx",
     "govee",
     "matter",
     "voltalis",
+    "ecojoko",
+    "zendure",
     "shelly",
     "airzone",
     "izypower",
@@ -1844,6 +1871,7 @@ fn build_driver(
         );
     }
     Ok(match config.kind.as_str() {
+        #[cfg(feature = "z2m")]
         "z2m" => Arc::new(moli_z2m::Z2m::new(
             config.options.clone().try_into().with_context(context)?,
         )),
@@ -1851,114 +1879,163 @@ fn build_driver(
             config.options.clone().try_into().with_context(context)?,
             data_dir,
         )),
+        #[cfg(feature = "zwave")]
         "zwave" => Arc::new(moli_zwave::Zwave::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "rfxcom2mqtt")]
         "rfxcom2mqtt" => Arc::new(moli_rfxcom2mqtt::Rfxcom2Mqtt::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "hue")]
         "hue" => Arc::new(moli_hue::Hue::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "homeassistant")]
         "homeassistant" => configured_driver(config, moli_homeassistant::HomeAssistant::new)?,
         "overkiz" => configured_driver(config, moli_overkiz::Overkiz::new)?,
+        #[cfg(feature = "dirigera")]
         "dirigera" => Arc::new(moli_dirigera::Dirigera::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "enedis")]
         "enedis" => Arc::new(moli_enedis::Enedis::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "grdf")]
         "grdf" => Arc::new(moli_grdf::Grdf::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "linky-tic")]
         "linky-tic" => Arc::new(moli_linky_tic::LinkyTic::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "igd")]
         "igd" => Arc::new(moli_igd::Igd::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "freebox")]
         "freebox" => Arc::new(moli_freebox::Freebox::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "melcloud")]
         "melcloud" => Arc::new(moli_melcloud::Melcloud::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "matter")]
         "matter" => Arc::new(moli_matter::Matter::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "tapo")]
         "tapo" => Arc::new(moli_tapo::Tapo::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "lifx")]
         "lifx" => Arc::new(moli_lifx::Lifx::new(
             config.options.clone().try_into().with_context(context)?,
         )?),
+        #[cfg(feature = "govee")]
         "govee" => configured_driver(config, moli_govee::Govee::new)?,
+        #[cfg(feature = "voltalis")]
         "voltalis" => Arc::new(moli_voltalis::Voltalis::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "ecojoko")]
+        "ecojoko" => Arc::new(moli_ecojoko::Ecojoko::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        #[cfg(feature = "zendure")]
+        "zendure" => Arc::new(moli_zendure::Zendure::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        #[cfg(feature = "shelly")]
         "shelly" => configured_driver(config, moli_shelly::Shelly::new)?,
         "airzone" => configured_driver(config, moli_airzone::Airzone::new)?,
+        #[cfg(feature = "izypower")]
         "izypower" => Arc::new(moli_izypower::Izypower::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "synology")]
         "synology" => configured_driver(config, moli_synology::Synology::new)?,
+        #[cfg(feature = "solcast")]
         "solcast" => configured_driver(config, moli_solcast::Solcast::new)?,
+        #[cfg(feature = "proxmox")]
         "proxmox" => configured_driver(config, moli_proxmox::Proxmox::new)?,
+        #[cfg(feature = "navimow")]
+        "navimow" => configured_driver(config, moli_navimow::Navimow::new)?,
+        #[cfg(feature = "vicare")]
         "vicare" => Arc::new(moli_vicare::Vicare::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "solarman")]
         "solarman" => Arc::new(moli_solarman::Solarman::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "jackery")]
         "jackery" => Arc::new(moli_jackery::Jackery::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "philips")]
         "philips" => Arc::new(moli_philips::Philips::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "androidtv")]
         "androidtv" => Arc::new(moli_androidtv::AndroidTv::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "appletv")]
         "appletv" => Arc::new(moli_appletv::AppleTv::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "frigate")]
         "frigate" => configured_driver(config, moli_frigate::Frigate::new)?,
+        #[cfg(feature = "victron")]
         "victron" => Arc::new(moli_victron::Victron::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "bambu")]
         "bambu" => Arc::new(moli_bambu::Bambu::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "esphome")]
         "esphome" => Arc::new(moli_esphome::Esphome::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "alexa")]
         "alexa" => Arc::new(moli_alexa::Alexa::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "moonraker")]
         "moonraker" => Arc::new(moli_moonraker::Moonraker::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "ipp")]
         "ipp" => Arc::new(moli_ipp::Ipp::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         "host" => Arc::new(moli_host::Host::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "sonos")]
         "sonos" => Arc::new(moli_sonos::Sonos::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "airplay")]
         "airplay" => Arc::new(moli_airplay::Airplay::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "cast")]
         "cast" => Arc::new(moli_cast::Cast::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "reolink")]
         "reolink" => Arc::new(moli_reolink::Reolink::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         "tuya" => Arc::new(moli_tuya::Tuya::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "presence")]
         "presence" => configured_driver(config, moli_presence::Presence::new)?,
         "phones" => Arc::new(
             moli_phones::open(
@@ -1974,24 +2051,34 @@ fn build_driver(
             )?
             .1,
         ),
+        #[cfg(feature = "telegram")]
         "telegram" => configured_driver(config, moli_telegram::Telegram::new)?,
+        #[cfg(feature = "pushover")]
         "pushover" => configured_driver(config, moli_pushover::Pushover::new)?,
+        #[cfg(feature = "kasa")]
         "kasa" => configured_driver(config, moli_kasa::Kasa::new)?,
+        #[cfg(feature = "recycleapp")]
         "recycleapp" => configured_driver(config, moli_recycleapp::RecycleApp::new)?,
         "calendar" => Arc::new(moli_calendar::Calendar::new(
             config.options.clone().try_into().with_context(context)?,
             data_dir,
         )?),
+        #[cfg(feature = "engie")]
         "engie" => configured_driver(config, moli_engie::Engie::new)?,
+        #[cfg(feature = "tesla")]
         "tesla" => configured_driver(config, moli_tesla::Tesla::new)?,
         "helpers" => configured_driver(config, moli_helpers::Helpers::new)?,
+        #[cfg(feature = "alarm")]
         "alarm" => configured_driver(config, moli_alarm::AlarmDriver::new)?,
         "demo" => configured_driver(config, moli_demo::Demo::new)?,
         "profile" => Arc::new(moli_profile::ProfileDriver::new(
             config.options.clone().try_into().with_context(context)?,
             data_dir.join(moli_profile::TRUST_FILE),
         )?),
-        other => bail!("driver kind {other:?} is in KINDS but never built"),
+        other => bail!(
+            "driver kind {other:?} is not in this build (compiled without its feature \"{other}\"; driver {:?})",
+            config.id
+        ),
     })
 }
 

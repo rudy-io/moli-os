@@ -150,7 +150,7 @@ pub fn next(events: &[Event], day: Date) -> Option<(Date, Vec<&str>)> {
 
 /// Lines put back together: a line that starts with a space or a tab
 /// goes on the one before.
-fn unfolded(text: &str) -> Vec<String> {
+pub(crate) fn unfolded(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for line in text.lines() {
         let line = line.strip_suffix('\r').unwrap_or(line);
@@ -163,14 +163,14 @@ fn unfolded(text: &str) -> Vec<String> {
 }
 
 /// A property: its name (upper case), its parameters, its value.
-struct Property<'a> {
-    name: String,
-    params: Vec<(String, &'a str)>,
-    value: &'a str,
+pub(crate) struct Property<'a> {
+    pub(crate) name: String,
+    pub(crate) params: Vec<(String, &'a str)>,
+    pub(crate) value: &'a str,
 }
 
 impl Property<'_> {
-    fn param(&self, name: &str) -> Option<&str> {
+    pub(crate) fn param(&self, name: &str) -> Option<&str> {
         self.params
             .iter()
             .find(|(n, _)| n == name)
@@ -178,7 +178,7 @@ impl Property<'_> {
     }
 }
 
-fn property(line: &str) -> Option<Property<'_>> {
+pub(crate) fn property(line: &str) -> Option<Property<'_>> {
     // The value starts at the first ':' outside a quoted parameter.
     let mut quoted = false;
     let colon = line.char_indices().find_map(|(i, c)| {
@@ -203,7 +203,7 @@ fn property(line: &str) -> Option<Property<'_>> {
     })
 }
 
-fn text(value: &str) -> String {
+pub(crate) fn text(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
@@ -220,7 +220,7 @@ fn text(value: &str) -> String {
     out.trim().to_owned()
 }
 
-fn number(digits: &str) -> Option<i32> {
+pub(crate) fn number(digits: &str) -> Option<i32> {
     digits
         .bytes()
         .all(|b| b.is_ascii_digit())
@@ -228,7 +228,7 @@ fn number(digits: &str) -> Option<i32> {
         .flatten()
 }
 
-fn civil_date(value: &str) -> Option<Date> {
+pub(crate) fn civil_date(value: &str) -> Option<Date> {
     // ASCII first: cutting a word with an accent at a byte would panic.
     if value.len() != 8 || !value.is_ascii() {
         return None;
@@ -275,7 +275,7 @@ fn when(prop: &Property<'_>, tz: &TimeZone) -> Option<When> {
 }
 
 /// `P1D`, `PT2H30M`, `P1W`… as days and seconds (negative ones as none).
-fn duration(value: &str) -> Option<(i64, i64)> {
+pub(crate) fn duration(value: &str) -> Option<(i64, i64)> {
     let value = value.trim();
     let value = value.strip_prefix('+').unwrap_or(value);
     let rest = value.strip_prefix('P')?;

@@ -1387,18 +1387,25 @@ impl Heating {
         }
     }
 
+    /// The step in force of the programme the room plays (its day and index),
+    /// and its temperature.
+    fn in_force(&self, run: &RoomRun, play: Play) -> Option<((usize, usize), f64)> {
+        let (today, minute) = local(&self.zone);
+        let day = play.day.unwrap_or(today);
+        let (index, temp) = step_at(run.day(run.programme(play), day), minute)?;
+        Some(((day, index), temp))
+    }
+
     /// In `auto`, a new step of the schedule becomes the room's setpoint.
     fn follow(&self, ctx: &DriverCtx, run: &mut RoomRun, play: Play) {
         if run.playing(play) != Mode::Auto {
             return;
         }
-        let (today, minute) = local(&self.zone);
-        let day = play.day.unwrap_or(today);
-        let Some((index, temp)) = step_at(run.day(run.programme(play), day), minute) else {
+        let Some((step, temp)) = self.in_force(run, play) else {
             return;
         };
-        if run.step != Some((day, index)) {
-            run.step = Some((day, index));
+        if run.step != Some(step) {
+            run.step = Some(step);
             // Held: the step is applied when the hold ends.
             if run.setpoint_hold.is_some() {
                 return;
@@ -1769,7 +1776,10 @@ impl Heating {
         ctx.set_state(&run.id, "away_lifted", Value::Bool(true));
         tracing::info!(room = %room.id, "heating: room ordered by someone, out of the absence until it ends");
         run.changed();
-        if key != "occupied_heating_setpoint" {
+        if key == "occupied_heating_setpoint" {
+            // Asked over the step in force: kept until the next one.
+            run.step = self.in_force(run, play).map(|(step, _)| step);
+        } else {
             let held = run.setpoint_hold.take();
             run.step = None;
             self.follow(ctx, run, play);

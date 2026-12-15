@@ -3600,8 +3600,9 @@ async fn airzone_fresh_code_attempts_share_the_session_lockout() {
 
 // ---- garde-fous du MCP (D103 à D105) ----------------------------------------------
 
-/// The 11 tools that only read, and the 3 that write.
-const MCP_READS: [&str; 11] = [
+/// The tools that only read (scope `lire`), and those that write, without
+/// the pantry's (absent from a house without `[pantry]`).
+const MCP_READS: [&str; 17] = [
     "system_status",
     "list_devices",
     "get_device",
@@ -3613,13 +3614,23 @@ const MCP_READS: [&str; 11] = [
     "get_automation",
     "test_automation",
     "history_sql",
+    "list_rooms",
+    "list_ambiances",
+    "list_people",
+    "list_catalogue",
+    "check_profile",
+    "list_changes",
 ];
-const MCP_WRITES: [&str; 5] = [
+const MCP_WRITES: [&str; 9] = [
     "send_command",
+    "apply_ambiance",
     "set_label",
+    "rename_room",
     "save_automation_draft",
     "approve_automation",
     "decide_request",
+    "undo_change",
+    "undo_session",
 ];
 
 /// `tools/list` on `path`: each tool's name and annotations.
@@ -3887,6 +3898,7 @@ async fn only_a_person_adds_a_device_never_an_agent_nor_the_tablet_without_its_c
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
     let data =
         std::env::temp_dir().join(format!("moli-http-calendar-files-{}", std::process::id()));
@@ -3901,13 +3913,20 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
     let declared = |id: &str, quiet: bool| moli_calendar::CalendarConfig {
         id: id.into(),
         name: id.into(),
-        file: format!("calendars/{id}.ics"),
+        file: Some(format!("calendars/{id}.ics")),
         quiet,
+        online: false,
+        color: None,
+        person: None,
     };
+    let mut online = declared("famille", false);
+    online.online = true;
+    online.file = None;
     let config = moli_calendar::Config {
         timezone: "Europe/Paris".into(),
         alsace_moselle: false,
-        calendars: vec![declared("conges", false), declared("absent", true)],
+        calendars: vec![declared("conges", false), declared("absent", true), online],
+        school_holidays_quiet: false,
     };
     let calendar = Arc::new(moli_calendar::Calendar::new(config, &data).unwrap());
     let house = guest_house("calendars", |options| {
@@ -3920,7 +3939,7 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
     let ahead: Json = serde_json::from_str(&body).unwrap();
     assert!(ahead["today"].is_string() && ahead["until"].is_string());
     let calendars = ahead["calendars"].as_array().unwrap();
-    assert_eq!(calendars.len(), 2);
+    assert_eq!(calendars.len(), 3);
     assert_eq!(calendars[0]["instance"], "calendrier");
     assert_eq!(calendars[0]["id"], "conges");
     assert_eq!(calendars[0]["read"], true);
@@ -3934,6 +3953,86 @@ async fn the_household_reads_the_calendars_ahead_and_a_guest_does_not() {
 
     let (status, _) = request_with(&house.addr, "GET", "/api/calendars", None, &house.guest).await;
     assert_eq!(status, 403, "a guest does not read the house's calendars");
+
+    // The calendar page: the days asked for, at their hours.
+    let (status, body) = request(
+        &house.addr,
+        "GET",
+        "/api/agenda?from=2099-03-01&days=7",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let agenda: Json = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        (agenda["from"].as_str(), agenda["to"].as_str()),
+        (Some("2099-03-01"), Some("2099-03-08"))
+    );
+    let events = agenda["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1, "{body}");
+    assert_eq!(events[0]["name"], "Congés");
+    assert_eq!(events[0]["calendar"], "conges");
+    assert_eq!(events[0]["all_day"], true);
+    assert_eq!(
+        (events[0]["start"].as_str(), events[0]["end"].as_str()),
+        (Some("2099-03-02"), Some("2099-03-07"))
+    );
+    assert_eq!(
+        agenda["calendars"][2]["address"], false,
+        "no address given yet"
+    );
+    let (status, _) = request(&house.addr, "GET", "/api/agenda?from=demain", None).await;
+    assert_eq!(status, 400);
+    let (status, _) = request_with(&house.addr, "GET", "/api/agenda", None, &house.guest).await;
+    assert_eq!(status, 403, "a guest does not read the agenda");
+
+    // Its address: only a person gives it, only for an online calendar, and it is never sent back.
+    let address = json!({ "instance": "calendrier", "id": "famille", "url": "webcal://calendar.example.org/private-1234/basic.ics" });
+    let (status, _) = request(&house.addr, "PUT", "/api/calendars/online", Some(&address)).await;
+    assert_eq!(status, 403, "an agent does not give an address");
+    let human = format!(
+        "{}x-moli-origin: ui
+",
+        pin_session(&house.addr, "482915").await
+    );
+    let (status, body) = request_with(
+        &house.addr,
+        "PUT",
+        "/api/calendars/online",
+        Some(&address),
+        &human,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let wrong = json!({ "instance": "calendrier", "id": "conges", "url": "https://calendar.example.org/a.ics" });
+    let (status, _) = request_with(
+        &house.addr,
+        "PUT",
+        "/api/calendars/online",
+        Some(&wrong),
+        &human,
+    )
+    .await;
+    assert_eq!(status, 404, "a calendar read from a file has no address");
+    let bad =
+        json!({ "instance": "calendrier", "id": "famille", "url": "calendrier de la famille" });
+    let (status, _) = request_with(
+        &house.addr,
+        "PUT",
+        "/api/calendars/online",
+        Some(&bad),
+        &human,
+    )
+    .await;
+    assert_eq!(status, 422);
+    let (status, body) = request(&house.addr, "GET", "/api/agenda?from=2099-03-01", None).await;
+    assert_eq!(status, 200);
+    assert!(
+        !body.contains("private-1234"),
+        "the address is never sent back"
+    );
+    let agenda: Json = serde_json::from_str(&body).unwrap();
+    assert_eq!(agenda["calendars"][2]["address"], true);
     let _ = std::fs::remove_dir_all(&data);
 }
 
@@ -4255,4 +4354,388 @@ async fn tesla_setup_denies_non_owners_even_with_the_code() {
             "owner_required"
         );
     }
+}
+/// A lamp (on/off only) and a dimmer, the dimmer's room protected: the
+/// address and the hub.
+async fn house_with_a_protected_room() -> (String, Hub) {
+    let hub = Hub::new(HubOptions {
+        guard: moli_runtime::guard::GuardPolicy {
+            protected_rooms: vec!["Chambre".into()],
+            ..moli_runtime::guard::GuardPolicy::default()
+        },
+        ..HubOptions::default()
+    })
+    .unwrap();
+    for (instance, driver) in [
+        ("fake", Arc::new(Lamp) as Arc<dyn Driver>),
+        ("dim", Arc::new(Dimmer)),
+    ] {
+        spawn_driver(
+            &hub,
+            InstanceId::from(instance),
+            driver,
+            CancellationToken::new(),
+        );
+    }
+    for _ in 0..200 {
+        if hub.device(&"dim:dimmer".into()).is_some() && hub.device(&"fake:lamp".into()).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let room = |room: &str| moli_runtime::LabelPatch {
+        name: None,
+        room: Some(room.into()),
+    };
+    let ui = moli_core::Origin::Ui;
+    hub.set_label(&"fake:lamp".into(), room("Salon"), ui, None)
+        .await
+        .unwrap();
+    hub.set_label(&"dim:dimmer".into(), room("Chambre"), ui, None)
+        .await
+        .unwrap();
+    let addr = serve(&hub, &moli_api::Options::default()).await;
+    (addr, hub)
+}
+
+/// `tools/call` on `/mcp`: the tool's JSON answer and whether it is an error.
+async fn mcp_call(addr: &str, name: &str, arguments: Json) -> (Json, bool) {
+    let call = rpc(
+        1,
+        "tools/call",
+        &json!({ "name": name, "arguments": arguments }),
+    );
+    let (status, body) = request(addr, "POST", "/mcp", Some(&call)).await;
+    assert_eq!(status, 200, "{body}");
+    let body: Json = serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    let result = &body["result"];
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    let answer = serde_json::from_str(text).unwrap_or_else(|_| json!(text));
+    (answer, result["isError"] == json!(true))
+}
+
+/// The rooms, with the ones the guard protects: an agent knows beforehand
+/// where a person will have to approve.
+#[tokio::test]
+async fn mcp_lists_the_rooms_and_which_are_protected() {
+    let (addr, _hub) = house_with_a_protected_room().await;
+    let (answer, error) = mcp_call(&addr, "list_rooms", json!({})).await;
+    assert!(!error, "{answer}");
+    let rooms = answer["rooms"].as_array().unwrap();
+    let room = |name: &str| rooms.iter().find(|r| r["name"] == name).cloned().unwrap();
+    assert_eq!(room("Chambre")["protected"], json!(true), "{answer}");
+    assert_eq!(room("Salon")["protected"], json!(false), "{answer}");
+    assert_eq!(room("Salon")["devices"][0]["id"], json!("fake:lamp"));
+    assert_eq!(room("Chambre")["devices"][0]["id"], json!("dim:dimmer"));
+    assert_eq!(room("Chambre")["devices"][0]["protected"], json!(true));
+    assert_eq!(room("Salon")["devices"][0]["protected"], json!(false));
+}
+
+/// An ambiance by room: the lamps of an open room take it, a protected
+/// room's wait for a person, a plain switch is skipped.
+#[tokio::test]
+async fn mcp_applies_an_ambiance_under_the_guard() {
+    let (addr, hub) = house_with_a_protected_room().await;
+    let (answer, error) = mcp_call(&addr, "list_ambiances", json!({})).await;
+    assert!(!error, "{answer}");
+    assert!(
+        answer["ambiances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == "lecture"),
+        "{answer}"
+    );
+
+    let (answer, error) = mcp_call(
+        &addr,
+        "apply_ambiance",
+        json!({ "room": "chambre", "ambiance": "lecture", "actor": "test-agent" }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["held"][0]["device"], json!("dim:dimmer"), "{answer}");
+    assert_eq!(
+        answer["status"],
+        json!("awaiting_human_approval"),
+        "{answer}"
+    );
+    assert_eq!(
+        hub.state(&"dim:dimmer/on".into()).map(|s| s.value),
+        Some(Value::Bool(false))
+    );
+
+    // A room with no lamp (a plain switch is none): said so.
+    let (answer, error) = mcp_call(
+        &addr,
+        "apply_ambiance",
+        json!({ "room": "Salon", "ambiance": "lecture" }),
+    )
+    .await;
+    assert!(error, "{answer}");
+    assert!(answer.to_string().contains("no light"), "{answer}");
+    // Named, a plain switch is skipped.
+    let (answer, error) = mcp_call(
+        &addr,
+        "apply_ambiance",
+        json!({ "lights": ["fake:lamp"], "ambiance": "lecture" }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["skipped"], json!(["fake:lamp"]), "{answer}");
+
+    // The dimmer in an open room takes it.
+    hub.set_label(
+        &"dim:dimmer".into(),
+        moli_runtime::LabelPatch {
+            name: None,
+            room: Some("Bureau".into()),
+        },
+        moli_core::Origin::Ui,
+        None,
+    )
+    .await
+    .unwrap();
+    let (answer, error) = mcp_call(
+        &addr,
+        "apply_ambiance",
+        json!({ "lights": ["dim:dimmer"], "ambiance": "lecture" }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["done"], json!(["dim:dimmer"]), "{answer}");
+    assert_eq!(
+        hub.state(&"dim:dimmer/on".into()).map(|s| s.value),
+        Some(Value::Bool(true))
+    );
+
+    for wrong in [
+        json!({ "ambiance": "lecture" }),
+        json!({ "room": "Bureau", "lights": ["dim:dimmer"], "ambiance": "lecture" }),
+        json!({ "room": "Bureau" }),
+        json!({ "room": "Bureau", "ambiance": "nulle-part" }),
+        json!({ "room": "Grenier", "ambiance": "lecture" }),
+    ] {
+        let (answer, error) = mcp_call(&addr, "apply_ambiance", wrong.clone()).await;
+        assert!(error, "{wrong}: {answer}");
+    }
+}
+
+/// Renaming a room moves each of its devices as `set_label` would: never
+/// out of a protected room.
+#[tokio::test]
+async fn mcp_renames_a_room_but_never_takes_a_device_out_of_a_protected_one() {
+    let (addr, hub) = house_with_a_protected_room().await;
+    let room = |id: &str| hub.device(&id.into()).unwrap().label.room;
+
+    let (answer, error) = mcp_call(
+        &addr,
+        "rename_room",
+        json!({ "from": "salon", "to": "Séjour", "actor": "test-agent" }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["moved"], json!(["fake:lamp"]), "{answer}");
+    assert_eq!(room("fake:lamp").as_deref(), Some("Séjour"));
+
+    let (answer, error) = mcp_call(
+        &addr,
+        "rename_room",
+        json!({ "from": "Chambre", "to": "Bureau" }),
+    )
+    .await;
+    // Nothing moved: an error, so the agent never says it is done.
+    assert!(error, "{answer}");
+    assert!(answer.to_string().contains("dim:dimmer"), "{answer}");
+    assert_eq!(room("dim:dimmer").as_deref(), Some("Chambre"));
+
+    for wrong in [
+        json!({ "from": "Grenier", "to": "Bureau" }),
+        json!({ "from": "Séjour", "to": "  " }),
+    ] {
+        let (answer, error) = mcp_call(&addr, "rename_room", wrong.clone()).await;
+        assert!(error, "{wrong}: {answer}");
+    }
+}
+
+/// The people, by name and role: nothing of where they are, nothing of how
+/// they sign in.
+#[tokio::test]
+async fn mcp_lists_the_people_without_their_whereabouts_nor_their_logins() {
+    let dir = std::env::temp_dir().join(format!("moli-http-mcp-people-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let hub = lamp_hub().await;
+    let options = moli_api::Options {
+        ui_pin: Some(moli_api::UiPin::new("482915")),
+        home_path: Some(dir.join("home.json")),
+        ..moli_api::Options::default()
+    };
+    let addr = serve(&hub, &options).await;
+    let pin = pin_session(&addr, "482915").await;
+    let sam = json!({ "name": "Sam", "role": "member", "emails": ["s.martin@example.com"] });
+    let (status, body) = request_with(&addr, "POST", "/api/people", Some(&sam), &pin).await;
+    assert_eq!(status, 201, "{body}");
+    let (answer, error) = mcp_call(&addr, "list_people", json!({})).await;
+    assert!(!error, "{answer}");
+    let people = answer["people"].as_array().unwrap();
+    let sam = people.iter().find(|p| p["name"] == "Sam").unwrap();
+    assert_eq!(sam["role"], json!("member"), "{answer}");
+    // An owner of `[server.access]` is first named after their e-mail: not
+    // that name, nor an id drawn from it.
+    let jean =
+        json!({ "name": "Jean.dupont", "role": "member", "emails": ["jean.dupont@example.com"] });
+    let (status, body) = request_with(&addr, "POST", "/api/people", Some(&jean), &pin).await;
+    assert_eq!(status, 201, "{body}");
+    let (answer, _) = mcp_call(&addr, "list_people", json!({})).await;
+    let text = answer.to_string();
+    assert_eq!(answer["people"].as_array().unwrap().len(), 2, "{answer}");
+    for private in [
+        "example.com",
+        "emails",
+        "macs",
+        "zones",
+        "password",
+        "jean",
+        "Jean",
+        "\"id\"",
+    ] {
+        assert!(!text.contains(private), "{private}: {text}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The catalogue's profiles, and a profile an agent wrote checked like
+/// `moli-os profile check` would, without a request on the network.
+#[tokio::test]
+async fn mcp_reads_the_catalogue_and_checks_a_profile() {
+    let (addr, _hub) = server().await;
+    let (answer, error) = mcp_call(&addr, "list_catalogue", json!({})).await;
+    assert!(!error, "{answer}");
+    let profiles = answer["profiles"].as_array().unwrap();
+    let plug = profiles
+        .iter()
+        .find(|p| p["id"] == "meross-mss310")
+        .unwrap_or_else(|| panic!("{answer}"));
+    assert!(
+        plug["recognize"].as_array().is_some_and(|r| !r.is_empty()),
+        "{plug}"
+    );
+
+    let good = moli_profile::builtin("tempo").unwrap();
+    let (answer, error) = mcp_call(&addr, "check_profile", json!({ "profile": good })).await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(answer["id"], json!("tempo"), "{answer}");
+    assert!(
+        answer["points"].as_array().is_some_and(|p| !p.is_empty()),
+        "{answer}"
+    );
+
+    let (answer, error) = mcp_call(
+        &addr,
+        "check_profile",
+        json!({ "profile": "[profile]
+id = \"essai\"
+name = \"Essai\"
+" }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["ok"], json!(false), "{answer}");
+    assert!(
+        answer["error"].as_str().unwrap().contains("request"),
+        "{answer}"
+    );
+
+    let (answer, error) = mcp_call(
+        &addr,
+        "check_profile",
+        json!({ "profile": "x".repeat(70_000) }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["ok"], json!(false), "{answer}");
+}
+
+/// #343: a person puts one of the house's cards on the Accueil, or takes a
+/// card off; only `home` changes in the file written by hand; journaled.
+/// Without the code, nothing changes.
+#[tokio::test]
+async fn a_person_chooses_the_cards_of_the_accueil() {
+    let dir = std::env::temp_dir().join(format!("moli-http-home-cards-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("home.json");
+    let written = "{\n  \"cards\": [{ \"id\": \"entrees\", \"title\": \"Entrées\", \"rows\": [] }],\n  \"outdoor\": \"z2m:x\"\n}\n";
+    std::fs::write(&file, written).unwrap();
+    let hub = Hub::new(HubOptions::default()).unwrap();
+    let options = moli_api::Options {
+        ui_pin: Some(moli_api::UiPin::new("482915")),
+        home_path: Some(file.clone()),
+        ..moli_api::Options::default()
+    };
+    let addr = serve(&hub, &options).await;
+    let pin = pin_session(&addr, "482915").await;
+
+    let (status, _) = request_with(&addr, "DELETE", "/api/home/cards/lights", None, "").await;
+    assert_eq!(status, 403, "a person with the code only");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+
+    // No list yet: taking the lights off writes the Accueil as it was, less them.
+    let (status, body) = request_with(&addr, "DELETE", "/api/home/cards/lights", None, &pin).await;
+    assert_eq!(status, 200, "{body}");
+    let after = serde_json::from_str::<Json>(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        after["home"],
+        serde_json::json!([
+            "custom:entrees",
+            "warmth",
+            "energy",
+            "charts",
+            "routines",
+            "climate",
+            "robot",
+            "doorbell",
+            "remote",
+            "outdoor"
+        ])
+    );
+    assert_eq!(after["outdoor"], "z2m:x", "the rest of the file stays");
+    assert_eq!(after["cards"][0]["title"], "Entrées");
+    let (status, _) = request_with(
+        &addr,
+        "DELETE",
+        "/api/home/cards/custom:entrees",
+        None,
+        &pin,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, body) =
+        request_with(&addr, "POST", "/api/home/cards/custom:entrees", None, &pin).await;
+    assert_eq!(status, 200, "{body}");
+    let home =
+        serde_json::from_str::<Json>(&std::fs::read_to_string(&file).unwrap()).unwrap()["home"]
+            .clone();
+    assert_eq!(
+        home.as_array().unwrap().last().unwrap(),
+        "custom:entrees",
+        "back, at the end"
+    );
+    for unknown in ["custom:garage", "nimporte"] {
+        let (status, _) = request_with(
+            &addr,
+            "POST",
+            &format!("/api/home/cards/{unknown}"),
+            None,
+            &pin,
+        )
+        .await;
+        assert_eq!(status, 422, "{unknown}");
+    }
+    assert!(
+        hub.journal(10).iter().any(|e| matches!(&e.action,
+            moli_core::Action::Setting { name, .. } if name == "home.home")),
+        "journaled"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

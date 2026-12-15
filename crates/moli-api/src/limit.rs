@@ -34,6 +34,11 @@ pub(crate) struct Limits {
 /// What a request spends, and how much of it a caller may spend per window.
 fn budget(method: &Method, path: &str, from_dashboard: bool) -> Option<(&'static str, u32)> {
     let writes = *method == Method::POST || *method == Method::PUT || *method == Method::DELETE;
+    // The connector's authorization page: each opening keeps a code in
+    // memory, and its own poll comes every 3 s.
+    if *method == Method::GET && path == "/oauth/authorize" {
+        return Some(("oauth_authorize", 10));
+    }
     if !writes {
         return None;
     }
@@ -60,8 +65,16 @@ fn budget(method: &Method, path: &str, from_dashboard: bool) -> Option<(&'static
     {
         return Some(("decide", 30));
     }
-    if path.starts_with("/mcp") {
+    if path.starts_with("/mcp") || path == crate::connector::MCP_PATH {
         return Some(("mcp", 120));
+    }
+    // A client's registration, a token: the assistants' servers, a few a minute.
+    if path.starts_with("/oauth/") {
+        return Some(("oauth", 30));
+    }
+    // A code typed in the dashboard, then the house's code.
+    if path == "/api/connectors/claim" {
+        return Some(("connector_claim", 10));
     }
     if path == "/api/session" || path == "/api/session/pin" || path == "/api/session/setup" {
         return Some(("session", 10));
@@ -232,6 +245,10 @@ mod tests {
     #[test]
     fn only_writes_are_counted() {
         assert_eq!(budget(&Method::GET, "/api/devices", false), None);
+        assert_eq!(
+            budget(&Method::GET, "/oauth/authorize", false),
+            Some(("oauth_authorize", 10))
+        );
         assert_eq!(
             budget(&Method::POST, "/api/command", false),
             Some(("command", 30))

@@ -7,6 +7,10 @@
 //! parameters, `_one` / `_other` suffixes for plurals. They are embedded at
 //! build time.
 //!
+//! The house also names its assistant (`[assistant] name`, « Moli » by
+//! default): every word that speaks of it says `{assistant}`, filled here
+//! for all of them, so no caller has to pass it.
+//!
 //! A missing word falls back to French, then to its key: visible, so found.
 
 use std::collections::HashMap;
@@ -20,19 +24,31 @@ pub const FALLBACK: &str = "fr";
 
 type Words = HashMap<String, String>;
 
-fn catalogues() -> &'static HashMap<&'static str, Words> {
-    static ALL: OnceLock<HashMap<&'static str, Words>> = OnceLock::new();
-    ALL.get_or_init(|| {
-        let mut all: HashMap<&'static str, Words> = HashMap::new();
-        for (lang, json) in CATALOGUES {
+/// One language's words, parsed the first time they are asked for: a house
+/// that speaks French never holds the English catalogue in memory.
+fn words(language: &str) -> Option<&'static Words> {
+    static PARSED: OnceLock<HashMap<&'static str, OnceLock<Words>>> = OnceLock::new();
+    let parsed = PARSED.get_or_init(|| {
+        CATALOGUES
+            .iter()
+            .map(|(lang, _)| (*lang, OnceLock::new()))
+            .collect()
+    });
+    let (lang, slot) = parsed.get_key_value(language)?;
+    Some(slot.get_or_init(|| {
+        let mut all = Words::new();
+        for (l, json) in CATALOGUES {
             // A catalogue that does not parse is a build mistake: its words
             // fall back, and the check script names the file.
-            if let Ok(words) = serde_json::from_str::<Words>(json) {
-                all.entry(lang).or_default().extend(words);
+            if l == lang
+                && let Ok(words) = serde_json::from_str::<Words>(json)
+            {
+                all.extend(words);
             }
         }
+        all.shrink_to_fit();
         all
-    })
+    }))
 }
 
 fn current() -> &'static RwLock<String> {
@@ -43,8 +59,9 @@ fn current() -> &'static RwLock<String> {
 /// The languages Moli speaks (those with a catalogue).
 #[must_use]
 pub fn languages() -> Vec<&'static str> {
-    let mut list: Vec<&'static str> = catalogues().keys().copied().collect();
+    let mut list: Vec<&'static str> = CATALOGUES.iter().map(|(lang, _)| *lang).collect();
     list.sort_unstable();
+    list.dedup();
     list
 }
 
@@ -52,7 +69,7 @@ pub fn languages() -> Vec<&'static str> {
 /// house keeps speaking the one it had.
 pub fn set_language(language: &str) -> bool {
     let language = language.trim().to_ascii_lowercase();
-    if !catalogues().contains_key(language.as_str()) {
+    if !CATALOGUES.iter().any(|(lang, _)| *lang == language) {
         return false;
     }
     *current()
@@ -70,6 +87,36 @@ pub fn language() -> String {
         .clone()
 }
 
+/// The assistant's name when the house gives it none.
+pub const DEFAULT_ASSISTANT: &str = "Moli";
+
+fn assistant_name() -> &'static RwLock<String> {
+    static NAME: OnceLock<RwLock<String>> = OnceLock::new();
+    NAME.get_or_init(|| RwLock::new(DEFAULT_ASSISTANT.to_owned()))
+}
+
+/// The house's assistant is called `name` from now on (`{assistant}` in
+/// every word). An empty name brings back the default.
+pub fn set_assistant(name: &str) {
+    let name = name.trim();
+    *assistant_name()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = if name.is_empty() {
+        DEFAULT_ASSISTANT.to_owned()
+    } else {
+        name.to_owned()
+    };
+}
+
+/// The house's assistant's name (« Moli » unless the house chose another).
+#[must_use]
+pub fn assistant() -> String {
+    assistant_name()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
 /// The word for `key` in the house's language.
 #[must_use]
 pub fn tr(key: &str) -> String {
@@ -80,13 +127,15 @@ pub fn tr(key: &str) -> String {
 /// between `key_one` and `key_other` when they exist.
 #[must_use]
 pub fn trf(key: &str, args: &[(&str, &dyn Display)]) -> String {
-    let all = catalogues();
     let language = language();
-    let in_language = |k: &str| all.get(language.as_str()).and_then(|w| w.get(k));
-    let in_fallback = |k: &str| all.get(FALLBACK).and_then(|w| w.get(k));
+    let in_language = |k: &str| words(&language).and_then(|w| w.get(k));
+    let in_fallback = |k: &str| words(FALLBACK).and_then(|w| w.get(k));
     let found = pick(&language, key, args, &in_language)
         .or_else(|| pick(FALLBACK, key, args, &in_fallback));
-    found.map_or_else(|| key.to_owned(), |template| render(template, args))
+    found.map_or_else(
+        || key.to_owned(),
+        |template| render_named(template, args, &assistant()),
+    )
 }
 
 /// The template for `key` among the words `get` knows: the plural form for
@@ -122,6 +171,17 @@ fn singular(language: &str, n: f64) -> bool {
     }
 }
 
+/// `{name}` replaced by each argument, then `{assistant}` by the house's
+/// assistant's name (unless an argument already gave it).
+fn render_named(template: &str, args: &[(&str, &dyn Display)], assistant: &str) -> String {
+    let text = render(template, args);
+    if args.iter().any(|(name, _)| *name == "assistant") {
+        text
+    } else {
+        text.replace("{assistant}", assistant)
+    }
+}
+
 /// `{name}` replaced by each argument.
 fn render(template: &str, args: &[(&str, &dyn Display)]) -> String {
     let mut text = template.to_owned();
@@ -153,6 +213,26 @@ mod tests {
         assert_eq!(tr!("absent.key", name = "Sam"), "absent.key");
         assert!(!set_language("xx"), "an unknown language is refused");
         assert_eq!(language(), "fr");
+    }
+
+    #[test]
+    fn the_assistant_is_called_by_the_houses_name() {
+        let none: [(&str, &dyn Display); 0] = [];
+        assert_eq!(
+            render_named("Demande à {assistant}…", &none, "Nova"),
+            "Demande à Nova…"
+        );
+        // A caller that names it on purpose wins.
+        let given: [(&str, &dyn Display); 1] = [("assistant", &"Moli")];
+        assert_eq!(
+            render_named("Tu es {assistant}.", &given, "Nova"),
+            "Tu es Moli."
+        );
+        // Without a name chosen, the words are those they always were.
+        assert_eq!(
+            render_named("Parler à {assistant}", &none, DEFAULT_ASSISTANT),
+            "Parler à Moli"
+        );
     }
 
     #[test]

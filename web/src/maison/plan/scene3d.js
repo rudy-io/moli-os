@@ -602,15 +602,31 @@ export function mount(host, { plan, onTap, shapeOf = () => 'sensor' }) {
     const all = houseBounds();
     if (all.isEmpty()) return;
     const c = all.getCenter(new THREE.Vector3());
-    const s = all.getSize(new THREE.Vector3());
-    const span = Math.max(s.x, s.z) * 1.1;
-    const v = (camera.fov * Math.PI) / 360;
-    const h = Math.atan(Math.tan(v) * camera.aspect);
-    // Seen from above at an angle, the house looks smaller than its span.
-    const dist = (span / 2 / Math.tan(Math.min(v, h))) * 0.88;
     const dir = new THREE.Vector3(0.45, 1.05, 0.75).normalize();
     controls.target.set(c.x, 0.8, c.z);
-    camera.position.copy(controls.target).addScaledVector(dir, dist);
+    // Back off until the box's eight corners are all in the picture, whatever
+    // the box's shape and the view's proportions (seen at an angle, a square
+    // floor's corner sticks out more than its span says).
+    const corners = [];
+    for (const x of [all.min.x, all.max.x]) for (const y of [all.min.y, all.max.y]) for (const z of [all.min.z, all.max.z]) corners.push(new THREE.Vector3(x, y, z));
+    const p = new THREE.Vector3();
+    const fits = (dist) => {
+      camera.position.copy(controls.target).addScaledVector(dir, dist);
+      camera.lookAt(controls.target);
+      camera.updateMatrixWorld();
+      return corners.every((k) => {
+        p.copy(k).project(camera);
+        return Math.abs(p.x) <= 0.9 && Math.abs(p.y) <= 0.9 && p.z < 1;
+      });
+    };
+    let near = 0.5;
+    let far = 500;
+    for (let i = 0; i < 30; i++) {
+      const mid = (near + far) / 2;
+      if (fits(mid)) far = mid;
+      else near = mid;
+    }
+    fits(far);
     controls.update();
   }
 
@@ -620,13 +636,21 @@ export function mount(host, { plan, onTap, shapeOf = () => 'sensor' }) {
   const render = () => renderer.render(scene, camera);
   function loop() {
     raf = 0;
-    if (controls.update()) raf = requestAnimationFrame(loop);
+    // controls.update() says « change », which wakes the loop: one frame
+    // asked for, not two (two each frame piled up into a dozen renders per
+    // frame while the view moved: the 3D stuttered).
+    const moving = controls.update();
+    if (moving && !raf) raf = requestAnimationFrame(loop);
     render();
   }
   const wake = () => {
     if (!raf) raf = requestAnimationFrame(loop);
   };
   controls.addEventListener('change', wake);
+  // Until someone turns the view, it follows its box: framed again at each
+  // size (the first framing may come before the page has its final layout).
+  let moved = false;
+  controls.addEventListener('start', () => (moved = true));
 
   const resize = () => {
     const w = host.clientWidth || 1;
@@ -636,6 +660,7 @@ export function mount(host, { plan, onTap, shapeOf = () => 'sensor' }) {
     renderer.domElement.style.height = `${h}px`;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (!moved) frame();
     wake();
   };
   const observer = new ResizeObserver(resize);
@@ -714,6 +739,7 @@ export function mount(host, { plan, onTap, shapeOf = () => 'sensor' }) {
       wake();
     },
     reset() {
+      moved = false;
       frame();
       wake();
     },

@@ -2057,8 +2057,8 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 - **Config** : `kind = "pushover"`, options facultatives `devices` (noms des appareils Pushover, 10 au plus ; tous ceux du compte si vide), `priority` (-2 à 1, 0 par défaut), `sound`, `per_minute` (1 à 30, 5 par défaut), `per_hour` (`per_minute` à 600, 30 par défaut). Secrets `token` (jeton de l'application) et `user` (clé de l'utilisateur ou du groupe), 30 lettres et chiffres chacun.
 - **Points** : `push` (texte, écriture : « Titre\nMessage », ou une seule ligne titrée « Moli »), `remaining` (messages restants du mois).
 - **Identité** : un appareil `pushover` par instance. Le point `push` le range avec les téléphones de l'appli Moli : canal `telephone` des automatismes, rappels de l'assistant.
-- **Pièges** : clés et appareils vérifiés au démarrage (`users/validate.json`) ; un refus arrête le pilote. Plafond d'envois par instance, au-delà le message est refusé et journalisé. Un 4xx pendant les envois les arrête jusqu'au redémarrage (Pushover bloque une adresse qui insiste), un 429 jusqu'à la remise à zéro du quota ; réseau et 5xx ne font échouer que le message. Pas de HTML (`html=0`), d'URL ni de pièce jointe ; titre coupé à 250 caractères, message à 1 024. Les clés ne sont jamais dans une erreur ni dans le `Debug`.
-- **Tests** : `src/api.rs` et `src/lib.rs` sur un faux Pushover scripté : envoi et options, encodage, coupure, plafond, clés refusées, appareils inconnus, quota épuisé puis reprise, pannes.
+- **Pièges** : clés et appareils vérifiés au démarrage (`users/validate.json`) ; un refus arrête le pilote. Plafond d'envois par instance, au-delà le message est refusé et journalisé. Un 4xx pendant les envois les arrête jusqu'au redémarrage (Pushover bloque une adresse qui insiste), un 429 jusqu'à la remise à zéro du quota ; réseau et 5xx ne font échouer que le message. Pas de HTML (`html=0`) ni d'URL ; l'image d'une caméra jointe par un automatisme part en `attachment` (`multipart`, 5 Mo au plus, sinon texte seul) ; titre coupé à 250 caractères, message à 1 024. Les clés ne sont jamais dans une erreur ni dans le `Debug`.
+- **Tests** : `src/api.rs` et `src/lib.rs` sur un faux Pushover scripté : envoi et options, image jointe (formulaire, trop grande, pas une image), encodage, coupure, plafond, clés refusées, appareils inconnus, quota épuisé puis reprise, pannes.
 
 ## `presence` : qui est à la maison (`crates/moli-presence`)
 
@@ -2228,7 +2228,8 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 
 - **Couvre** : le genre du jour (week-end, jours fériés français) et des calendriers iCalendar
   déposés dans le dossier `data`, pour les automatismes qui ne tournent pas pareil un jour calme
-  (annonces plus tard le matin, programme de chauffage…). Rien ne sort de la maison.
+  (annonces plus tard le matin, programme de chauffage…), et la page « Calendrier » du tableau
+  de bord. Rien ne sort de la maison ; un calendrier en ligne est seulement lu.
 - **Jours fériés** (`src/holidays.rs`) : calculés sur place. Les 11 jours fériés nationaux, dont
   le lundi de Pâques, l'Ascension et le lundi de Pentecôte (Pâques par l'algorithme anonyme
   grégorien de Meeus) ; avec `alsace_moselle`, le Vendredi saint et la Saint-Étienne.
@@ -2243,7 +2244,22 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 - **Configuration** : `alsace_moselle` (`false`), `timezone` (`Europe/Paris`), et des
   `[[driver.options.calendar]]` : `id` (minuscules, chiffres, `_`, `-` ; pas `days`), `name`,
   `file` (chemin relatif au dossier `data`, sans `..` : un fichier hors du dossier est refusé
-  avec les options), `quiet` (`false`).
+  avec les options ; par défaut `calendars/<id>.ics`), `quiet` (`false`), `online` (`false`),
+  `color` (`#rrggbb`, facultative) ; `school_holidays_quiet` (`false`).
+- **Carnet de la famille** (`src/famille.rs`) : `famille.json` du dossier `data`, lu seulement
+  (jamais écrit), relu quand sa date ou sa taille change. Ses événements `quiet` (`day` à `last`
+  inclus) comptent dans `quiet_day` comme ceux d'un calendrier `quiet` ; pas de carnet : aucun.
+  Avec `school_holidays_quiet`, les vacances de `school_zone` aussi, lues dans la copie
+  `vacances-scolaires-<zone>.ics` écrite à côté par `GET /api/famille/vacances` (« enseignant »
+  écarté) ; copie absente : avertissement, et un jour ouvré reste inconnu. Carnet illisible :
+  avertissement, ce qui était lu reste compté.
+- **Calendriers en ligne** (`src/online.rs`) : `online = true` ; l'adresse secrète iCal est le
+  secret `url_<id>` de l'instance, donné par une personne de la maison dans Système › Calendrier
+  (`PUT /api/calendars/online`, `humain`, gardée à la maison ; 2048 caractères au plus ;
+  `webcal://` lu `https://`). Relue toutes les **10 minutes**, **2 minutes** après un échec ;
+  4 redirections au plus, jamais de `https` vers `http` ; la réponse doit être un `VCALENDAR` ;
+  écrite d'un coup (`.part` puis renommage) dans `file`. Adresse absente ou agenda injoignable :
+  avertissement du pilote, sans jamais l'adresse ; le fichier déjà reçu reste lu.
 - **Points** (lecture seule). Appareil `<instance>:days` (« Jours ») : `weekend`, `holiday`,
   `holiday_name` (traduit, vide sinon), `workday` (ni week-end ni férié), `quiet_day` (week-end,
   férié, ou un événement aujourd'hui dans un calendrier `quiet` ; `null` un jour ouvré tant
@@ -2258,11 +2274,20 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
   une répétition annuelle y revient), **200** au plus par calendrier (`more` au-delà), du premier
   au dernier jour inclus ; et les jours fériés de la même période. Un fichier absent ou trop gros
   est dit (`read: false`, `problem`), sans empêcher les autres.
+- **L'agenda** (`src/agenda.rs`) : pour `GET /api/agenda?from=AAAA-MM-JJ&days=n` (7 par défaut,
+  **62** au plus) et la page « Calendrier ». Les événements à l'heure, dans le fuseau de la
+  maison (`AAAA-MM-JJTHH:MM` ; à la journée `AAAA-MM-JJ`, fin exclue), **1500** au plus
+  (`more`). Répétitions suivies : `FREQ` `DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY` avec `INTERVAL`,
+  `COUNT`, `UNTIL`, `BYDAY` (rangé ou non), `BYMONTHDAY`, `BYMONTH`, `WKST` ; `EXDATE` ; les
+  occurrences déplacées ou annulées par `RECURRENCE-ID` (même `UID`). Une autre règle
+  (`BYSETPOS`…) : l'événement compte une fois (`unrepeated`). 12 000 pas de répétition au plus.
 - **Tests** : `src/holidays.rs` (Pâques, jours de l'année, Alsace-Moselle), `src/ics.rs`
   (calendrier scolaire réel, heures et fuseaux, durées, répétition annuelle, règle non suivie,
   événement annulé, alarme imbriquée, ligne repliée, fichier quelconque), `src/lib.rs` (options,
   chemins hors du dossier `data`, genre du jour, jour calme), `src/upcoming.rs` (mois à venir,
-  événement commencé, répétition, borne de 200, fichier illisible, lecture dans `data`).
+  événement commencé, répétition, borne de 200, fichier illisible, lecture dans `data`),
+  `src/agenda.rs` (règles hebdomadaires et mensuelles, exceptions, occurrences déplacées,
+  fuseaux, bornes), `src/online.rs` (serveur local : réponse, redirection, refus, écriture).
 
 ## `engie` : compte ENGIE Belgique (`crates/moli-engie`)
 
@@ -2297,6 +2322,16 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 - **Tests** : `src/auth.rs` (page PKCE, adresse collée vérifiée par son `state`, réponses du jeton),
   `src/model.rs` (fixtures fictives de `integrations/engie/fixtures/`), `src/lib.rs` (heures de
   départ, jours et mois dans le fuseau du compte).
+
+## `navimow` : tondeuses robots Segway Navimow, par le cloud (`crates/moli-navimow`)
+
+- **Couvre** : les tondeuses du compte, leur état (`vehicleState` : tond, à la base, en pause, retour,
+  soulevée…) et leur batterie ; cinq ordres (tondre, arrêter, pause, reprendre, retour à la base),
+  en commande de machine (`control`).
+- **Protocole** : l'API Smart Home que Segway ouvre à son intégration Home Assistant officielle,
+  relue toutes les 30 s (`poll_secs`) et 4 s après un ordre. Connexion depuis Système → Compte
+  Navimow (le mot de passe reste chez Navimow), session et jeton de renouvellement dans le coffre.
+- **Configuration** et détails : `integrations/navimow/README.md`.
 
 ## `victron` : Victron Energy, par le MQTT local d'un GX (`crates/moli-victron`)
 

@@ -372,6 +372,7 @@ impl Providers {
 impl Config {
     /// Validates `[assistant]` (what `moli-os check-config` runs).
     pub fn check(&self) -> anyhow::Result<()> {
+        self.called()?;
         if let Some(hermes) = &self.hermes {
             crate::hermes_at_home(hermes)?;
         }
@@ -388,12 +389,34 @@ impl Config {
         Ok(())
     }
 
+    /// The assistant's name (`name`, else « Moli »), checked: short words of
+    /// letters, spaces, hyphens or apostrophes, and so are the `aliases`.
+    pub fn called(&self) -> anyhow::Result<String> {
+        for (what, word) in self
+            .name
+            .iter()
+            .map(|n| ("name", n))
+            .chain(self.aliases.iter().map(|a| ("aliases", a)))
+        {
+            crate::door::check_name(word)
+                .map_err(|why| anyhow::anyhow!("{what} {word:?}: {why}"))?;
+        }
+        Ok(self
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or(moli_i18n::DEFAULT_ASSISTANT)
+            .to_owned())
+    }
+
     /// The configuration the rest of the assistant runs on, and the providers.
     /// With named providers, the chat provider's address and model replace
     /// `base_url`, `model` and `builder_model` (one provider serves the
     /// conversation for now), and the web search, which goes through a cloud
     /// provider's own search, is off.
     pub(crate) fn resolved(self) -> anyhow::Result<(Self, Providers)> {
+        self.called()?;
         let providers = Providers::from_config(&self)?;
         let mut effective = self;
         if !providers.is_legacy() {

@@ -77,7 +77,12 @@ pub(crate) async fn load_runs(path: Option<&Path>) -> VecDeque<Run> {
     let Some(path) = path else {
         return VecDeque::new();
     };
-    let Ok(text) = tokio::fs::read_to_string(path).await else {
+    // Only the last lines: the file can hold megabytes of runs nobody keeps.
+    let owned = path.to_owned();
+    let Ok(Ok(text)) =
+        tokio::task::spawn_blocking(move || moli_runtime::tail::last_lines(&owned, KEEP_RUNS))
+            .await
+    else {
         return VecDeque::new();
     };
     let mut skipped = 0;
@@ -102,7 +107,7 @@ pub(crate) async fn load_runs(path: Option<&Path>) -> VecDeque<Run> {
 
 /// Appends a finished run; rewrites the file with the last runs when it
 /// gets big.
-pub(crate) async fn append_run(path: Option<&Path>, run: &Run, recent: Vec<Run>) {
+pub(crate) async fn append_run(path: Option<&Path>, run: &Run, recent: impl FnOnce() -> Vec<Run>) {
     let Some(path) = path else {
         return;
     };
@@ -112,6 +117,8 @@ pub(crate) async fn append_run(path: Option<&Path>, run: &Run, recent: Vec<Run>)
             .await
             .is_ok_and(|m| m.len() > TRIM_AT_BYTES);
         if big {
+            // The runs in memory are copied only now, for the rewrite (not at every run).
+            let recent = recent();
             let mut text = String::new();
             for r in &recent {
                 text.push_str(&serde_json::to_string(r)?);
@@ -169,7 +176,7 @@ mod tests {
             dry: false,
             steps: Vec::new(),
         };
-        append_run(Some(&path), &run, vec![run.clone()]).await;
+        append_run(Some(&path), &run, || vec![run.clone()]).await;
 
         assert_eq!(
             load_runs(Some(&path)).await.len(),

@@ -21,6 +21,7 @@ mod directory;
 mod door;
 mod energy_tools;
 mod exchanges;
+mod flyer;
 mod house;
 mod house_model;
 mod house_tools;
@@ -47,7 +48,7 @@ pub use correct::{Corrected, CorrectionError};
 pub use directory::{Directory, Done as DirectoryDone};
 pub use exchanges::{Cost, Exchange, Kind as ExchangeKind, Order};
 pub use import::HaAutomation;
-pub use layout_edit::{saved_place, set_brick, set_hidden};
+pub use layout_edit::{HomeList, saved_place, set_brick, set_hidden, set_home_card};
 pub use mascot::MascotRequest;
 pub use places::{OpenMeteoPlaces, Place, Places};
 pub use providers::{ProviderConfig, Routes};
@@ -84,6 +85,19 @@ use crate::proposals::Proposals;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// `false`: no assistant at all in this house (nothing started, nothing
+    /// kept in memory: no voice, no recap, no conversation history).
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    /// The assistant's name in this house (« Moli » when absent): the one it
+    /// answers to at the door, says it has, and the dashboard shows. The
+    /// voice satellites' wake word is another matter: a model on the device.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// How a transcription may write that name (« Novah », « Nouva »): heard
+    /// as the name at the door. None: the name alone (« Moli » has its own).
+    #[serde(default)]
+    pub aliases: Vec<String>,
     /// OpenAI-compatible API (`http://` for a model on the local network).
     #[serde(default = "default_base_url")]
     pub base_url: String,
@@ -160,10 +174,17 @@ pub struct Config {
     pub hermes: Option<moli_hermes::Config>,
 }
 
+fn default_enabled() -> bool {
+    true
+}
+
 impl Default for Config {
     /// No `[assistant]` in moli.toml: Moli is there anyway, waiting for a key.
     fn default() -> Self {
         Self {
+            enabled: true,
+            name: None,
+            aliases: Vec::new(),
             base_url: default_base_url(),
             model: default_model(),
             builder_model: default_builder(),
@@ -1213,7 +1234,7 @@ impl Assistant {
                 &point,
                 Value::Text(text.into()),
                 Origin::Assistant,
-                Some("Moli".into()),
+                Some(moli_i18n::assistant()),
             )
             .await
         {
@@ -1634,6 +1655,24 @@ impl Assistant {
             |q| quiet_text(&q.from, &q.to, q.active),
         );
         let rooms: Vec<&str> = layout.rooms.iter().map(|r| r.name.as_str()).collect();
+        let mut inventory = house::inventory(
+            &snapshot.devices,
+            layout,
+            &guard.protected_rooms,
+            house::Reader::Chat,
+        );
+        let cards = layout.cards();
+        if !cards.is_empty() {
+            let list: Vec<String> = cards
+                .iter()
+                .map(|(id, title)| format!("{id} ({title})"))
+                .collect();
+            inventory.push('\n');
+            inventory.push_str(&moli_i18n::tr!(
+                "assistant.prompt.custom_cards",
+                cards = list.join(", ")
+            ));
+        }
         ChatPrompt {
             title: layout.title.as_deref(),
             page,
@@ -1642,12 +1681,7 @@ impl Assistant {
             date: &house_date(&now),
             power,
             rooms: &rooms.join(", "),
-            inventory: &house::inventory(
-                &snapshot.devices,
-                layout,
-                &guard.protected_rooms,
-                house::Reader::Chat,
-            ),
+            inventory: &inventory,
         }
         .render()
     }
@@ -1837,7 +1871,7 @@ impl Assistant {
                     &say,
                     Value::Text(message.into()),
                     Origin::Assistant,
-                    Some("Moli".into()),
+                    Some(moli_i18n::assistant()),
                     Some(asker),
                 )
                 .await
@@ -1849,7 +1883,7 @@ impl Assistant {
         self.0.hub.notice(moli_core::Notice {
             title: Some(moli_i18n::tr!("assistant.delegation.title")),
             message,
-            from: Some("Moli".into()),
+            from: Some(moli_i18n::assistant()),
             ts: moli_core::now_ms(),
             to: Some(asker.to_owned()),
         });
@@ -1986,7 +2020,7 @@ impl Assistant {
                 .voice_command(
                     &point,
                     Value::from_json(value),
-                    Some("Moli (voix)".into()),
+                    Some(format!("{} (voix)", moli_i18n::assistant())),
                     run.caller(),
                 )
                 .await
@@ -1997,7 +2031,7 @@ impl Assistant {
                     &point,
                     Value::from_json(value),
                     Origin::Assistant,
-                    Some("Moli".into()),
+                    Some(moli_i18n::assistant()),
                     run.caller(),
                 )
                 .await
@@ -2075,7 +2109,7 @@ impl Assistant {
             look,
             &lights,
             Origin::Assistant,
-            Some("Moli".into()),
+            Some(moli_i18n::assistant()),
             run.caller(),
         )
         .await;
@@ -2629,8 +2663,8 @@ fn guess_cards_with(question: &str, list: &dyn Fn(&str) -> Vec<String>) -> Vec<J
     cards
 }
 
-const CARD_KINDS: [&str; 7] = [
-    "device", "room", "energy", "weather", "remote", "cameras", "history",
+const CARD_KINDS: [&str; 8] = [
+    "device", "room", "energy", "weather", "remote", "cameras", "history", "custom",
 ];
 
 /// Checks the cards the model picked: unknown devices, hidden ones and
@@ -2669,6 +2703,17 @@ fn show(hub: &Hub, args: &Json, layout: &Layout, run: &mut Run) -> Json {
                     continue;
                 }
                 clean["room"] = json!(layout.room(room));
+            }
+            // One of the house's own cards (#343), by its id: never one
+            // made up (the dashboard shows it as the Accueil does, a guest's
+            // without what they cannot see).
+            "custom" => {
+                let id = card["id"].as_str().unwrap_or_default();
+                if !layout.cards().iter().any(|(known, _)| known == id) {
+                    ignored.push(format!("card {id:?}"));
+                    continue;
+                }
+                clean["id"] = json!(id);
             }
             "history" => {
                 let point = card["point"].as_str().unwrap_or_default();
@@ -3770,6 +3815,45 @@ mod tests {
         assert!(offers_set(&asked[3]), "a conversation without them");
     }
 
+    /// The house's own cards (#343): `show` names one by its id, never a
+    /// made-up one; the prompt lists them for the model.
+    #[tokio::test]
+    async fn show_names_only_the_houses_own_cards() {
+        let hub = moli_runtime::Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let layout: Layout = serde_json::from_value(json!({
+            "cards": [
+                { "id": "entrees", "title": "Entrées/Sorties", "rows": [] },
+                { "id": "Pas Bien" },
+                { "id": "entrees", "title": "Doublon" }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            layout.cards(),
+            [("entrees".to_owned(), "Entrées/Sorties".to_owned())]
+        );
+        let mut run = by("person:claire");
+        let said = show(
+            &hub,
+            &json!({ "cards": [
+                { "kind": "custom", "id": "entrees" },
+                { "kind": "custom", "id": "garage" },
+                { "kind": "custom", "id": "Pas Bien" }
+            ] }),
+            &layout,
+            &mut run,
+        );
+        assert_eq!(run.cards, [json!({ "kind": "custom", "id": "entrees" })]);
+        assert_eq!(
+            said["ignored"],
+            json!(["card \"garage\"", "card \"Pas Bien\""])
+        );
+        // A layout `cards` the dashboard would refuse leaves the rest whole.
+        let odd: Layout =
+            serde_json::from_value(json!({ "cards": "oops", "hidden": ["x"] })).unwrap();
+        assert!(odd.cards().is_empty() && odd.hides("x"));
+    }
+
     /// Out of the offer is out of reach: a model naming `set` or
     /// `web_search` after the agent spoke is refused, and nothing is done.
     #[tokio::test]
@@ -4785,13 +4869,14 @@ mod tests {
     #[test]
     fn unchanged_french_tools_keep_their_original_contract() {
         // Energy reports and compound commands deliberately extend the cloud
-        // chat, and the mascot's gesture came after. The other
-        // pre-translation tools retain their original schema.
+        // chat, the mascot's gesture came after, and `show` shows the
+        // house's own cards (#343). The other pre-translation tools retain
+        // their original schema.
         let unchanged = |mut list: Json| {
             list.as_array_mut().unwrap().retain(|tool| {
                 !matches!(
                     tool["function"]["name"].as_str(),
-                    Some("set" | "energy" | "find" | "problems")
+                    Some("set" | "energy" | "find" | "problems" | "show")
                 )
             });
             list
@@ -4953,12 +5038,15 @@ mod tests {
             for (name, value) in prompt.words() {
                 text = text.replace(&format!("{{{name}}}"), &value);
             }
+            // The assistant's name: moli-i18n fills it in every word.
+            text = text.replace("{assistant}", &moli_i18n::assistant());
             assert!(placeholders(&text).is_empty(), "{:?}", placeholders(&text));
             assert!(text.contains("Style: English, two sentences at most (40 words)"));
             assert!(text.contains("Live electricity: 940 W"));
         }
         // Whatever the code fills in, the English words use no other name.
         let known = [
+            "assistant",
             "title",
             "cards",
             "protected",

@@ -36,6 +36,11 @@
     return () => clearInterval(timer);
   });
   const report = $derived(view?.report ?? {});
+  // A small board (a Raspberry Pi behind a wall screen): no graphics card,
+  // no phone apps, no sleep; its speed and its power supply instead.
+  const board = $derived(typeof report.board === 'string' && report.board ? report.board : null);
+  const freqMax = $derived(typeof report.cpu_freq_max === 'number' && report.cpu_freq_max > 0 ? report.cpu_freq_max : null);
+  const supply = $derived(v('undervoltage') === true ? 'now' : v('undervoltage_seen') === true ? 'seen' : v('undervoltage') === false ? 'ok' : null);
 
   // ---- words and numbers ----
   const GB = 1024 ** 3;
@@ -111,7 +116,7 @@
   </div>
 
   {#if !on}
-    {#if canWake}
+    {#if canWake && !board}
       <button class="primary" onclick={() => act(`${pc.id}/power`, true, t('systeme.infra.pc.act_allumer', { name }))}><Icon name="power" size={18} />{t('systeme.infra.pc.allumer')}</button>
       <p class="muted small">{t('systeme.infra.pc.reseau')}</p>
     {/if}
@@ -124,13 +129,24 @@
   {#if connected}
     <div class="gauges">
       <Gauge label={t('systeme.infra.processeur')} value={v('cpu')} warn={[80, 95]} sub={v('cpu_temperature') != null ? `${v('cpu_temperature')} °C` : ''} />
-      <Gauge label={t('systeme.infra.pc.carte_graphique')} value={v('gpu_load')} warn={[85, 97]} sub={v('gpu_power') != null ? `${v('gpu_power')} W` : ''} />
-      <Gauge label={t('systeme.infra.memoire')} value={v('ram')} warn={[85, 95]} sub={v('ram_used') != null ? t('systeme.infra.go_sur', { used: v('ram_used'), total: v('ram_total') }) : ''} />
-      <Gauge label={t('systeme.infra.pc.graphique')} value={v('gpu_temperature')} unit="°" max={100} warn={[78, 87]} sub={v('gpu_memory') != null ? t('systeme.infra.go_sur', { used: v('gpu_memory'), total: v('gpu_memory_total') }) : t('systeme.infra.pc.temperature_min')} />
+      {#if board}
+        <Gauge label={t('systeme.infra.pc.frequence')} value={freqMax && v('cpu_freq') != null ? (v('cpu_freq') / freqMax) * 100 : null} warn={[101, 101]} sub={v('cpu_freq') != null ? t('systeme.infra.pc.mhz_sur', { mhz: v('cpu_freq'), max: freqMax ?? '—' }) : ''} />
+        <Gauge label={t('systeme.infra.memoire')} value={v('ram')} warn={[85, 95]} sub={v('ram_used') != null ? t('systeme.infra.go_sur', { used: v('ram_used'), total: v('ram_total') }) : ''} />
+        <Gauge label={t('systeme.infra.pc.temperature')} value={v('cpu_temperature')} unit="°" max={90} warn={[70, 80]} sub={t('systeme.infra.pc.ralentit_vers')} />
+      {:else}
+        <Gauge label={t('systeme.infra.pc.carte_graphique')} value={v('gpu_load')} warn={[85, 97]} sub={v('gpu_power') != null ? `${v('gpu_power')} W` : ''} />
+        <Gauge label={t('systeme.infra.memoire')} value={v('ram')} warn={[85, 95]} sub={v('ram_used') != null ? t('systeme.infra.go_sur', { used: v('ram_used'), total: v('ram_total') }) : ''} />
+        <Gauge label={t('systeme.infra.pc.graphique')} value={v('gpu_temperature')} unit="°" max={100} warn={[78, 87]} sub={v('gpu_memory') != null ? t('systeme.infra.go_sur', { used: v('gpu_memory'), total: v('gpu_memory_total') }) : t('systeme.infra.pc.temperature_min')} />
+      {/if}
     </div>
+    {#if board && supply}
+      <p class="note {supply === 'now' ? 'bad' : supply === 'seen' ? 'warn' : 'good'}">{t(`systeme.infra.pc.alim_${supply}`)}</p>
+    {/if}
     <div class="facts">
       <span><Icon name="lan" size={15} />↓ {v('net_down') ?? '—'} · ↑ {v('net_up') ?? '—'} Mbit/s</span>
       {#if report.user}<span><Icon name="account" size={15} />{report.user}</span>{/if}
+      {#if board}<span><Icon name="computer" size={15} />{board}</span>{/if}
+      {#if board && report.governor === 'powersave'}<span class="muted">{t('systeme.infra.pc.bride')}</span>{/if}
       {#if v('cpu_temperature') == null}<span class="muted">{t('systeme.infra.pc.capteurs')}</span>{/if}
     </div>
 
@@ -161,13 +177,13 @@
     </div>
 
     <div class="power">
-      <button class="ghost" onclick={() => twice('sleep', () => act(`${pc.id}/sleep`, true, t('systeme.infra.pc.act_veille', { name })))}>{confirm === 'sleep' ? t('systeme.infra.pc.sur_veille') : t('systeme.infra.pc.veille')}</button>
+      {#if !board}<button class="ghost" onclick={() => twice('sleep', () => act(`${pc.id}/sleep`, true, t('systeme.infra.pc.act_veille', { name })))}>{confirm === 'sleep' ? t('systeme.infra.pc.sur_veille') : t('systeme.infra.pc.veille')}</button>{/if}
       <button class="ghost" onclick={() => twice('restart', () => act(`${pc.id}/restart`, true, t('systeme.infra.pc.act_redemarrer', { name })))}>{confirm === 'restart' ? t('systeme.infra.pc.sur_redemarrer') : t('systeme.infra.pc.redemarrer')}</button>
-      <button class="ghost danger" onclick={() => twice('off', () => act(`${pc.id}/power`, false, t('systeme.infra.pc.act_eteindre', { name })))}>{confirm === 'off' ? t('systeme.infra.pc.sur_eteindre') : t('systeme.infra.pc.eteindre')}</button>
+      {#if !board}<button class="ghost danger" onclick={() => twice('off', () => act(`${pc.id}/power`, false, t('systeme.infra.pc.act_eteindre', { name })))}>{confirm === 'off' ? t('systeme.infra.pc.sur_eteindre') : t('systeme.infra.pc.eteindre')}</button>{/if}
     </div>
   {/if}
 
-  {#if hasAgent}
+  {#if hasAgent && !board}
     <div class="phone">
       <h3><Icon name="sparkles" size={16} />{t('systeme.infra.pc.telephone')}</h3>
       {#if connected}

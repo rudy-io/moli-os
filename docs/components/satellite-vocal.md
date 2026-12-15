@@ -251,6 +251,23 @@ mot lui-même.
 Un mot entraîné sur une autre langue s'entend moins bien en français : pour une phrase française,
 l'entraîner avec des enregistrements français.
 
+**Un assistant à un autre nom** (`[assistant] name`, voir [moli.md](moli.md)) : le mot de réveil
+**ne suit pas** le nom. Moli ne fait que choisir, parmi les mots que l'appareil annonce, ceux à
+activer (`wake_words`, `set_wake_words`) ; il ne peut ni charger ni entraîner un modèle. En attendant
+un modèle pour ce nom, la maison garde un mot existant (`okay_nabu`, `hey_jarvis`, « hey Moli » si
+elle en a entraîné un) ou le bouton : c'est toujours son assistant qui répond, sous son nom. Pour
+que le mot suive le nom :
+
+1. entraîner un modèle microWakeWord pour la phrase (« hey Nova ») : dépôt `kahrendt/microWakeWord`,
+   voix de synthèse (Piper) puis enregistrements réels, et un modèle par langue au besoin ;
+2. publier son manifeste JSON et son `.tflite` à une adresse que l'appareil joint, et le déclarer
+   dans `micro_wake_word: models:` du YAML (`- model: http://…/hey_nova.json`) ;
+3. recompiler et flasher le firmware, puis mettre l'id du modèle dans `wake_words` côté Moli
+   (`max_active_wake_words = 1` : un seul mot actif).
+
+À la sonnette, en revanche, le nom marche tout de suite : elle reconnaît le texte transcrit, pas un
+mot de réveil.
+
 ## La configuration côté Moli
 
 ```toml

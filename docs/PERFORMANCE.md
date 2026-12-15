@@ -13,6 +13,30 @@ Assistant.
 
 ## Budget
 
+### Maison réelle, 11 décembre 2026 : la mémoire qui montait, trouvée et corrigée
+
+Même maison (139 appareils, 928 valeurs, 31 pilotes), même hôte, même configuration. Pages
+anonymes du conteneur (`memory.stat`), et octets réellement tenus par le programme (compteur
+d'allocateur, build de diagnostic, octets alloués moins libérés).
+
+| Build | 2 min | 9 à 12 min | 2 h |
+|---|---:|---:|---:|
+| Avant (build privé du 10 déc.) | 42 à 48 Mio | 52 Mio | 94 Mio (pic 124) |
+| Avec ces correctifs | 11 Mio | **14,6 à 15,5 Mio** (tenus : 8,9 Mio, plat) | à remesurer |
+| Correctifs + allocateur mimalloc | 18 Mio | 34 Mio | écarté |
+
+**Cause** : pas de fuite. Au démarrage, Moli relisait en entier des fichiers qui grossissent avec
+le temps (journal de 5 Mo, runs d'automatismes de 3 Mo, échanges de l'assistant) et en analysait
+toutes les lignes pour n'en garder que la fin. Il recopiait aussi les 500 derniers runs à chaque
+fin de run. L'allocateur de musl ne rend pas au système la mémoire de ces pics, qui grandissent
+avec les fichiers, donc avec le temps. **Correctifs** : lecture de la seule fin des fichiers
+(`moli_runtime::tail`), plus de copie des runs hors réécriture, échanges élagués sur place, annonces
+et images de caméra lâchées après leur délai, caches de pages SQLite réduits (1 Mo en écriture,
+512 Ko en lecture), catalogue d'une langue lu seulement si la maison la parle. mimalloc a été
+essayé et fait pire (34 Mio) : on garde l'allocateur de musl.
+
+Reste à confirmer sur plusieurs heures. L'alerte ci-dessous se ferme si le plateau tient.
+
 ### Maison réelle, 27 novembre et 4 décembre 2026 : la mémoire monte avec le temps
 
 Mesures de l'hôte (`data/perf.jsonl`) sur une maison de 139 appareils et 928 valeurs, build

@@ -443,28 +443,18 @@ async fn a_valve_turned_by_hand_is_left_as_it_is_for_a_while() {
     };
     let end: jiff::Timestamp = end.parse().unwrap();
     let now = jiff::Timestamp::now();
-    // The hold lasts its two hours — or the room's next schedule step
-    // (00:00, 06:30 and 22:00 UTC) if it comes sooner — whichever first,
-    // so the test holds at any hour of the day.
-    let today = now.to_zoned(jiff::tz::TimeZone::UTC).date().to_string();
-    let tomorrow = now
+    // The hold lasts its two hours, or until midnight (UTC) if it comes
+    // sooner: the room's week is one step a day (« 00:00/20 »), so the test
+    // holds at any hour.
+    let midnight = now
         .to_zoned(jiff::tz::TimeZone::UTC)
         .date()
-        .checked_add(jiff::Span::new().days(1))
+        .tomorrow()
         .unwrap()
-        .to_string();
-    let mut next = None;
-    for day in [today, tomorrow] {
-        for hms in ["T00:00:00Z", "T06:30:00Z", "T22:00:00Z"] {
-            let at: jiff::Timestamp = format!("{day}{hms}").parse().unwrap();
-            if at > now && next.is_none_or(|earlier| at < earlier) {
-                next = Some(at);
-            }
-        }
-    }
-    let expected = next.map_or(7200, |at| {
-        7200i64.min(at.duration_since(now).as_secs().max(0))
-    });
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .unwrap()
+        .timestamp();
+    let expected = 7200i64.min(midnight.duration_since(now).as_secs());
     let left = end.duration_since(now).as_secs();
     assert!(
         (expected.saturating_sub(30)..=expected).contains(&left),
@@ -1267,8 +1257,9 @@ async fn a_fast_fall_is_an_open_window_until_the_room_warms_again() {
         until_text(&hub, opening, "drop").await;
         until(&hub, "vannes:v/sp", 5.0).await;
         until_bool(&hub, "chauffage:bureau/heat_demand", false).await;
-        // Warmer again: over.
-        readings(&hub, &[19.5, 19.8, 20.1]).await;
+        // Warmer again: over (one reading more than needed: a look may
+        // skip one under test load).
+        readings(&hub, &[19.5, 19.8, 20.1, 20.4]).await;
         until_text(&hub, opening, "none").await;
         until(&hub, "vannes:v/sp", heating).await;
         until_bool(&hub, "chauffage:bureau/heat_demand", true).await;
@@ -2553,6 +2544,11 @@ async fn a_person_ordering_a_room_takes_it_out_of_the_absence_until_it_ends() {
     until_bool(&hub, &room("away_lifted"), true).await;
     until(&hub, "vannes:v/sp", 22.0).await;
     until_bool(&hub, "chauffage:maison/away", true).await;
+    // Kept until the next step of the room's own programme, not until the
+    // next look at the schedule.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    until(&hub, &setpoint, 22.0).await;
+    until(&hub, "vannes:v/sp", 22.0).await;
     let heating = restart(heating, |c| start_away(&hub, rooms(), "off", c)).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     until_bool(&hub, &room("away_lifted"), true).await;

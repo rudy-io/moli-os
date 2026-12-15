@@ -18,7 +18,14 @@ pub(crate) struct Layout {
     pub title: Option<String>,
     pub rooms: Vec<RoomDef>,
     pub hidden: Vec<String>,
+    /// The house's own cards (`cards`, #343), read leniently: a card the
+    /// dashboard would refuse is not one `show` may name (the dashboard
+    /// checks the rest, `home_layout`).
+    pub cards: serde_json::Value,
 }
+
+/// Cards of `cards` the dashboard shows at most (`home_layout::MAX_CARDS`).
+const MAX_CARDS: usize = 12;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -68,6 +75,36 @@ impl Layout {
             .as_deref()
             .or(view.device.native_room.as_deref())
             .map_or_else(no_room, |r| self.room(r))
+    }
+
+    /// The house's own cards: `(id, title)`, the first of an id, well-formed.
+    pub(crate) fn cards(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for card in self
+            .cards
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .take(MAX_CARDS)
+        {
+            let Some(id) = card.get("id").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            let well_formed = !id.is_empty()
+                && id.len() <= 40
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if well_formed && !out.iter().any(|(known, _)| known == id) {
+                let title = card
+                    .get("title")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(id);
+                out.push((id.to_owned(), title.chars().take(40).collect()));
+            }
+        }
+        out
     }
 
     pub(crate) fn hides(&self, id: &str) -> bool {
@@ -400,9 +437,10 @@ const MAX_CHOICES: usize = 30;
 
 /// Values the model never reads, whatever the device: where someone is to
 /// the metre (a phone's position, how precise it is) and the Wi-Fi a phone
-/// is on. They stay on the household's own server (presence, zones): the
-/// model reads `home`, `zone`, the battery.
-const PRIVATE_POINTS: [&str; 4] = ["latitude", "longitude", "accuracy", "wifi"];
+/// is on, and who a camera recognised (`face`). They stay on the
+/// household's own server (presence, zones, the wall's greeting): the model
+/// reads `home`, `zone`, the battery.
+const PRIVATE_POINTS: [&str; 5] = ["latitude", "longitude", "accuracy", "wifi", "face"];
 
 /// Controls some profiles mark as configuration: the model keeps them.
 const CONTROLS: [&str; 4] = ["mode", "target_temperature", "system_mode", "fan_mode"];
