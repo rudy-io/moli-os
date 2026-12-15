@@ -109,7 +109,7 @@ async fn http_failures_invalid_json_and_timeout_are_not_success() {
         (StatusCode::INTERNAL_SERVER_ERROR, "{}", 0),
         (StatusCode::OK, "{", 0),
         (StatusCode::OK, "", 0),
-        (StatusCode::OK, "{}", 100),
+        (StatusCode::OK, "{}", 5_000),
     ] {
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = calls.clone();
@@ -145,7 +145,7 @@ async fn http_failures_invalid_json_and_timeout_are_not_success() {
                 "PUT",
                 "hvac",
                 &json!({"systemID":1,"zoneID":2,"on":1}),
-                Duration::from_millis(40)
+                Duration::from_millis(500)
             )
             .await
             .is_err()
