@@ -809,7 +809,7 @@ mod tests {
     fn the_tunnel_is_trusted_only_with_a_verified_person() {
         // The tunnel ends on this machine: without proof, a stranger, and
         // never the CLI.
-        let cf = headers(&[("cf-ray", "8c…-CDG"), ("cf-connecting-ip", "203.0.113.7")]);
+        let cf = headers(&[("cf-ray", "8c0-CDG"), ("cf-connecting-ip", "203.0.113.7")]);
         let stranger = classify(
             "127.0.0.1".parse().unwrap(),
             &cf,
