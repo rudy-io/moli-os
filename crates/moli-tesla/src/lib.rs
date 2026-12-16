@@ -1,5 +1,7 @@
 //! The family's Tesla, through Tesla's official owner API: battery, range,
-//! charging, doors and sentry mode, plus the six orders the house gives it.
+//! charging, doors and sentry mode. Read-only for now: recent Teslas refuse
+//! every unsigned command (Vehicle Command Protocol), and the signed ones
+//! will come in a later version.
 //!
 //! The account is connected once, from the dashboard, the way Alexa is: the
 //! driver displays the sign-in address (Tesla's own OAuth, PKCE), the person
@@ -24,7 +26,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use moli_core::{Access, Device, DeviceId, Kind, PointSpec, Semantic, Value};
-use moli_runtime::{BoxFuture, CommandRequest, Driver, DriverCtx};
+use moli_runtime::{BoxFuture, Driver, DriverCtx};
 use ring::rand::SecureRandom;
 use serde::Deserialize;
 use tokio::time::MissedTickBehavior;
@@ -134,8 +136,8 @@ fn default_auth_host() -> String {
 
 /// The default poll periods — 5 min while charging, 10 min while awake,
 /// 1 h while asleep — sized to stay inside the Fleet API's $10 a month credit
-/// for personal use: 500 data requests a dollar, a handful of commands and
-/// wakes. A parked car gets a full `vehicle_data` read at most every
+/// for personal use: 500 data requests a dollar, plus the wakes. A parked car
+/// gets a full `vehicle_data` read at most every
 /// PARKED_REFRESH; between reads only the cheap `/vehicles` probe goes out.
 fn default_poll_charging() -> u64 {
     300
@@ -999,7 +1001,7 @@ async fn sign_in(
     }
 }
 
-/// Connected: the cars, their orders, then their state, until stopped.
+/// Connected: the cars and their state, until stopped.
 /// `registered` carries the app-activation across renewals within one run:
 /// the registration is one-time per region, not re-sent at every renewal.
 async fn connected(
@@ -1047,7 +1049,7 @@ async fn connected(
             }
         }
     }
-    let mut token = api::refresh(config.auth_host.as_str(), &credentials, &refresh).await?;
+    let token = api::refresh(config.auth_host.as_str(), &credentials, &refresh).await?;
     if let Err(e) = ctx.store_secret(REFRESH, &token.refresh).await {
         // The rotated token is lost: the next renewal will be refused and the
         // account must sign in again. The account status says so until then
@@ -1075,8 +1077,8 @@ async fn connected(
     devices.reset();
     loop {
         let period = period_of(&cars, config);
-        // Recomputed on every iteration: an order may have renewed the access
-        // token while it ran, and the deadline follows the fresh token.
+        // Recomputed on every iteration: the deadline follows the session's
+        // fresh token.
         let renew_at = tokio::time::Instant::from_std(token.expires_at);
         tokio::select! {
             command = ctx.next_command() => {
@@ -1101,11 +1103,11 @@ async fn connected(
                         }
                     }
                 }
-                let result =
-                    order(config, ctx, &credentials, &mut token, &cars, account, &command).await;
-                command.reply(result.map_err(|why| {
-                    moli_i18n::tr!("pilotes.tesla.echec", why = why)
-                }));
+                // The car is read, not ordered from: no point of it is
+                // writable, and a recent Tesla refuses every unsigned command.
+                // A stray write is refused plainly (signed commands come in a
+                // later version).
+                command.reply(Err(moli_i18n::tr!("pilotes.tesla.lecture_seule")));
             }
             () = tokio::time::sleep(period) => {
                 poll_with_patience(config, ctx, account, &token, &mut cars).await?;
@@ -1118,77 +1120,6 @@ async fn connected(
                 return Err(anyhow::Error::new(Signal::Renew));
             }
         }
-    }
-}
-
-/// One order; an expired access token is renewed once and the order retried.
-/// The renewed token replaces the caller's (`token` is `&mut`) so the session
-/// stays current; the rotated refresh token is kept in the vault BEFORE the
-/// order's deadline is checked, so a late refusal can never lose it.
-async fn order(
-    config: &Config,
-    ctx: &mut DriverCtx,
-    credentials: &Credentials,
-    token: &mut Token,
-    cars: &HashMap<DeviceId, Car>,
-    account: &DeviceId,
-    command: &CommandRequest,
-) -> Result<(), String> {
-    let Some(car) = cars.get(&command.device.id) else {
-        return Err(moli_i18n::tr!("pilotes.tesla.pas_connecte"));
-    };
-    let Value::Text(text) = &command.value else {
-        return Err(moli_i18n::tr!("pilotes.tesla.commande_inconnue", cmd = "?"));
-    };
-    let Some(order) = model::order_of(text) else {
-        return Err(moli_i18n::tr!(
-            "pilotes.tesla.commande_inconnue",
-            cmd = text.as_ref()
-        ));
-    };
-    let (cmd, body) = model::api_command(order);
-    match api::command(config.api_host.as_str(), token, &car.id, cmd, body).await {
-        Ok(result) => result,
-        Err(e)
-            if matches!(
-                e.downcast_ref::<api::Condition>(),
-                Some(api::Condition::TokenExpired)
-            ) =>
-        {
-            let fresh =
-                match api::refresh(config.auth_host.as_str(), credentials, &token.refresh).await {
-                    Ok(fresh) => fresh,
-                    Err(e) => return Err(format!("{e:#}")),
-                };
-            // Keep the rotated token in the vault BEFORE anything else: a
-            // late refusal (deadline passed) or a refused retry must not lose
-            // it — the next renewal would be refused and the account would
-            // have to sign in again.
-            if let Err(e) = ctx.store_secret(REFRESH, &fresh.refresh).await {
-                // The rotated token is lost: the next renewal will be refused
-                // and the account must sign in again. The account status says
-                // so until then (a later successful renewal clears it).
-                tracing::warn!(
-                    instance = %ctx.instance(),
-                    error = %e,
-                    "tesla rotated refresh token not kept"
-                );
-                set_text(ctx, account, "status", "token_not_kept");
-            }
-            // The token dance can take up to ten seconds: the hub's command
-            // deadline (five) may have passed while it ran. Keep the renewed
-            // token either way; a finished order no one waits for must not
-            // reach the car.
-            *token = fresh;
-            if command.abandoned() {
-                return Err(moli_i18n::tr!("pilotes.tesla.trop_tard"));
-            }
-            match api::command(config.api_host.as_str(), token, &car.id, cmd, body).await {
-                Ok(result) => result,
-                Err(e) => Err(format!("{e:#}")),
-            }
-        }
-        Err(e) => Err(format!("{e:#}")),
     }
 }
 

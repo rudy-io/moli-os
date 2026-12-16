@@ -1,5 +1,6 @@
-//! What Tesla's API says, in Moli's words: the account's vehicles, what a car
-//! reports (normalized to SI units), and the orders it takes.
+//! What Tesla's API says, in Moli's words: the account's vehicles and what
+//! a car reports, normalized to SI units. Read-only: the car's orders will
+//! come as signed commands in a later version.
 
 use moli_core::{Access, Kind, PointSpec, Semantic, Unit};
 use serde_json::Value as Json;
@@ -197,45 +198,6 @@ pub fn readings_of(answer: &Json) -> Readings {
     }
 }
 
-/// A car order, as the dashboard and the automations write it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Order {
-    ChargeStart,
-    ChargeStop,
-    Lock,
-    Unlock,
-    SentryOn,
-    SentryOff,
-}
-
-/// The six orders, whatever their letter case.
-#[must_use]
-pub fn order_of(text: &str) -> Option<Order> {
-    match text.trim().to_ascii_lowercase().as_str() {
-        "start_charging" => Some(Order::ChargeStart),
-        "stop_charging" => Some(Order::ChargeStop),
-        "lock" => Some(Order::Lock),
-        "unlock" => Some(Order::Unlock),
-        "sentry_on" => Some(Order::SentryOn),
-        "sentry_off" => Some(Order::SentryOff),
-        _ => None,
-    }
-}
-
-/// What goes to the API: the command in the path, and a body for
-/// `set_sentry_mode` (the only one that takes one).
-#[must_use]
-pub fn api_command(order: Order) -> (&'static str, Option<&'static str>) {
-    match order {
-        Order::ChargeStart => ("charge_start", None),
-        Order::ChargeStop => ("charge_stop", None),
-        Order::Lock => ("door_lock", None),
-        Order::Unlock => ("door_unlock", None),
-        Order::SentryOn => ("set_sentry_mode", Some(r#"{"on":true}"#)),
-        Order::SentryOff => ("set_sentry_mode", Some(r#"{"on":false}"#)),
-    }
-}
-
 /// One query parameter of a pasted address, percent-decoded. The parameter
 /// must start after `?` or `&`, so `xcode=` is not read as `code=`; a
 /// candidate with a bad boundary or an empty value is skipped and the
@@ -322,12 +284,10 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The points a car offers, in this order.
+/// The points a car offers, in this order: its readings, all read-only.
 #[must_use]
 pub fn points() -> Vec<PointSpec> {
-    let mut points = readings();
-    points.push(command());
-    points
+    readings()
 }
 
 /// What the car says (read-only), in the order the dashboard shows it.
@@ -371,8 +331,9 @@ fn readings() -> Vec<PointSpec> {
             false,
         ),
         binary("plugged_in", &moli_i18n::tr!("pilotes.tesla.prise")),
-        // The lock's own point: `true` is locked, as Tesla reports it. With this
-        // semantic the guard holds every order that may open the car — an agent's
+        // The lock's own point: `true` is locked, as Tesla reports it. The
+        // lock semantic stays for the signed commands to come: the guard
+        // will hold every order that may open the car — an agent's
         // « unlock » asks a person first.
         point(
             "doors_locked",
@@ -407,18 +368,6 @@ fn temp(key: &str, label: &str) -> PointSpec {
         Some(Unit::Celsius),
         Semantic::Temperature,
         false,
-    )
-}
-
-/// What the house gives the car (write-only): the six orders.
-fn command() -> PointSpec {
-    point(
-        "command",
-        &moli_i18n::tr!("pilotes.tesla.commande"),
-        Kind::Text,
-        None,
-        Semantic::Control,
-        true,
     )
 }
 
@@ -670,34 +619,6 @@ mod tests {
     }
 
     #[test]
-    fn the_orders_are_mapped() {
-        assert_eq!(order_of("start_charging"), Some(Order::ChargeStart));
-        assert_eq!(order_of("Stop_Charging"), Some(Order::ChargeStop));
-        assert_eq!(order_of("lock"), Some(Order::Lock));
-        assert_eq!(order_of("unlock"), Some(Order::Unlock));
-        assert_eq!(order_of("sentry_on"), Some(Order::SentryOn));
-        assert_eq!(order_of("sentry_off"), Some(Order::SentryOff));
-        assert_eq!(order_of("boost"), None);
-        assert_eq!(order_of(""), None);
-    }
-
-    #[test]
-    fn each_order_has_its_api_command() {
-        assert_eq!(api_command(Order::ChargeStart), ("charge_start", None));
-        assert_eq!(api_command(Order::ChargeStop), ("charge_stop", None));
-        assert_eq!(api_command(Order::Lock), ("door_lock", None));
-        assert_eq!(api_command(Order::Unlock), ("door_unlock", None));
-        assert_eq!(
-            api_command(Order::SentryOn),
-            ("set_sentry_mode", Some(r#"{"on":true}"#))
-        );
-        assert_eq!(
-            api_command(Order::SentryOff),
-            ("set_sentry_mode", Some(r#"{"on":false}"#))
-        );
-    }
-
-    #[test]
     fn the_pasted_address_yields_its_code() {
         let url = "https://auth.tesla.com/redirect?code=AQAbCdefGHIJKLMNOPQRSTUVWXYZ-0123456789";
         assert_eq!(
@@ -800,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn the_points_cover_the_readings() {
+    fn the_points_are_the_readings_and_nothing_to_write() {
         let points = points();
         let keys: Vec<&str> = points.iter().map(|p| p.key.as_ref()).collect();
         assert_eq!(
@@ -815,8 +736,7 @@ mod tests {
                 "sentry",
                 "awake",
                 "inside_temp",
-                "outside_temp",
-                "command"
+                "outside_temp"
             ]
         );
         assert!(matches!(points[0].semantic, Semantic::Battery));
@@ -825,9 +745,11 @@ mod tests {
         assert_eq!(&*doors.key, "doors_locked");
         assert!(doors.access.read && !doors.access.write);
         assert!(matches!(doors.semantic, Semantic::Lock));
-        let command = &points[10];
-        assert_eq!(command.kind, Kind::Text);
-        assert!(!command.access.read && command.access.write);
-        assert!(matches!(command.semantic, Semantic::Control));
+        // Read-only for now: no point of the car can be written (the signed
+        // commands will come in a later version).
+        assert!(
+            points.iter().all(|p| p.access.read && !p.access.write),
+            "every point is read-only"
+        );
     }
 }

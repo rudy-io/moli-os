@@ -1,5 +1,6 @@
 //! Tesla's cloud API: the app's own OAuth (PKCE, the token endpoint at
-//! `/oauth2/v3/token`), the vehicles, their data, and the orders.
+//! `/oauth2/v3/token`), the vehicles and their data. Read-only: recent cars
+//! refuse unsigned commands, and signed ones will come in a later version.
 
 use std::fmt::Write;
 use std::time::{Duration, Instant};
@@ -19,8 +20,8 @@ pub const TOKEN_EXPIRED: &str = "the Tesla access token expired";
 /// connected and the other cars keep polling.
 pub const VEHICLE_AWAY: &str = "the Tesla vehicle did not answer";
 /// The account is disabled by Tesla's billing limit: the Fleet API is paid
-/// per use, and once the allowance is spent every call (vehicles, data,
-/// commands, even partner registration) answers `403` with
+/// per use, and once the allowance is spent every call (vehicles, data, even
+/// partner registration) answers `403` with
 /// `account disabled: EXCEEDED_LIMIT` until the limit is raised or the next
 /// billing cycle begins.
 pub const ACCOUNT_DISABLED: &str = "the Tesla account is disabled (billing limit exceeded)";
@@ -76,15 +77,15 @@ impl std::fmt::Display for Condition {
 impl std::error::Error for Condition {}
 
 /// The application's scopes: the set registered on developer.tesla.com,
-/// asked for at the sign-in page and on the partner token alike.
-pub const SCOPE: &str = "openid offline_access user_data vehicle_device_data vehicle_cmds";
+/// asked for at the sign-in page and on the partner token alike. Only what
+/// the driver reads is asked for: no `vehicle_cmds` while the car is read,
+/// not ordered from.
+pub const SCOPE: &str = "openid offline_access user_data vehicle_device_data";
 
 const USER_AGENT: &str = "Moli OS";
 /// The token endpoint is the only call that may take its time.
 const AUTH: Duration = Duration::from_secs(10);
 const READ: Duration = Duration::from_secs(15);
-/// An order must reach the hub's 5 s deadline with room to spare.
-const ORDER: Duration = Duration::from_millis(4_500);
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_TOKEN: usize = 64 * 1024;
 
@@ -395,19 +396,6 @@ fn vehicle_away(status: StatusCode, per_vehicle_408: bool) -> bool {
     per_vehicle_408 && status == StatusCode::REQUEST_TIMEOUT
 }
 
-/// The reason a failed command answer gives; when Tesla sends none, name the
-/// HTTP status instead of bailing with an empty, undecipherable error.
-fn refusal_reason(answer: &Json, status: StatusCode) -> String {
-    let why = ["error_description", "error"]
-        .iter()
-        .filter_map(|k| answer.get(*k).and_then(Json::as_str))
-        .find(|s| !s.is_empty());
-    match why {
-        Some(why) => why.to_owned(),
-        None => moli_i18n::tr!("pilotes.tesla.refus_sans_detail", status = status.as_u16()),
-    }
-}
-
 /// A `GET` of the vehicles' API, bearer-authenticated. With
 /// `vehicle_away_on_408`, a 408 is reported as a per-vehicle condition
 /// ([`VEHICLE_AWAY`]) instead of a session-level error.
@@ -505,72 +493,6 @@ pub async fn vehicle_config(host: &str, token: &Token, vehicle_id: &str) -> anyh
     .await
 }
 
-/// `POST /api/1/vehicles/{id}/command/{cmd}`: the car's own answer — `result`, and
-/// its `reason` when it refuses. An inner `Ok(Err(why))` is a refusal the
-/// car explained (not a round-trip failure); a `401` is [`TOKEN_EXPIRED`].
-pub async fn command(
-    host: &str,
-    token: &Token,
-    vehicle_id: &str,
-    cmd: &str,
-    body: Option<&str>,
-) -> anyhow::Result<Result<(), String>> {
-    let mut builder = Request::builder()
-        .method(Method::POST)
-        .uri(format!("/api/1/vehicles/{vehicle_id}/command/{cmd}"))
-        .header("authorization", format!("Bearer {}", token.access))
-        .header("user-agent", USER_AGENT);
-    let request = if let Some(body) = body {
-        builder = builder.header("content-type", "application/json");
-        builder
-            .body(Full::new(Bytes::from(body.to_owned())))
-            .context("building the order")?
-    } else {
-        builder
-            .body(Full::new(Bytes::new()))
-            .context("building the order")?
-    };
-    let (status, headers, bytes) =
-        moli_net::web_with_headers(host, 443, true, request, ORDER, MAX_TOKEN)
-            .await
-            .map_err(|e| {
-                anyhow::anyhow!(moli_i18n::tr!(
-                    "pilotes.tesla.injoignable",
-                    cause = e.root_cause()
-                ))
-            })?;
-    if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(anyhow::anyhow!(RateLimited {
-            secs: retry_after(&headers)
-        }));
-    }
-    if status == StatusCode::UNAUTHORIZED {
-        return Err(anyhow::Error::new(Condition::TokenExpired));
-    }
-    let answer: Json = serde_json::from_slice(&bytes).unwrap_or_default();
-    if !status.is_success() {
-        if billing_limit(status, &bytes) {
-            return Err(anyhow::Error::new(Condition::AccountDisabled {
-                detail: format!("HTTP {status}"),
-            }));
-        }
-        bail!("{}", refusal_reason(&answer, status));
-    }
-    let response = &answer["response"];
-    if response.get("result").and_then(Json::as_bool) == Some(true) {
-        return Ok(Ok(()));
-    }
-    let reason = response
-        .get("reason")
-        .and_then(Json::as_str)
-        .filter(|r| !r.is_empty())
-        .map_or_else(
-            || moli_i18n::tr!("pilotes.tesla.sans_explication"),
-            str::to_owned,
-        );
-    Ok(Err(reason))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -646,20 +568,5 @@ mod tests {
         // Other statuses are not « the car went to sleep ».
         assert!(!vehicle_away(StatusCode::UNAUTHORIZED, true));
         assert!(!vehicle_away(StatusCode::FORBIDDEN, true));
-    }
-
-    #[test]
-    fn an_empty_refusal_falls_back_to_the_status() {
-        let empty: Json = Json::Object(serde_json::Map::default());
-        let reason = refusal_reason(&empty, StatusCode::FORBIDDEN);
-        assert!(
-            reason.contains("403"),
-            "the fallback names the status: {reason}"
-        );
-        let why: Json = serde_json::json!({ "error": "door locked" });
-        assert_eq!(refusal_reason(&why, StatusCode::FORBIDDEN), "door locked");
-        // A populated-but-empty `error_description` loses to the fallback.
-        let empty_desc: Json = serde_json::json!({ "error_description": "" });
-        assert!(refusal_reason(&empty_desc, StatusCode::BAD_REQUEST).contains("400"));
     }
 }
