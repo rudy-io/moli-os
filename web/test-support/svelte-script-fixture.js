@@ -3,13 +3,22 @@ import { parse } from 'svelte/compiler';
 import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
+// Since 5.61 a compiled component imports this module, which reads `window` at once.
+// These bundles run without a DOM: it is empty, like the one Svelte gives a server.
+const INIT = 'svelte/internal/init-operations';
+export const withoutDom = () => ({
+  name: 'svelte-without-dom', enforce: 'pre',
+  resolveId(id) { if (id === INIT) return '\0' + INIT; },
+  load(id) { if (id === '\0' + INIT) return ''; },
+});
+
 // Exercise production handlers/runes without a DOM; only the test bundle gains
 // inspection exports. Browser tests still validate the rendered controls.
 export async function scriptFixture(componentPath, exports) {
   const entry = 'virtual:svelte-handler-fixture';
   const result = await build({
     configFile:false, root:fileURLToPath(new URL('../',import.meta.url)), logLevel:'silent',
-    plugins:[{
+    plugins:[withoutDom(),{
       name:'svelte-handler-fixture',enforce:'pre',
       resolveId(id) {if(id===entry)return '\0'+id;},
       load(id) {

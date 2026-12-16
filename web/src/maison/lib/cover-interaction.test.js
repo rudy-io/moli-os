@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'svelte/compiler';
 import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { withoutDom } from '../../../test-support/svelte-script-fixture.js';
 
 let client;
 const globals = new Map(['document', 'localStorage'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -13,7 +14,7 @@ before(async () => {
   // Run the real handlers and effects. Only the test bundle exposes them.
   const result = await build({
     configFile: false, root: fileURLToPath(new URL('../../../', import.meta.url)), logLevel: 'silent',
-    plugins: [{
+    plugins: [withoutDom(), {
       name: 'cover-interaction-fixture', enforce: 'pre',
       resolveId(id) { if (id === 'virtual:cover-fixture') return '\0' + id; },
       load(id) {
