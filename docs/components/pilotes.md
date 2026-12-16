@@ -2435,12 +2435,16 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
 
 - **Couvre** : la voiture Tesla de la maison, un appareil par véhicule du compte, par
   l'API officielle (celle que l'appli officielle utilise) : batterie, autonomie, recharge,
-  puissance, prises, portes, mode vigie, températures.
+  puissance, prises, portes, mode vigie, températures. En **lecture seule** : les
+  voitures récentes refusent toute commande non signée (Vehicle Command Protocol —
+  essayé pour de vrai le 16 décembre 2026 sur une Model Y : verrou, vigie, charge
+  refusés) ; les commandes signées arriveront dans une version prochaine, et toute
+  écriture essuyée est refusée net.
 - **Protocole** : HTTPS Fleet API régionale — `fleet-api.prd.eu.vn.cloud.tesla.com`
   (Europe, défaut), `fleet-api.prd.na.vn.cloud.tesla.com` (Amérique du Nord, Asie),
   `api.tesla.cn` (Chine) —
-  `GET /api/1/vehicles`, `GET /api/1/vehicles/{id}/vehicle_data`,
-  `POST /api/1/vehicles/{id}/command/{cmd}` — devant le point de jeton `auth.tesla.com`
+  `GET /api/1/vehicles`, `GET /api/1/vehicles/{id}/vehicle_data` — devant le point
+  de jeton `auth.tesla.com`
   (`/oauth2/v3/token`, OAuth PKCE avec l'application personnelle de la maison ; l'échange
   de code porte l'`audience` de la Fleet API régionale). Avant tout appel, l'application
   doit être enregistrée dans la région (`POST /api/1/partner_accounts` avec un jeton
@@ -2455,8 +2459,7 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
   véhicule ne casse pas la session : la voiture est marquée endormie, les autres sont
   servies. Les hôtes `api_host`/`auth_host` sont une liste fermée (adresses officielles
   Tesla), refusée au chargement : un fichier copié ne peut pas rediriger le secret du
-  client et le jeton de rafraîchissement vers un tiers. Une commande a 4,5 s pour
-  arriver (l'horloge du cœur donne 5 s). Si Tesla rate-limit (429), Moli respecte le
+  client et le jeton de rafraîchissement vers un tiers. Si Tesla rate-limit (429), Moli respecte le
   `Retry-After` demandé.
 - **Connexion** : une fois, depuis le tableau de bord, réservée au propriétaire
   (routes `humain` : origine UI + rôle propriétaire + code frais dans la
@@ -2474,7 +2477,7 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
   (reconnecter le compte, pareille opération). Le client public partagé de Tesla
   ayant été retiré (2026), une application personnelle (developer.tesla.com) est
   obligatoire : permissions `openid`, `offline_access`, `user_data`,
-  `vehicle_device_data`, `vehicle_cmds` ; secrets `client_id` et `client_secret`
+  `vehicle_device_data` ; secrets `client_id` et `client_secret`
   (tous deux obligatoires : l'enregistrement de l'application dans la région utilise un
   jeton `client_credentials`) au coffre chiffré, jamais dans un fichier.
   Sans `client_id`, le pilote se gare avec l'invitation à les déposer ;
@@ -2490,13 +2493,11 @@ Au démarrage, `[sun]` est vérifié : au moins une façade, des `id` simples et
   plafond soit relevé (developer.tesla.com) ou que le cycle de facturation
   recommence. Moli le marque « plafond atteint » sur l'état du compte et
   espace ses tentatives à 6 h ; le pilote reprend tout seul à la réactivation.
-- **Points** (normalisés en SI) : `soc` (%), `range` (km), `charging`,
-  `charge_power` (W), `plugged_in`, `doors_locked` (sémantique verrou : vrai =
-  verrouillé — la garde demande l'accord d'un humain quand un agent veut ouvrir),
-  `sentry`, `awake`,
-  `inside_temp` / `outside_temp` (°C) ; `command` (texte, écriture seule,
-  sémantique contrôle) : `start_charging`, `stop_charging`, `lock`, `unlock`,
-  `sentry_on`, `sentry_off`. Unités à l'entrée : tous les `*_range` de l'API
+- **Points** (normalisés en SI, tous en lecture seule) : `soc` (%), `range` (km),
+  `charging`, `charge_power` (W), `plugged_in`, `doors_locked` (sémantique verrou :
+  vrai = verrouillé — la garde retiendra les ordres d'ouverture quand les commandes
+  signées arriveront), `sentry`, `awake`,
+  `inside_temp` / `outside_temp` (°C). Unités à l'entrée : tous les `*_range` de l'API
   (dont `battery_range`) sont **toujours en miles, quel que soit le réglage
   GUI de la voiture** — le pilote les convertit systématiquement en km (pas de
   lecture de `gui_range_units`) ; les températures suivent `gui_settings`
@@ -2608,7 +2609,7 @@ ni pièce native). Il ne déplace jamais rien. Sans argument : plan à blanc ; `
 | `proxmox` | `moli-proxmox` | HTTPS (8006), certificat épinglé, API REST, jeton `PVEAuditor` | non (lecture seule) | Proxmox VE 9.2, un nœud, LXC ; machines virtuelles et cluster pas encore |
 | `kasa` | `moli-kasa` | JSON sur TCP 9999, XOR, local | relais, voyant | HS110(EU) matériel 1.0 (lecture, relais, voyant) ; matériel 2 : pas encore |
 | `profile` | `moli-profile` | HTTP/HTTPS GET, Meross signé | oui si le profil déclare `[[write]]` (Daikin, relais des prises Meross) | Daikin BRP069 (lecture), Meross EM06, Open-Meteo, Tempo, iopool EcO ; prises Meross MSS110, MSS210, MSS310 et multiprises : **pas essayées** (voir [profils.md](profils.md#les-profils-du-catalogue)) |
-| `tesla` | `moli-tesla` | HTTPS, API officielle (OAuth PKCE) | oui : `command` (charge, portes, vigie) | Model Y (depuis octobre 2026) |
+| `tesla` | `moli-tesla` | HTTPS, API officielle (OAuth PKCE) | non (lecture seule ; commandes signées à venir) | Model Y (lectures en direct depuis décembre 2026 ; commandes non signées refusées par la voiture) |
 | `helpers` | `moli-helpers` | aucun (valeurs gardées par Moli) | oui | sans objet |
 | `lumieres` (interne) | `moli-lights` | aucun (lit et commande d'autres appareils via le hub) | oui | ampoules Hue derrière un relais |
 

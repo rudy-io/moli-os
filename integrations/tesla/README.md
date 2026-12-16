@@ -1,10 +1,12 @@
 # Voiture Tesla (API officielle)
 
-Moli pilote la voiture de la maison par l'API officielle de Tesla (celle que l'appli
+Moli lit la voiture de la maison par l'API officielle de Tesla (celle que l'appli
 officielle utilise) : niveau de batterie, autonomie, recharge en cours, puissance de
-charge, prises branchées, portes verrouillées, mode vigie, températures. La maison donne
-six commandes — démarrer et stopper la charge, verrouiller et déverrouiller, mode vigie
-on/off — qu'un automatisme ou l'assistant peut donner comme n'importe quelle autre.
+charge, prises branchées, portes verrouillées, mode vigie, températures. La voiture se
+lit, mais ne s'ordonne pas encore : les voitures récentes refusent toute commande non
+signée (Vehicle Command Protocol) ; les commandes signées — démarrer et stopper la
+charge, verrouiller et déverrouiller, mode vigie on/off — arriveront dans une version
+prochaine.
 
 Ce pilote n'est affilié à Tesla en rien. Chacun crée sa propre application avec son
 compte développeur Tesla — la relation avec Tesla reste entre la personne et Tesla, et
@@ -16,8 +18,9 @@ coût selon les conditions de Tesla : à vérifier avant de créer l'application
 - Ni le numéro de série (VIN) de la voiture, ni sa position, ni l'historique des
   trajets : rien de tout cela n'est lu ni gardé. Les permissions demandées ne
   contiennent pas `vehicle_location` — Tesla ne renvoie donc pas la position.
-- Pas de démarrage à distance : les commandes portent sur la recharge, le verrou,
-  la vigie — pas sur la marche du véhicule.
+- Pas de commandes pour l'instant : la voiture se lit seule. Quand les commandes
+  signées arriveront, elles porteront sur la recharge, le verrou et la vigie — jamais
+  sur la marche du véhicule (pas de démarrage à distance).
 - La connexion du compte est un geste du propriétaire, depuis le tableau de bord :
   l'adresse de la page de connexion est servie par la route réservée au
   propriétaire (session + code de la maison), et la valeur collée ne passe jamais
@@ -61,7 +64,7 @@ le compte depuis le tableau de bord (la même opération).
 Le client public partagé de l'appli Tesla a été retiré par Tesla (2026) : une
 application personnelle est **obligatoire**. Crée-la sur
 [developer.tesla.com](https://developer.tesla.com) (permissions `openid`,
-`offline_access`, `user_data`, `vehicle_device_data`, `vehicle_cmds`), enregistre-y une
+`offline_access`, `user_data`, `vehicle_device_data`), enregistre-y une
 URI de redirection (par ex. `https://example.com/moli-tesla` — la page n'a pas besoin
 d'exister), puis dépose ses identifiants au coffre : `moli-os secrets set tesla
 client_id …` puis `tesla client_secret …` (valeur par un tube, jamais au clavier).
@@ -126,7 +129,9 @@ pas pu être conservé : reconnecter le compte) et `error`.
 | `sentry` | mode vigie actif |
 | `awake` | la voiture répond (faux quand elle est endormie) |
 | `inside_temp`, `outside_temp` | températures (°C ; les °F sont convertis) |
-| `command` ✎ | `start_charging`, `stop_charging`, `lock`, `unlock`, `sentry_on`, `sentry_off` |
+
+Tous les points sont en lecture seule : la voiture ne reçoit aucune commande de Moli
+pour l'instant (voir Limites).
 
 Unités : l'API Tesla renvoie toujours les valeurs d'autonomie en miles, même pour
 une voiture réglée en kilomètres — Moli les convertit systématiquement en km.
@@ -141,9 +146,13 @@ Les températures suivent les réglages de la voiture (les °F sont convertis en
 - `charge_power` est lue dans `charger_power` (le « Charging Power » de la
   télémétrie) : c'est le seul nom supposé de l'implémentation. Si votre réponse de
   l'API ne le porte pas, le point reste vide — tout le reste est lu tel quel.
-- Tesla refuse parfois une commande sans autre explication (les voitures récentes
-  exigent des commandes signées par l'appli officielle pour certains actes) : le refus
-  arrive dans le journal, la maison ne réessaie pas seule.
+- La voiture ne reçoit aucune commande de Moli pour l'instant : les voitures récentes
+  exigent des commandes signées par l'appli officielle (Vehicle Command Protocol) et
+  refusent toute commande REST non signée — essayé pour de vrai le 16 décembre 2026
+  sur une Model Y (verrouiller, arrêter la charge, démarrer la charge : les trois
+  refusées par la voiture, avec le même message). Les commandes signées arriveront
+  dans une version prochaine ; tant qu'elles n'existent pas, le pilote est en lecture
+  seule et une écriture essuyée est refusée net.
 - L'état est relu avec les périodes ci-dessus : en recharge, chaque cycle
   (5 min) sonde `/vehicles` puis lit la voiture en entier (`vehicle_data`) ; au
   repos, une lecture complète est demandée au plus une fois toutes les 30 min,
@@ -168,16 +177,13 @@ Les températures suivent les réglages de la voiture (les °F sont convertis en
   demande un temps d'attente (429, `Retry-After`), Moli l'attend, borné entre
   60 s et 6 h (pendant la pause il continue d'écouter les ordres du
   propriétaire, dont la déconnexion), avant de reprendre.
-- **Vérifié sur du vrai matériel** (Model Y 2025, depuis octobre 2026) : connexion du
-  compte depuis le tableau de bord, suivi batterie/autonomie/recharge/portes/
-  vigie/températures, et les commandes démarrer la charge, stopper la charge et
-  verrouiller — exécutées avec le proxy de commandes signées (Tesla exige des
-  commandes signées pour certains actes des voitures récentes).
-- **Exposées mais pas vérifiées sur la voiture** : déverrouiller et le mode
-  vigie on/off. Ces commandes sont exposées et envoyées à Tesla comme les
-  autres, mais leur effet sur le véhicule n'a pas été confirmé (les voitures
-  récentes exigent parfois des commandes signées par l'appli officielle) : à
-  tester avec prudence avant de s'y fier.
+- **Vérifié sur du vrai matériel** (Model Y 2025) : connexion du compte depuis le
+  tableau de bord, et lectures en direct depuis le 11 décembre 2026 — suivi
+  batterie/autonomie/recharge/portes/vigie/températures, rafraîchi en continu. Les
+  commandes, elles, ont été essayées le 16 décembre 2026 (verrouiller, démarrer et
+  arrêter la charge) et refusées par la voiture (« Tesla Vehicle Command Protocol
+  required ») : d'où le pilote en lecture seule, et les commandes signées pour une
+  version prochaine.
 - Le cas où le compte est désactivé par sa limite de facturation (403
   `EXCEEDED_LIMIT`) a été rencontré pour de vrai : le pilote se gare et reprend
   seul quand le compte est réactivé.

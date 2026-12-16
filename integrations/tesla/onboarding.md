@@ -1,8 +1,10 @@
 # Onboarding : voiture Tesla
 
-1. Prévenir la personne : Moli pilotera la voiture (charge, portes, vigie) via l'API
-   officielle de Tesla, avec son compte ; Moli apparaîtra dans la liste des clients du
-   compte, comme l'appli officielle.
+1. Prévenir la personne : Moli lira la voiture (batterie, autonomie, recharge, portes,
+   vigie, températures) via l'API officielle de Tesla, avec son compte ; Moli
+   apparaîtra dans la liste des clients du compte, comme l'appli officielle. La
+   voiture se lit seule pour l'instant : les commandes signées (charge, verrou, vigie)
+   arriveront dans une version prochaine.
 2. Déclarer `kind = "tesla"` dans `moli.toml` (les hôtes par défaut conviennent en
    Europe ; `api.tesla.cn` en Chine) ; `moli-os check-config`, redémarrer. Le pilote
    attend la connexion (« Connecte le compte Tesla… ») et affiche l'adresse à ouvrir.
@@ -19,6 +21,6 @@
    se passe avec `moli-os secrets set tesla client_id …` puis `client_secret` (valeur
    par un tube).
 5. Tester : la voiture apparaît dans la maison (appareil `tesla:<id>`, points
-   batterie/autonomie/portes/vigie/températures) ; « verrouille la voiture » et
-   « démarre la charge » passent par la commande `command`, gardée et journalisée
-   comme les autres.
+   batterie/autonomie/recharge/portes/vigie/températures) et ses valeurs se
+   rafraîchissent. Aucun bouton de commande n'existe pour l'instant (les voitures
+   récentes exigent des commandes signées) : une écriture essuyée est refusée net.

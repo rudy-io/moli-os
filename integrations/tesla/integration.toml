@@ -2,7 +2,8 @@
 id = "tesla"
 name = "Voiture Tesla (API officielle)"
 # Official: Tesla's owner API, the same one the car's own app uses. Battery,
-# range, charging, doors and sentry, plus the six orders the house gives. The
+# range, charging, doors and sentry — read-only for now: recent cars refuse
+# unsigned commands, and the signed ones will come in a later version. The
 # account is connected once from the dashboard (owner-only PKCE sign-in, the
 # pasted callback is state-bound and redacted from the journal); the refresh
 # token it rotates is kept in the encrypted secret store. Sign-out erases the

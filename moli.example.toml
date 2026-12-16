@@ -417,7 +417,9 @@ base_topic = "zigbee2mqtt"
 # backup_hours = 26            # no successful backup for this long: a problem
 
 # La voiture (son API officielle) : batterie, autonomie, recharge, puissance,
-# portes, mode vigie et les six commandes (charge, verrou, vigie). Le compte
+# portes, mode vigie — en lecture seule pour l'instant (les voitures récentes
+# refusent les commandes non signées ; les commandes signées arriveront dans
+# une version prochaine). Le compte
 # se connecte une fois depuis le tableau de bord, réservé au propriétaire
 # (formulaire Tesla, code de la maison requis : l'adresse affichée s'y colle) ;
 # le jeton de rafraîchissement vit au coffre chiffré, jamais dans un fichier ;
@@ -425,7 +427,7 @@ base_topic = "zigbee2mqtt"
 #
 # Le client public partagé de Tesla n'existe plus (2026) : une application
 # personnelle est requise. Crée-la sur developer.tesla.com (permissions
-# openid, offline_access, user_data, vehicle_device_data, vehicle_cmds),
+# openid, offline_access, user_data, vehicle_device_data),
 # enregistre-y une URI de redirection (par ex. https://example.com/moli-tesla —
 # la page n'a pas besoin d'exister : c'est l'adresse qui porte le code), puis
 # dépose ses identifiants au coffre : moli-os secrets set tesla client_id et
