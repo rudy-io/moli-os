@@ -10,7 +10,8 @@
   import { completionGuard } from '../lib/completion-guard.js';
   import { climateMode as modeStyle } from '../lib/climate.js';
 
-  let { id, name } = $props();
+  // `plain`: the room, its target, warm or cool in words; no costs, no unit readings.
+  let { id, name, plain = false } = $props();
 
   const d = $derived(device(id));
   // The house may tie the card to a thermometer of the room and to the room's
@@ -28,7 +29,7 @@
   const MIN = $derived(range?.first ?? 0);
   const MAX = $derived(range?.last ?? 1);
   const STEP = $derived(range?.step ?? 0.5);
-  const modes = $derived(writableChoices(d, 'mode'));
+  const modes = $derived(writableChoices(d, 'mode').filter((key) => !plain || /\.(chaud|froid)$/.test(modeStyle(key)?.label ?? '')));
   const fans = $derived(writableChoices(d, 'fan_speed'));
   const fan = $derived(value(id, 'fan_speed'));
   const onValue = $derived(value(id, 'on'));
@@ -211,7 +212,7 @@
   const here = $derived(range && temperatureUnit != null && temperatureUnit === targetUnit && Number.isFinite(temp) ? at(temp) : null);
 </script>
 
-<div class="clim" class:on data-tone={m.tone} class:unreachable={!reachable(id)}>
+<div class="clim" class:on class:plain data-tone={m.tone} class:unreachable={!reachable(id)}>
   {#if pointOf(d, 'temperature') || pointOf(d, 'target_temperature') || link.sensor || link.setpoint}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (The slider role and tab stop are enabled together.) -->
   <div
@@ -256,7 +257,7 @@
     <h3>{name}</h3>
     {#if canWrite(d, 'on')}
       <button class="chip power {on ? m.tone : ''}" onclick={power} aria-pressed={on} disabled={typeof onValue !== 'boolean'}>
-        <Icon name="power" size={16} />{onValue === false ? t('commun.clim.eteinte') : m.label}
+        <Icon name="power" size={16} />{onValue === false ? t('commun.clim.eteinte') : plain ? t('commun.piece.en_marche') : m.label}
       </button>
     {:else}
       <span class="chip {on ? m.tone : ''}"><Icon name={on ? m.icon : 'power'} size={16} />{onValue === false ? t('commun.clim.eteinte') : m.label}</span>
@@ -277,8 +278,8 @@
         <div class="modes" role="group" aria-label={t('commun.clim.mode')}>
           {#each modes as key (key)}
             <button class:active={mode === key} onclick={() => setMode(key)} title={modeLabel(key)} aria-label={modeLabel(key)} aria-pressed={mode === key}>
-              <Icon name={modeStyle(key)?.icon ?? 'air-conditioner'} size={16} />
-              {#if !modeStyle(key)}<span>{modeLabel(key)}</span>{/if}
+              {#if !plain}<Icon name={modeStyle(key)?.icon ?? 'air-conditioner'} size={16} />{/if}
+              {#if plain || !modeStyle(key)}<span>{modeLabel(key)}</span>{/if}
             </button>
           {/each}
         </div>
@@ -294,6 +295,7 @@
       {:else if pointOf(d, 'fan_speed')}
         <p class="muted">{t('commun.clim.ventilation')} <b>{fan === '0' || fan === 'auto' ? t('commun.clim.mode.auto') : (fan ?? '—')}</b></p>
       {/if}
+    {#if !plain}
     {#if room.fromSensor && (typeof unitTemp === 'number' || (on && link.setpoint && typeof unitTarget === 'number'))}
       <p class="unit">
         {#if typeof unitTemp === 'number'}{t('commun.clim.unite_mesure', { temp: num(unitTemp, 0), unit: unitTemperatureUnit ?? '' })}{/if}{#if on && link.setpoint && typeof unitTarget === 'number'}
@@ -320,6 +322,7 @@
           <small>{t('commun.clim.cout_non_mesure')}</small>
         {/if}
       </p>
+    {/if}
     {/if}
   </div>
 </div>
@@ -537,6 +540,28 @@
   .modes button.active {
     background: var(--tone);
     color: #fff;
+  }
+
+  .plain .setpoint button {
+    width: 46px;
+    height: 46px;
+    font-size: 24px;
+  }
+
+  .plain .setpoint b {
+    font-size: 19px;
+  }
+
+  .plain .modes button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    height: 42px;
+    padding: 0 14px;
+    border-radius: 999px;
+    font-size: 15px;
+    font-weight: 600;
   }
 
   .unreachable {

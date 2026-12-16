@@ -17,6 +17,7 @@
   import Setup from './ui/Setup.svelte';
   import Login from './ui/Login.svelte';
   import Accueil from './pages/Accueil.svelte';
+  import MonEcran from './pages/MonEcran.svelte';
   import Salon from './pages/Salon.svelte';
   import Pieces from './pages/Pieces.svelte';
   import Plan from './pages/Plan.svelte';
@@ -41,6 +42,7 @@
   import { somfyPresent } from './lib/somfy-cloud.js';
   import { printersPresent, camerasUseful, speakersPresent, salonUseful, outdoorUseful, readHidden, toggleHidden, menuTabs } from './lib/tabs.js';
   import { withBricks, brickOf, brickOn } from './lib/bricks.js';
+  import { personHome, personTabs, shownPerson } from './lib/person-home.js';
   import { energy, refresh as readEnergy } from './lib/energy-live.svelte.js';
   import { mapUseful } from './lib/map-tab.js';
   import { isValve } from './lib/capabilities.js';
@@ -116,7 +118,24 @@
   let menuSaved = $state(readSaved(readPref('maison-menu', null)));
   const menu = $derived(menuSettings(menuSaved, home.config?.menu));
   const ordered = $derived(orderTabs(available, menu.order));
-  const nav = $derived(menuTabs(ordered, hiddenTabs));
+  // A person with their own Accueil (home.json `people`): its page and its short
+  // menu; the whole house, with its whole menu, stays one link away (`#/accueil`).
+  const me = $derived(hub.session?.person);
+  const mine = $derived(me ? personHome(home.config, me.id) : null);
+  const shown = $derived(shownPerson(home.config, route, me?.id));
+  const nav = $derived(personTabs(available, mine, page) ?? menuTabs(ordered, hiddenTabs));
+  // This screen showed someone's page last time: wait for the layout and the
+  // session rather than flash the house's Accueil first (never for long).
+  let expected = $state(!!readPref('maison-ecran-personnel', ''));
+  $effect(() => {
+    if (mine) savePref('maison-ecran-personnel', mine.id);
+    else if (expected && home.config && me !== undefined) savePref('maison-ecran-personnel', '');
+  });
+  onMount(() => {
+    const timer = setTimeout(() => (expected = false), 2500);
+    return () => clearTimeout(timer);
+  });
+  const waiting = $derived(page === '' && expected && !shown && (!home.config || me === undefined));
   let themeOpen = $state(false);
 
   function setMenu(change) {
@@ -411,7 +430,7 @@
         <li animate:flip={{ duration: 320, easing: (x) => 1 - Math.pow(1 - x, 4) }} in:scale={{ start: 0.6, duration: 280 }}>
           <a
             href="#/{item.path}"
-            class:active={page === item.path}
+            class:active={page === item.path || (page === 'accueil' && item.path === '')}
             aria-current={page === item.path ? 'page' : undefined}
             title={menu.shape === 'compact' ? (item.name ?? t(item.label)) : undefined}
           >
@@ -509,16 +528,19 @@
     {:else if page === 'parc'}
       <!-- What the house watches beyond itself: loaded only when visited. -->
       {#await import('./pages/Parc.svelte') then { default: Parc }}<Parc />{/await}
-    {:else}
+    {:else if shown}
+      <MonEcran mine={shown} name={shown.name ?? (shown.id === me?.id ? me.name : null)} />
+    {:else if !waiting}
       <Accueil />
     {/if}
     </div>{/key}
-    <!-- On a phone the rail's foot is hidden: the same three, at the bottom. -->
-    <footer class="phone-foot">
+    <!-- On a phone the rail's foot is hidden: the same three, at the bottom
+         (not under a person's own page: the whole house has them). -->
+    {#if !shown}<footer class="phone-foot">
       <a href="#/systeme"><Icon name="branch" size={16} />{t('commun.nav.comment_ca_marche')}</a>
       {#if hub.session.atelier !== false}<a href="#/atelier"><Icon name="atelier" size={16} />{t('commun.nav.atelier')}</a>{/if}
       <button onclick={() => (themeOpen = true)} aria-haspopup="dialog"><Icon name="palette" size={16} />{t('commun.theme_sheet.pied')}</button>
-    </footer>
+    </footer>{/if}
   </main>
 
   {#if page !== 'moli' && assistantOn}

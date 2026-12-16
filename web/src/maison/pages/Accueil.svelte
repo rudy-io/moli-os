@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import AppVersion from '../ui/AppVersion.svelte';
-  import { home, hub, value, device, hidden, isOn, clock, num, relative, lastSeen, roomList, lampsOf, nameOf, doorOpen, leak, lowBattery, deviceKind, alarmDevices, act, pending, roomOf, protectedRoom } from '../lib/home.svelte.js';
+  import { home, hub, value, device, hidden, isOn, clock, num, relative, lastSeen, roomList, lampsOf, nameOf, doorOpen, dangers, lowBattery, deviceKind, alarmDevices, act, pending, roomOf, protectedRoom } from '../lib/home.svelte.js';
   import { isPrinter, phase } from '../lib/printers.js';
   import { heatsOnly } from '../lib/radiator.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
@@ -122,13 +122,9 @@
 
   // What deserves a word right now. Silence when all is well.
   const notices = $derived.by(() => {
-    const list = [];
     // Smoke and water from any sensor that knows it, not only the listed ones.
+    const list = dangers();
     const all = Object.values(hub.devices);
-    for (const d of all) {
-      if (value(d.id, 'smoke') === true) list.push({ tone: 'alert', icon: 'fire', text: t('maison.accueil.fumee', { name: nameOf(d.id) }), href: '#/pieces' });
-      if (leak(d.id)) list.push({ tone: 'alert', icon: 'water', text: t('maison.accueil.fuite', { name: nameOf(d.id) }), href: '#/pieces' });
-    }
     if (hub.approvals?.length) list.push({ tone: 'cool', icon: 'lock', text: t('maison.accueil.demandes', { count: hub.approvals.length }), href: hub.session.atelier !== false ? '#/atelier' : undefined });
     for (const door of cfg.doors ?? []) {
       const d = device(door.id);
