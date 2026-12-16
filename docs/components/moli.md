@@ -38,7 +38,8 @@ Le nom (des lettres, avec espaces, tirets ou apostrophes, 24 caractères au plus
 `moli-os check-config`. Il est repris partout où l'assistant parle de lui ou est nommé : sa consigne
 (« Tu es Nova… »), le tableau de bord (`/api/session` et `/api/system` le donnent ; les textes de
 `locales/*` qui parlent de l'assistant disent `{assistant}`, rempli par `moli-i18n` et par `t()` dans
-l'interface), le journal (« Nova (voix) ») et le récapitulatif. Ce qui parle du **produit** (Moli OS,
+l'interface), le titre de l'onglet du navigateur (« Moli OS - Nova » ; « Moli OS » sans nom choisi),
+le journal (« Nova (voix) ») et le récapitulatif. Ce qui parle du **produit** (Moli OS,
 l'appli Moli, « redémarrer Moli ») garde « Moli ».
 
 **À la sonnette**, la reconnaissance se fait sur le texte transcrit : le nouveau nom marche tout de

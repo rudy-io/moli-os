@@ -13,9 +13,17 @@ export const i18n = $state({ language: 'fr', words: fallback, assistant: 'Moli' 
 /** The languages the dashboard can speak. */
 export const languages = ['fr', ...new Set(Object.keys(others).map((p) => p.split('/').at(-2)))].sort();
 
-/** The house's assistant is called `name` (empty: « Moli »). */
+/** The house's assistant is called `name` (empty: « Moli »); the browser's
+ *  tab says it too. */
 export function setAssistant(name) {
   i18n.assistant = name?.trim() || 'Moli';
+  if (typeof document !== 'undefined') document.title = tabTitle();
+}
+
+/** The tab's title: « Moli OS », followed by the assistant's name when the
+ *  house gave it one (`[assistant] name`). */
+export function tabTitle() {
+  return i18n.assistant === 'Moli' ? 'Moli OS' : t('commun.onglet_titre');
 }
 
 /** Speaks `language` from now on (unknown: French stays). */

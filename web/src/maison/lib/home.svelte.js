@@ -169,6 +169,13 @@ export function plantNeeds(d) {
 }
 export const leak = (id) => value(id, 'water_leak') === true || value(id, 'watersensor_state') === 'alarm';
 
+/** Smoke and water, from any sensor that knows it: said on every Accueil. */
+export const dangers = () =>
+  Object.values(hub.devices).flatMap((d) => [
+    ...(value(d.id, 'smoke') === true ? [{ tone: 'alert', icon: 'fire', text: t('maison.accueil.fumee', { name: nameOf(d.id) }), href: '#/pieces' }] : []),
+    ...(leak(d.id) ? [{ tone: 'alert', icon: 'water', text: t('maison.accueil.fuite', { name: nameOf(d.id) }), href: '#/pieces' }] : []),
+  ]);
+
 /** Someone is there: any point the server reads as presence (`occupancy`,
  *  `presence` of a mmWave radar, `motion`), whatever its key, or Tuya's `pir`. */
 export const motion = (id) =>
@@ -531,6 +538,16 @@ export function toggle(id, label, point = null) {
   const current = value(id, key);
   const next = typeof current === 'string' ? (truthy(current) ? 'OFF' : 'ON') : !truthy(current);
   return act(`${id}/${key}`, next, label ?? nameOf(id));
+}
+
+/** Several lights on or off in one gesture: those that answer and are not there yet. */
+export function switchAll(ids, on, label) {
+  for (const id of ids) {
+    const d = device(id);
+    const key = powerKey(d);
+    if (!key || !canWrite(d, key) || !reachable(id) || isOn(id) === on) continue;
+    act(`${id}/${key}`, typeof value(id, key) === 'string' ? (on ? 'ON' : 'OFF') : on, label);
+  }
 }
 
 /** « C'est moi » : opens a human session with the code, then lets the

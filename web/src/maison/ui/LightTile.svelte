@@ -5,6 +5,7 @@
   import Slider from './Slider.svelte';
   import LightTile from './LightTile.svelte';
   import { pointOf } from '../lib/capabilities.js';
+  import { WHITES, COLORS } from '../lib/lamp-looks.js';
 
   /** A light (or any on/off thing): tap to switch. With `dimmer`, dimmable
    *  lights show their level and a slider, colour lamps a palette (whites
@@ -99,23 +100,6 @@
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(tint.slice(i, i + 2), 16) / 255);
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 ? 'var(--warm-deep)' : '#fff';
   });
-
-  // [catalogue key of its name, kelvin, look]; and [key, colour sent to the lamp].
-  const WHITES = [
-    ['commun.lampe.blanc_chaud', 2700, '#ffc58a'],
-    ['commun.lampe.blanc_neutre', 4000, '#ffe9d2'],
-    ['commun.lampe.blanc_froid', 6500, '#eef3ff'],
-  ];
-  const COLORS = [
-    ['commun.lampe.couleur_rouge', '#ff1a1a'],
-    ['commun.lampe.couleur_orange', '#ff7a00'],
-    ['commun.lampe.couleur_jaune', '#ffd000'],
-    ['commun.lampe.couleur_vert', '#16d94a'],
-    ['commun.lampe.couleur_cyan', '#00d0ff'],
-    ['commun.lampe.couleur_bleu', '#1f4dff'],
-    ['commun.lampe.couleur_violet', '#8a2be2'],
-    ['commun.lampe.couleur_rose', '#ff2d9a'],
-  ];
 
   let palette = $state(false);
 

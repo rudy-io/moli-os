@@ -224,6 +224,48 @@ telles que les appareils les nomment).
     écrit une : l'Accueil tel qu'il était, sans elle. La carte reste dans `cards`.
     Journalisé (réglage `home.home`). `POST` / `DELETE /api/home/cards/{name}`.
   - Suites prévues (#343) : les outils MCP.
+- `people` (facultatif) : **l'accueil d'une personne**. Quand Moli la reconnaît (connexion,
+  Cloudflare Access), elle ouvre l'application sur sa page : ce dont elle se sert, en gros boutons,
+  et rien d'autre. Les autres gardent l'Accueil de la maison ; elle aussi, par « Voir toute la
+  maison » en bas de sa page (`#/accueil`).
+
+  ```json
+  "people": {
+    "alex": {
+      "name": "Alex",
+      "menu": ["salon", "pieces"],
+      "page": [
+        { "kind": "buttons", "items": [
+          { "point": "tuya:…/switch_1", "name": "Guirlande", "icon": "pine" },
+          { "page": "salon", "name": "Télé", "icon": "tv" },
+          { "point": "scenes:maison/scene", "value": "soiree", "name": "Soirée", "icon": "fire" },
+          { "off": ["hue:…", "lumieres:…"], "name": "Tout éteindre en bas" } ] },
+        { "kind": "light", "title": "En bas", "name": "Salon", "icon": "sofa-outline", "lights": ["hue:…", "z2m:…"] },
+        { "kind": "lights", "items": [{ "id": "hue:…", "name": "Entrée", "icon": "door" }] },
+        { "kind": "climate", "id": "clim-salon:…", "name": "Salon" },
+        { "kind": "warmth", "title": "Chauffage" }
+      ]
+    }
+  }
+  ```
+
+  - La clé est l'identifiant de la personne (`data/people.json`). `name` : le prénom de la
+    salutation (sinon celui de sa fiche).
+  - `menu` : ses onglets, dans l'ordre, après Accueil. Le menu reste court tant qu'elle est sur ces
+    pages-là ; ailleurs (« Voir toute la maison »), celui de la maison revient. Sans `menu`, le menu
+    de la maison partout.
+  - `page` : ses blocs, dans l'ordre, chacun avec un `title` facultatif au-dessus. `buttons` (un
+    point à basculer, un point à mettre à une `value`, une `page` à ouvrir, ou des lumières à
+    éteindre ensemble, `off`) ; `light` (les lampes d'une pièce comme une seule : marche, intensité,
+    « Blanc » et « Blanc doux » toujours visibles, couleurs sauf avec `"colors": false`) ; `lights`
+    (les tuiles de l'Accueil, `also` compris) ; `climate` (la clim, sans les coûts ni les mesures) ;
+    `warmth` (« Plus chaud, moins chaud », si `favorites.warmth`).
+  - « Blanc » met **toutes** les lampes de `lights` à 4000 K et à pleine intensité, allumées ou
+    non : aucune ne garde la couleur d'avant. Les lampes injoignables sont laissées de côté.
+  - Fumée, fuite d'eau et alarme restent en haut de la page : on ne peut pas les en retirer.
+  - `#/ecran/<id>` montre la page de quelqu'un à un autre membre du foyer, pour la régler avant de
+    la lui donner. Un **invité** ne reçoit que la sienne.
+  - Un bloc inconnu est ignoré et dit dans le journal de Moli et par `moli-os check-config`.
 - `live_outside` (facultatif, `true`) : le direct des caméras aussi **hors de la maison** (carte « Devant la porte » de l'accueil, visionneuse des caméras). Seulement si la maison a ouvert le port WebRTC de ses caméras vers Internet (Frigate : redirection du port 8555 TCP et UDP, et l'adresse publique dans `go2rtc.webrtc.candidates`) : sans lui, le direct échouerait après 15 s et retomberait sur les images. Le port ne sert que les flux négociés par Moli (même contrôle que les images : pas d'invité, pièce protégée derrière le code). Le passé reste à la maison.
 - `scenes` : les scènes de la maison (`[[scene]]` dans `moli.toml`, voir [pilotes.md](pilotes.md))
   montrées sur l'Accueil, sous les lumières, dans cet ordre : nom, icône et couleurs de la pastille.
