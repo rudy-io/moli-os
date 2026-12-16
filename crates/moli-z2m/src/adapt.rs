@@ -47,7 +47,8 @@ pub fn detect(points: &[PointSpec]) -> Adapter {
     });
     if opens && has("position") {
         Adapter::Cover
-    } else if has("system_mode") && has("local_temperature") {
+    } else if has("system_mode") && has("local_temperature") && has("occupied_cooling_setpoint") {
+        // A radiator valve has the first two as well, but only heats.
         Adapter::Climate
     } else {
         Adapter::None
@@ -384,7 +385,26 @@ mod tests {
             None,
             Semantic::Other,
         );
-        assert_eq!(detect(&[sm, lt]), Adapter::Climate);
+        let heating = point(
+            "occupied_heating_setpoint",
+            String::new(),
+            Kind::Binary,
+            true,
+            None,
+            Semantic::Other,
+        );
+        let cooling = point(
+            "occupied_cooling_setpoint",
+            String::new(),
+            Kind::Binary,
+            true,
+            None,
+            Semantic::Other,
+        );
+        let valve = vec![sm, lt, heating];
+        assert_eq!(detect(&valve), Adapter::None, "a radiator valve only heats");
+        let remote = [valve, vec![cooling]].concat();
+        assert_eq!(detect(&remote), Adapter::Climate);
         assert_eq!(detect(&[]), Adapter::None);
     }
 }
