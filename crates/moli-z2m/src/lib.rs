@@ -157,7 +157,7 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                 }
             },
             _ = flicker.tick(), if connected && !flames.is_empty() => {
-                play_flames(&client, base, &catalog, &mut flames);
+                play_flames(ctx, &client, base, &catalog, &mut flames, Instant::now());
             },
             command = ctx.next_command() => match command {
                 Some(command) if !connected => command.reply(Err(UNREACHABLE.into())),
@@ -236,7 +236,10 @@ fn on_publish(
     };
     if let Ok(serde_json::Value::Object(payload)) = serde_json::from_slice(&publish.payload) {
         let id = &entry.device.id;
-        let playing = flames.contains_key(id);
+        let playing = flames
+            .get_mut(id)
+            .map(|p| p.heard = Instant::now())
+            .is_some();
         // The mode a button says it is in: this message's, else the last one
         // known. Unknown: nothing is held back (#214).
         let event_mode = match payload
@@ -388,8 +391,35 @@ fn refresh_groups(ctx: &DriverCtx, catalog: &Catalog, groups: &mut Groups) {
     groups.list = fresh;
 }
 
-/// The lamps playing the flame: the flame, and when its next fade is due.
-type Flames = HashMap<DeviceId, (Flame, Instant)>;
+/// The lamps playing the flame.
+type Flames = HashMap<DeviceId, Playing>;
+
+/// One lamp playing the flame.
+struct Playing {
+    flame: Flame,
+    /// When its next fade is due.
+    due: Instant,
+    /// When the lamp last said anything. Z2M publishes its state after each
+    /// order it took: one that stays silent is unplugged or cut at the wall.
+    heard: Instant,
+}
+
+impl Playing {
+    fn new(flame: Flame, due: Instant) -> Self {
+        Self {
+            flame,
+            due,
+            heard: Instant::now(),
+        }
+    }
+}
+
+/// A lamp silent for this long no longer gets fades. Z2M keeps every order to
+/// a lamp that does not answer and tries them one by one, ten seconds each:
+/// a flame left to itself fills that queue for days, and the lamp plays it
+/// all when it comes back. Z2M only says a lamp is gone when its
+/// `availability` is on, which it is not by default.
+const FLAME_SILENCE: Duration = Duration::from_secs(60);
 
 /// How often due flames are looked for (a fade lasts one to two seconds).
 const FLAME_TICK: Duration = Duration::from_millis(250);
@@ -412,20 +442,32 @@ fn flame_seed(id: &DeviceId) -> u64 {
     RandomState::new().hash_one(id)
 }
 
-/// Sends its next fade to every lamp whose time has come.
-fn play_flames(client: &AsyncClient, base: &str, catalog: &Catalog, flames: &mut Flames) {
-    let now = Instant::now();
-    flames.retain(|id, (flame, due)| {
+/// Sends its next fade to every lamp whose time has come; the flame of a lamp
+/// that no longer answers is over.
+fn play_flames(
+    ctx: &DriverCtx,
+    client: &AsyncClient,
+    base: &str,
+    catalog: &Catalog,
+    flames: &mut Flames,
+    now: Instant,
+) {
+    flames.retain(|id, playing| {
         let Some(entry) = catalog.by_id(id).filter(|e| e.flame) else {
             return false;
         };
-        if *due <= now {
-            let fade = flame.frame();
+        if now.saturating_duration_since(playing.heard) > FLAME_SILENCE {
+            tracing::info!(device = %id, "the lamp no longer answers: its flame stops");
+            ctx.set_state(id, "effect", Value::from(NO_EFFECT));
+            return false;
+        }
+        if playing.due <= now {
+            let fade = playing.flame.frame();
             let topic = format!("{base}/{}/set", entry.friendly_name);
             let payload = entry.flame_frame(&fade, false).to_string();
             // A full channel: this fade is skipped, never queued behind orders.
             let _ = client.try_publish(topic, QoS::AtMostOnce, false, payload);
-            *due = now + fade.period();
+            playing.due = now + fade.period();
         }
         true
     });
@@ -442,7 +484,7 @@ fn resume_flames(ctx: &DriverCtx, catalog: &Catalog, flames: &mut Flames) {
         if ctx.current(id, "state") == Some(Value::Bool(true)) {
             let level = ctx.current(id, "brightness").and_then(|v| v.as_f64());
             let flame = Flame::new(level.unwrap_or(FLAME_BASE), flame_seed(id));
-            flames.insert(id.clone(), (flame, Instant::now()));
+            flames.insert(id.clone(), Playing::new(flame, Instant::now()));
         } else {
             ctx.set_state(id, "effect", Value::from(NO_EFFECT));
         }
@@ -471,7 +513,8 @@ fn flame_order(
             let level = ctx.current(id, "brightness").and_then(|v| v.as_f64());
             let mut flame = Flame::new(level.unwrap_or(FLAME_BASE), flame_seed(id));
             let first = flame.frame();
-            flames.insert(id.clone(), (flame, Instant::now() + first.period()));
+            let due = Instant::now() + first.period();
+            flames.insert(id.clone(), Playing::new(flame, due));
             ctx.set_state(id, "effect", Value::from(FLAME));
             Some(entry.flame_frame(&first, true))
         }
@@ -483,13 +526,13 @@ fn flame_order(
             }
             flames
                 .remove(id)
-                .map(|(flame, _)| entry.flame_rest(flame.base()))
+                .map(|playing| entry.flame_rest(playing.flame.base()))
         }
         // The slider sets the level the flame moves around.
         ("brightness", _) if flames.contains_key(id) => {
-            if let Some(((flame, due), level)) = flames.get_mut(id).zip(value.as_f64()) {
-                flame.set_base(level);
-                *due = Instant::now();
+            if let Some((playing, level)) = flames.get_mut(id).zip(value.as_f64()) {
+                playing.flame.set_base(level);
+                playing.due = Instant::now();
             }
             ctx.set_state(id, "brightness", value.clone());
             None
@@ -943,6 +986,81 @@ mod tests {
         // The flame over, the group again.
         order("z2m:group-1/state", Value::Bool(true)).await;
         assert_eq!(topics(1).await, ["zigbee2mqtt/Spots cuisine/set"]);
+        cancel.cancel();
+    }
+
+    /// A spot playing the flame, a minute then a little more after its last
+    /// word: whether it still plays, how many fades left, what is on record.
+    struct Silence(tokio::sync::mpsc::UnboundedSender<(bool, usize, Option<Value>)>);
+
+    impl Driver for Silence {
+        fn kind(&self) -> &'static str {
+            "z2m"
+        }
+
+        fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+            Box::pin(async move {
+                let config = toml_like("{}");
+                let (client, mut events) =
+                    AsyncClient::new(MqttOptions::new("silence", "localhost", 1883), 64);
+                let (mut catalog, mut flames) = (Catalog::default(), Flames::new());
+                let mut groups = Groups::default();
+                let devices =
+                    include_str!("../../../integrations/z2m/fixtures/bridge_devices_lights.json");
+                let mut hear = |ctx: &DriverCtx, catalog: &mut Catalog, flames: &mut Flames, p| {
+                    on_publish(
+                        ctx,
+                        &config,
+                        "zigbee2mqtt",
+                        catalog,
+                        &mut groups,
+                        flames,
+                        &p,
+                    );
+                };
+                let news = message("bridge/devices", devices, true);
+                hear(ctx, &mut catalog, &mut flames, news);
+                ctx.ready();
+                let entry = catalog.by_name("Spot 1").expect("the spot of the fixture");
+                let id = entry.device.id.clone();
+                flame_order(ctx, entry, &mut flames, "effect", &Value::from(FLAME));
+                let start = flames[&id].heard;
+                // Silent for a minute, then it answers: the minute starts again.
+                flames.get_mut(&id).unwrap().heard = start.checked_sub(FLAME_SILENCE).unwrap();
+                let answer = message("Spot 1", r#"{"state":"ON","brightness":80}"#, false);
+                hear(ctx, &mut catalog, &mut flames, answer);
+                let heard = flames[&id].heard;
+                for later in [FLAME_SILENCE, FLAME_SILENCE + Duration::from_secs(1)] {
+                    let now = heard + later;
+                    play_flames(ctx, &client, "zigbee2mqtt", &catalog, &mut flames, now);
+                    events.clean();
+                    let sent = events.pending.drain(..).count();
+                    let effect = ctx.current(&id, "effect");
+                    let _ = self.0.send((flames.contains_key(&id), sent, effect));
+                }
+                while ctx.next_command().await.is_some() {}
+                Ok(())
+            })
+        }
+    }
+
+    /// An unplugged lamp is not sent fades for ever: Z2M would keep them all.
+    #[tokio::test]
+    async fn the_flame_of_a_silent_lamp_stops() {
+        let (told, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let hub = moli_runtime::Hub::new(moli_runtime::HubOptions::default()).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        moli_runtime::spawn_driver(
+            &hub,
+            "z2m".into(),
+            std::sync::Arc::new(Silence(told)),
+            cancel.clone(),
+        );
+        let next = Duration::from_secs(5);
+        let playing = tokio::time::timeout(next, said.recv()).await.unwrap();
+        assert_eq!(playing, Some((true, 1, Some(Value::from(FLAME)))));
+        let silent = tokio::time::timeout(next, said.recv()).await.unwrap();
+        assert_eq!(silent, Some((false, 0, Some(Value::from(NO_EFFECT)))));
         cancel.cancel();
     }
 
