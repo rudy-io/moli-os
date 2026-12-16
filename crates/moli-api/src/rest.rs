@@ -781,6 +781,7 @@ pub(crate) async fn home(
     };
     // The house's own cards: bounded, and only what this caller sees.
     crate::home_layout::cards(&mut layout, &devices, guest.is_some());
+    crate::home_layout::people(&mut layout, guest.map(|g| g.id.as_str()));
     let rooms: Vec<&str> = devices
         .iter()
         .filter_map(|d| d.label.room.as_deref().or(d.device.native_room.as_deref()))

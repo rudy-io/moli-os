@@ -566,5 +566,13 @@
   "maison.meteo.avion.monte": "Monte",
   "maison.meteo.avion.descend": "Descend",
   "maison.meteo.avion.appareil": "Appareil",
-  "maison.meteo.avion.immatriculation": "Immatriculation"
+  "maison.meteo.avion.immatriculation": "Immatriculation",
+  "maison.ecran.bonjour": "{salut} {name}",
+  "maison.ecran.allume": "Allumé",
+  "maison.ecran.eteint": "Éteint",
+  "maison.ecran.en_place": "En place",
+  "maison.ecran.ne_repond_pas": "Ne répond pas",
+  "maison.ecran.blanc": "Blanc",
+  "maison.ecran.blanc_doux": "Blanc doux",
+  "maison.ecran.toute_la_maison": "Voir toute la maison"
 }
