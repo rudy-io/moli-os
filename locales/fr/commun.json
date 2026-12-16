@@ -57,6 +57,7 @@
   "commun.relatif.minutes": "il y a {n} min",
   "commun.relatif.heures": "il y a {n} h",
   "commun.relatif.jours": "il y a {n} j",
+  "commun.onglet_titre": "Moli OS - {assistant}",
   "commun.nav.aria": "Navigation",
   "commun.nav.logo": "Moli, accueil",
   "commun.nav.accueil": "Accueil",
