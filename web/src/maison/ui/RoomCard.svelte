@@ -469,7 +469,7 @@
       <RadiatorTile id={d.id} {icons} open={openClim === d.id} onopen={() => (openClim = openClim === d.id ? null : d.id)} />
       {#if openClim === d.id}<ValveCard id={d.id} name={nameOf(d.id)} bare />{/if}
     {:else}
-    {@const keys = climateKeys(d)}
+    {@const keys = climateKeys(d, value(d.id, 'system_mode'))}
     {@const mode = pointOf(d, keys.mode) ? value(d.id, keys.mode) : null}
     {@const on = pointOf(d, 'on') ? value(d.id, 'on') : mode == null ? null : mode !== 'off'}
     {@const temperature = pointOf(d, keys.temperature) ? value(d.id, keys.temperature) : null}

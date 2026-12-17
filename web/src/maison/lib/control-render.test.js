@@ -1165,6 +1165,20 @@ test('a filter saved as « climat » before #171 keeps its shutters, a new one d
   } finally { delete globalThis.localStorage; }
 });
 
+test('a Zigbee air-conditioner remote stays a climate card and reads its own points', () => {
+  const points = [
+    point('occupied_heating_setpoint', number(7, 30, 0.5)),
+    point('occupied_cooling_setpoint', number(7, 30, 0.5)),
+    point('system_mode', enumeration('off', 'cool', 'heat', 'auto')),
+    point('local_temperature', number(-20, 60, 0.1), false),
+  ];
+  const html = show('ClimateCard', points, { occupied_heating_setpoint: 19, occupied_cooling_setpoint: 24, system_mode: 'cool', local_temperature: 22 });
+  assert.equal(home.deviceKind(hub.devices['fixture:device']), 'climate');
+  assert.match(html, /role="slider"/);
+  assert.match(html, /aria-pressed="true"/);
+  assert.match(html, /24/);
+});
+
 test('dual setpoints classify without a brand and render independent numeric contracts', () => {
   const points = [
     { ...point('heat_setpoint', number(5, 25, 0.5)), unit: '°C' },
