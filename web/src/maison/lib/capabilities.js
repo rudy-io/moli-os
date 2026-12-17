@@ -125,12 +125,25 @@ export const voltagePoint = (device) => device?.points?.find((point) => point.se
  *  what it exposes, nothing is declared. Zigbee2MQTT thermostats only: a valve
  *  on another protocol may name its points differently (a Z-Wave Danfoss has
  *  `temperature` and a setpoint but no `system_mode`) and is not matched. */
-export const isValve = (device) => !!pointOf(device, 'occupied_heating_setpoint') && !!pointOf(device, 'system_mode');
+export const isValve = (device) => !!pointOf(device, 'occupied_heating_setpoint') && !!pointOf(device, 'system_mode')
+  // A Zigbee air-conditioner remote (Nodon IRB-4-1-00) states both setpoints: it cools, a valve does not.
+  && !pointOf(device, 'occupied_cooling_setpoint');
 
-/** The points a climate device is read and ordered through. */
-export const climateKeys = (device) => isValve(device)
-  ? { temperature: 'local_temperature', target: 'occupied_heating_setpoint', mode: 'system_mode' }
-  : { temperature: 'temperature', target: 'target_temperature', mode: 'mode' };
+/** A Zigbee air-conditioner remote (Nodon IRB-4-1-00): both ZCL setpoints and a
+ *  system mode. It is a climate device, not a valve: it has no `target_temperature`. */
+export const isZigbeeClimate = (device) => !!pointOf(device, 'occupied_cooling_setpoint') && !!pointOf(device, 'system_mode');
+
+/** The points a climate device is read and ordered through. `mode` is its
+ *  current mode, when known: a Zigbee remote sets the cooling setpoint when it
+ *  cools and the heating one when it heats (cooling otherwise). */
+export const climateKeys = (device, mode = null) => {
+  if (isValve(device)) return { temperature: 'local_temperature', target: 'occupied_heating_setpoint', mode: 'system_mode' };
+  if (isZigbeeClimate(device)) {
+    const heating = mode === 'heat' && pointOf(device, 'occupied_heating_setpoint');
+    return { temperature: 'local_temperature', target: heating ? 'occupied_heating_setpoint' : 'occupied_cooling_setpoint', mode: 'system_mode' };
+  }
+  return { temperature: 'temperature', target: 'target_temperature', mode: 'mode' };
+};
 
 const BRIDGE_KINDS = new Map([
   ['Airzone system', 'climate'],

@@ -6,7 +6,7 @@
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
   import ClimateSetpoint from './ClimateSetpoint.svelte';
-  import { pointOf, canWrite, numericRange, quantize, writableChoices } from '../lib/capabilities.js';
+  import { pointOf, canWrite, numericRange, quantize, writableChoices, climateKeys } from '../lib/capabilities.js';
   import { completionGuard } from '../lib/completion-guard.js';
   import { climateMode as modeStyle } from '../lib/climate.js';
 
@@ -19,22 +19,23 @@
   // a unit reads the air at its outlet, high on the wall. The card then shows
   // and sets the room; whatever keeps that target drives the unit.
   const link = $derived(climateLink(home.config, id));
-  const setpointAt = $derived(link.setpoint ?? [id, 'target_temperature']);
+  const keys = $derived(climateKeys(d, value(id, 'system_mode')));
+  const setpointAt = $derived(link.setpoint ?? [id, keys.target]);
   const sd = $derived(link.setpoint ? device(setpointAt[0]) : d);
   const targetUnit = $derived(pointOf(sd, setpointAt[1])?.unit);
-  const unitTemperatureUnit = $derived(pointOf(d, 'temperature')?.unit);
+  const unitTemperatureUnit = $derived(pointOf(d, keys.temperature)?.unit);
   // Older Celsius contracts omit limits or units. Never apply that scale to another unit.
   const range = $derived(numericRange(sd, setpointAt[1], 0.5,
     targetUnit == null || targetUnit === '°C' ? { min: 16, max: 30 } : null));
   const MIN = $derived(range?.first ?? 0);
   const MAX = $derived(range?.last ?? 1);
   const STEP = $derived(range?.step ?? 0.5);
-  const modes = $derived(writableChoices(d, 'mode').filter((key) => !plain || /\.(chaud|froid)$/.test(modeStyle(key)?.label ?? '')));
+  const modes = $derived(writableChoices(d, keys.mode).filter((key) => !plain || /\.(chaud|froid)$/.test(modeStyle(key)?.label ?? '')));
   const fans = $derived(writableChoices(d, 'fan_speed'));
   const fan = $derived(value(id, 'fan_speed'));
   const onValue = $derived(value(id, 'on'));
   const on = $derived(value(id, 'on') === true);
-  const unitTemp = $derived(value(id, 'temperature'));
+  const unitTemp = $derived(value(id, keys.temperature));
   const room = $derived(
     roomTemperature({
       sensorValue: link.sensor ? value(...link.sensor) : null,
@@ -46,9 +47,9 @@
   const temp = $derived(room.value);
   const temperatureUnit = $derived(room.fromSensor ? pointOf(device(link.sensor[0]), link.sensor[1])?.unit : unitTemperatureUnit);
   const target = $derived(value(...setpointAt));
-  const unitTarget = $derived(value(id, 'target_temperature'));
-  const unitTargetUnit = $derived(pointOf(d, 'target_temperature')?.unit);
-  const mode = $derived(value(id, 'mode'));
+  const unitTarget = $derived(value(id, keys.target));
+  const unitTargetUnit = $derived(pointOf(d, keys.target)?.unit);
+  const mode = $derived(value(id, keys.mode));
   const outdoor = $derived(value(id, 'outdoor_temperature'));
 
   // What it draws, when a measured circuit feeds it (Daikin units do not
@@ -193,7 +194,7 @@
     if (desired && wanted != null) await flush();
     if (id === forId && canWrite(d, 'on')) act(`${forId}/on`, desired, t(desired ? 'commun.clim.label_marche' : 'commun.clim.label_arret', { name }));
   }
-  const setMode = (key) => modes.includes(key) && act(`${id}/mode`, key, t('commun.action', { label: name, action: modeLabel(key).toLowerCase() }));
+  const setMode = (key) => modes.includes(key) && act(`${id}/${keys.mode}`, key, t('commun.action', { label: name, action: modeLabel(key).toLowerCase() }));
 
   /** A mode said in the house's language (an unknown one: as the unit says it). */
   const modeLabel = (key) => (modeStyle(key) ? t(modeStyle(key).label) : (key ?? '—'));
@@ -213,7 +214,7 @@
 </script>
 
 <div class="clim" class:on class:plain data-tone={m.tone} class:unreachable={!reachable(id)}>
-  {#if pointOf(d, 'temperature') || pointOf(d, 'target_temperature') || link.sensor || link.setpoint}
+  {#if pointOf(d, keys.temperature) || pointOf(d, keys.target) || link.sensor || link.setpoint}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (The slider role and tab stop are enabled together.) -->
   <div
     class="dial"

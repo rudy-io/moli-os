@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pointOf, canWrite, numericRange, quantize, writableChoices, powerPoint, knownDeviceKind, positionPoint, coverOrder, enumChoice, isValve, climateKeys, alarmPoint, weakensAlarm, isHeatSource } from './capabilities.js';
+import { pointOf, canWrite, numericRange, quantize, writableChoices, powerPoint, knownDeviceKind, positionPoint, coverOrder, enumChoice, isValve, isZigbeeClimate, climateKeys, alarmPoint, weakensAlarm, isHeatSource } from './capabilities.js';
 
 const point = (key, kind, write = true, semantic = 'other') => ({ key, kind, access: { read: true, write }, semantic });
 const device = (...points) => ({ online: true, points });
@@ -144,6 +144,16 @@ test('a Zigbee thermostatic valve is recognised by its points, never by name or 
   assert.equal(isValve(device(setpoint)), false);
   assert.equal(isValve(device(mode)), false);
   assert.equal(isValve(null), false);
+  // A Zigbee air-conditioner remote has a cooling setpoint too: not a valve (no « vanne ouverte »).
+  const remote = device(setpoint, mode, point('occupied_cooling_setpoint', numeric(16, 30, 0.5)), point('local_temperature', numeric(), false));
+  assert.equal(isValve(remote), false);
+  // It stays a climate device: its own keys, the cooling setpoint unless it heats.
+  assert.equal(isZigbeeClimate(remote), true);
+  assert.equal(isZigbeeClimate(valve), false);
+  assert.deepEqual(climateKeys(remote), { temperature: 'local_temperature', target: 'occupied_cooling_setpoint', mode: 'system_mode' });
+  assert.deepEqual(climateKeys(remote, 'cool'), { temperature: 'local_temperature', target: 'occupied_cooling_setpoint', mode: 'system_mode' });
+  assert.equal(climateKeys(device(setpoint, mode, point('occupied_cooling_setpoint', numeric(16, 30, 0.5))), 'heat').target, 'occupied_heating_setpoint');
+  assert.equal(climateKeys(remote, 'heat').target, 'occupied_heating_setpoint');
 });
 
 test('a security panel is recognised by its arm mode, never by a power switch', () => {
