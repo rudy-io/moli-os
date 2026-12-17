@@ -34,7 +34,6 @@
   const fans = $derived(writableChoices(d, 'fan_speed'));
   const fan = $derived(value(id, 'fan_speed'));
   const onValue = $derived(value(id, 'on'));
-  const on = $derived(value(id, 'on') === true);
   const unitTemp = $derived(value(id, keys.temperature));
   const room = $derived(
     roomTemperature({
@@ -50,6 +49,9 @@
   const unitTarget = $derived(value(id, keys.target));
   const unitTargetUnit = $derived(pointOf(d, keys.target)?.unit);
   const mode = $derived(value(id, keys.mode));
+  // A unit without an `on` point (a Zigbee air-conditioner remote) runs whenever
+  // its mode is not `off`, as the room's tile already reads it.
+  const on = $derived(pointOf(d, 'on') ? onValue === true : mode != null && mode !== 'off');
   const outdoor = $derived(value(id, 'outdoor_temperature'));
 
   // What it draws, when a measured circuit feeds it (Daikin units do not
