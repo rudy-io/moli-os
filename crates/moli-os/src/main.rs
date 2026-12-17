@@ -1649,6 +1649,7 @@ const KINDS: &[&str] = &[
     "cast",
     "reolink",
     "tuya",
+    "tesla",
     "helpers",
     "alarm",
     "presence",
@@ -2064,6 +2065,8 @@ fn build_driver(
         )?),
         #[cfg(feature = "engie")]
         "engie" => configured_driver(config, moli_engie::Engie::new)?,
+        #[cfg(feature = "tesla")]
+        "tesla" => configured_driver(config, moli_tesla::Tesla::new)?,
         "helpers" => configured_driver(config, moli_helpers::Helpers::new)?,
         #[cfg(feature = "alarm")]
         "alarm" => configured_driver(config, moli_alarm::AlarmDriver::new)?,

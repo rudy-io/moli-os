@@ -42,6 +42,7 @@ moli-airzone.workspace = true
 moli-bambu = { workspace = true, optional = true }
 moli-esphome = { workspace = true, optional = true }
 moli-alexa = { workspace = true, optional = true }
+moli-tesla = { workspace = true, optional = true }
 moli-moonraker = { workspace = true, optional = true }
 moli-frigate = { workspace = true, optional = true }
 moli-victron = { workspace = true, optional = true }
@@ -145,6 +146,7 @@ toutes-les-briques = [
     "synology",
     "tapo",
     "telegram",
+    "tesla",
     "vicare",
     "victron",
     "voltalis",
@@ -194,6 +196,7 @@ sonos = ["dep:moli-sonos"]
 synology = ["dep:moli-synology"]
 tapo = ["dep:moli-tapo"]
 telegram = ["dep:moli-telegram"]
+tesla = ["dep:moli-tesla"]
 vicare = ["dep:moli-vicare"]
 victron = ["dep:moli-victron"]
 voltalis = ["dep:moli-voltalis"]
