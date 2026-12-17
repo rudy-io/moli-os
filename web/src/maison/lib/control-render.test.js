@@ -1177,6 +1177,10 @@ test('a Zigbee air-conditioner remote stays a climate card and reads its own poi
   assert.match(html, /role="slider"/);
   assert.match(html, /aria-pressed="true"/);
   assert.match(html, /24/);
+  // No `on` point: it runs while its mode is not `off`.
+  assert.match(html, /class="clim[^"]*\bon\b/);
+  const off = show('ClimateCard', points, { occupied_heating_setpoint: 19, occupied_cooling_setpoint: 24, system_mode: 'off', local_temperature: 22 });
+  assert.doesNotMatch(off, /class="clim[^"]*\bon\b/);
 });
 
 test('dual setpoints classify without a brand and render independent numeric contracts', () => {
