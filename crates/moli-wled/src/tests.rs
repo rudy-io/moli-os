@@ -240,7 +240,7 @@ async fn orders_reach_the_light_and_its_answer_is_published() {
     house.set("color", Value::from("#0a141e")).await.unwrap();
     assert_eq!(house.value("color"), Some(Value::from("#0a141e")));
     // The colour asked is the colour shown: the effect stopped.
-    assert_eq!(house.value("effect"), Some(Value::from("Solid")));
+    assert_eq!(house.value("effect"), Some(Value::from("no_effect")));
     assert_eq!(
         house.fake.lock().unwrap().orders,
         [json!({ "on": true, "v": true, "tt": 3,
@@ -251,6 +251,23 @@ async fn orders_reach_the_light_and_its_answer_is_published() {
     // An unknown effect never leaves.
     assert!(house.set("effect", Value::from("RSVD")).await.is_err());
     assert_eq!(house.fake.lock().unwrap().orders.len(), 2);
+}
+
+#[tokio::test]
+async fn the_moods_find_the_words_they_use() {
+    let house = House::start("", |_| {}).await;
+    house.until("online", |h| h.online() == Some(true)).await;
+    for (word, number) in [
+        ("no_effect", 0),
+        ("candle", 88),
+        ("fire", 66),
+        ("flame", 45),
+    ] {
+        house.set("effect", Value::from(word)).await.unwrap();
+        assert_eq!(house.value("effect"), Some(Value::from(word)));
+        let order = house.fake.lock().unwrap().orders.last().cloned();
+        assert_eq!(order.unwrap()["seg"][0]["fx"], number, "{word}");
+    }
 }
 
 #[tokio::test]

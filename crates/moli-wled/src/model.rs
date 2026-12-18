@@ -101,6 +101,15 @@ fn rgb(color: &Json) -> Option<[u8; 3]> {
     Some([part(0)?, part(1)?, part(2)?])
 }
 
+/// WLED's effects that Moli's lights share, under the word they all use:
+/// the moods and the scenes ask for these, whatever the maker.
+const SHARED: [(&str, &str); 4] = [
+    ("Solid", "no_effect"),
+    ("Candle", "candle"),
+    ("Fire 2012", "fire"),
+    ("Fire Flicker", "flame"),
+];
+
 /// The effects by number, from `/json/eff`. A build keeps the numbers of the
 /// effects it does not have under the name `RSVD` (or `-`): `None`, like a
 /// name already used.
@@ -110,6 +119,10 @@ pub fn effects(list: &Json) -> Vec<Option<Arc<str>>> {
         // Some builds add the effect's settings after an `@`.
         let name = name.as_str().unwrap_or_default();
         let name = name.split('@').next().unwrap_or_default().trim();
+        let name = SHARED
+            .iter()
+            .find(|(theirs, _)| *theirs == name)
+            .map_or(name, |(_, ours)| ours);
         let kept = !matches!(name, "" | "-" | "RSVD")
             && !seen.iter().flatten().any(|known| &**known == name);
         seen.push(kept.then(|| name.into()));
@@ -380,12 +393,12 @@ mod tests {
         assert_eq!(
             names,
             [
-                Some("Solid"),
+                Some("no_effect"),
                 None,
                 Some("Blink"),
                 None,
                 None,
-                Some("Candle")
+                Some("candle")
             ]
         );
     }
