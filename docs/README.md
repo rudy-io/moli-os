@@ -19,7 +19,7 @@ Mesures sur une installation réelle, à côté de son Home Assistant (détail d
 
 Ce qui marche aujourd'hui :
 - 25 intégrations : Zigbee (Zigbee2MQTT), Hue, Tuya (local et cloud), Reolink, Sonos (et ses
-  annonces vocales), télé Philips, Frigate, Bambu (et son AMS), Klipper, Tapo, LIFX, box UPnP,
+  annonces vocales), télé Philips, Frigate, Bambu (et son AMS), Klipper, Tapo, LIFX, WLED, box UPnP,
   imprimante IPP, l'hôte et les ordinateurs, la présence par Wi-Fi, les aides de la maison,
   la **voiture Tesla** (son API officielle),
   **Telegram** (votre bot, sans relais), les **téléphones** (appli Moli), et des profils

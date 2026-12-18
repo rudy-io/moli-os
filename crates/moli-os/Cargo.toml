@@ -57,6 +57,7 @@ moli-engie = { workspace = true, optional = true }
 moli-tapo = { workspace = true, optional = true }
 moli-lifx = { workspace = true, optional = true }
 moli-govee = { workspace = true, optional = true }
+moli-wled = { workspace = true, optional = true }
 moli-shelly = { workspace = true, optional = true }
 moli-izypower = { workspace = true, optional = true }
 moli-solarman = { workspace = true, optional = true }
@@ -118,6 +119,7 @@ toutes-les-briques = [
     "freebox",
     "frigate",
     "govee",
+    "wled",
     "grdf",
     "homeassistant",
     "hue",
@@ -168,6 +170,7 @@ esphome = ["dep:moli-esphome"]
 freebox = ["dep:moli-freebox"]
 frigate = ["dep:moli-frigate"]
 govee = ["dep:moli-govee"]
+wled = ["dep:moli-wled"]
 grdf = ["dep:moli-grdf"]
 homeassistant = ["dep:moli-homeassistant"]
 hue = ["dep:moli-hue"]
