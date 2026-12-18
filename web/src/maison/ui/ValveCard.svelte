@@ -103,7 +103,7 @@
 </script>
 
 <div class="valve" class:unreachable={!reachable(id)}>
-  {#if !bare}<RadiatorTile {id} />{/if}
+  {#if !bare}<RadiatorTile {id} {name} />{/if}
   {#if Number.isFinite(shown) && pointOf(d, keys.target)}
     {#if writable}
       <div class="setpoint" role="group" aria-label={t('commun.clim.consigne')}>
