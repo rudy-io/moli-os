@@ -1,0 +1,60 @@
+#!/bin/sh
+# Lancé par labwc au démarrage de la session : tourne l'écran si demandé, puis garde le
+# navigateur ouvert en plein écran sur Moli. S'il se ferme ou plante, il revient.
+set -u
+# shellcheck source=moli-mur.conf.example
+. /etc/moli-mur.conf
+
+if [ "${ROTATION:-normal}" != normal ]; then
+  output="$(wlr-randr | awk 'NR == 1 { print $1 }')"
+  [ -n "$output" ] && wlr-randr --output "$output" --transform "$ROTATION"
+fi
+
+# La veille (moli-mur-veille) : la page devient noire en même temps que le rétroéclairage
+# descend, et se réveille au toucher. Elle le sait par l'adresse.
+url=$MOLI_URL
+if [ -n "${PRESENCE_SENSOR:-}" ]; then
+  extra="veille=${SLEEP_AFTER:-10}&presence=$PRESENCE_SENSOR"
+  [ -n "${WAKE_SENSOR:-}" ] && extra="$extra&reveil=$WAKE_SENSOR"
+  base=${url%%#*}
+  hash=
+  [ "$base" != "$url" ] && hash="#${url#*#}"
+  case "$base" in *\?*) url="$base&$extra$hash" ;; *) url="$base?$extra$hash" ;; esac
+fi
+# La sonnette s'affiche en grand quand on sonne ou que quelqu'un est devant la porte.
+if [ -n "${DOORBELL:-}" ]; then
+  base=${url%%#*}
+  hash=
+  [ "$base" != "$url" ] && hash="#${url#*#}"
+  case "$base" in *\?*) url="$base&sonnette=$DOORBELL$hash" ;; *) url="$base?sonnette=$DOORBELL$hash" ;; esac
+fi
+# Les photos de famille (moli-mur-photos) : le tableau de bord les lit sur cette machine.
+if [ -n "${PHOTOS_URL:-}" ]; then
+  photos="photos=http://127.0.0.1:${PHOTOS_PORT:-8797}"
+  base=${url%%#*}
+  hash=
+  [ "$base" != "$url" ] && hash="#${url#*#}"
+  case "$base" in *\?*) url="$base&$photos$hash" ;; *) url="$base?$photos$hash" ;; esac
+fi
+
+profile="$HOME/.local/share/moli-mur/navigateur"
+mkdir -p "$profile"
+while :; do
+  # Une coupure de courant laisse le profil « mal fermé » : on efface la trace pour que le
+  # navigateur ne propose pas de restaurer la session.
+  sed -i 's/"exit_type":"Crashed"/"exit_type":"Normal"/' "$profile/Default/Preferences" 2>/dev/null
+  "${BROWSER:-chromium}" "$url" \
+    --kiosk \
+    --ozone-platform=wayland \
+    --user-data-dir="$profile" \
+    --password-store=basic \
+    --noerrdialogs \
+    --disable-infobars \
+    --no-first-run \
+    --disable-session-crashed-bubble \
+    --disable-features=Translate,TranslateUI \
+    --overscroll-history-navigation=0 \
+    --disable-pinch \
+    --check-for-update-interval=31536000
+  sleep 3
+done

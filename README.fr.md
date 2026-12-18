@@ -68,6 +68,8 @@ l'étude, voir [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
   avec photos, plan, énergie et animation vocale en lecture seule ; [Moli Auto](companions/auto/README.md),
   lanceur configurable pour autoradio, télémétrie du véhicule et commandes de maison
   explicitement partagées. Ils démarrent sans données de foyer et proposent une démo fictive hors ligne.
+- **Moli au mur** ([companions/mur](companions/mur/README.md)) : un Raspberry Pi derrière un écran
+  tactile, qui montre Moli en plein écran et baisse sa luminosité la nuit.
 - **Les surfaces**, sur un seul port : REST, événements (SSE), **MCP** (HTTP, et
   `/mcp/readonly` en lecture seule). Liste des hôtes autorisés sur chaque route.
 

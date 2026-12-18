@@ -1,0 +1,15 @@
+[Unit]
+Description=Moli au mur : les photos de famille du tableau de bord
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/moli-mur-photos
+Restart=always
+RestartSec=30
+Nice=10
+StateDirectory=moli-mur
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

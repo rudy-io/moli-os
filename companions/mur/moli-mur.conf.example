@@ -1,0 +1,47 @@
+# Moli au mur : réglages de l'écran. Pris en compte au prochain démarrage
+# (luminosité : dans la minute).
+
+# L'adresse de Moli sur le réseau de la maison. install.sh l'écrit.
+MOLI_URL=http://moli.local:8790
+
+# Le navigateur (chromium, ou chromium-browser sur les anciennes versions). install.sh l'écrit.
+BROWSER=chromium
+
+# Sens de l'écran : normal, 90, 180 ou 270 (portrait : 90 ou 270).
+ROTATION=normal
+
+# Luminosité de l'écran (0 à 100), réglée par le câble HDMI (DDC/CI). L'écran ne s'éteint
+# jamais : un écran éteint ne se rallume pas toujours au toucher.
+DAY_BRIGHTNESS=80
+NIGHT_BRIGHTNESS=5
+# Heures du jour, au format HH:MM, le début avant la fin.
+DAY_START=07:00
+NIGHT_START=22:00
+
+# Suivre la lumière de la pièce : un capteur de luminosité connu de Moli, en
+# `<appareil>/<point>` (Système › Appareils), par exemple 'z2m:0x0123456789abcdef/illuminance'.
+# L'écran va alors de NIGHT_BRIGHTNESS dans le noir (LIGHT_DARK lux) à DAY_BRIGHTNESS en
+# pleine lumière (LIGHT_BRIGHT lux) ; les heures ne servent plus que si Moli ne répond pas.
+LIGHT_SENSOR=''
+LIGHT_DARK=0
+LIGHT_BRIGHT=30
+# Mesures lissées (médiane des N dernières, une par minute) ; écart minimal pour changer.
+LIGHT_SMOOTHING=5
+LIGHT_STEP=5
+
+# Veille : la page devient noire SLEEP_AFTER minutes après la dernière présence vue par ces
+# détecteurs de Moli (séparés par des virgules) (`<appareil>/<point>`, un point de présence, par exemple
+# 'z2m:0x0123456789abcdef/occupancy'), et revient dès qu'il voit quelqu'un. Vide : jamais.
+PRESENCE_SENSOR=''
+SLEEP_AFTER=10
+# Ce qui réveille l'écran (vide : PRESENCE_SENSOR), par exemple la détection de personne
+# d'une caméra 'reolink:XXXX/person', moins sensible qu'un détecteur de mouvement.
+WAKE_SENSOR=''
+# La sonnette (un appareil de Moli, par exemple 'reolink:XXXX') : affichée en grand et
+# écran réveillé quand on sonne ou que quelqu'un est devant la porte.
+DOORBELL=''
+
+# Photos de famille du tableau de bord : un service photos Moli (celui d'une télé) où cet
+# écran est appairé ; `moli-mur-photos --cle` donne la clé publique à y ajouter.
+PHOTOS_URL=''
+PHOTOS_PORT=8797
