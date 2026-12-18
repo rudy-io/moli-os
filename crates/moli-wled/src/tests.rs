@@ -60,6 +60,10 @@ struct Fake {
     silent: bool,
     /// Answers an order with `success` alone, as older versions do.
     terse: bool,
+    /// Does not give its effects.
+    mute: bool,
+    /// Times its effects were asked for.
+    asked: u32,
 }
 
 fn merge(into: &mut Json, change: &Json) {
@@ -83,7 +87,14 @@ impl Fake {
         }
         match (method, path) {
             ("GET", "/json/si") => (200, self.si.to_string()),
-            ("GET", "/json/eff") => (200, EFF.into()),
+            ("GET", "/json/eff") => {
+                self.asked += 1;
+                if self.mute {
+                    (500, "{}".into())
+                } else {
+                    (200, EFF.into())
+                }
+            }
             ("POST", "/json/state") => {
                 let order: Json = serde_json::from_slice(body).unwrap();
                 merge(&mut self.si["state"], &order);
@@ -163,12 +174,22 @@ async fn serve(listener: TcpListener, fake: Arc<Mutex<Fake>>) {
 
 impl House {
     async fn start(options: &str, prepare: impl FnOnce(&mut Fake)) -> Self {
+        Self::start_retrying(Duration::from_millis(200), options, prepare).await
+    }
+
+    async fn start_retrying(
+        retry: Duration,
+        options: &str,
+        prepare: impl FnOnce(&mut Fake),
+    ) -> Self {
         let mut fake = Fake {
             si: serde_json::from_str(SI).unwrap(),
             orders: Vec::new(),
             busy: 0,
             silent: false,
             terse: false,
+            mute: false,
+            asked: 0,
         };
         prepare(&mut fake);
         let fake = Arc::new(Mutex::new(fake));
@@ -179,7 +200,7 @@ impl House {
             "host = \"127.0.0.1\"\nport = {port}\npoll_secs = 1\n{options}"
         ))
         .unwrap();
-        wled.retry = Duration::from_millis(200);
+        wled.retry = retry;
         let hub = Hub::new(HubOptions::default()).unwrap();
         let cancel = CancellationToken::new();
         spawn_driver(
@@ -268,6 +289,27 @@ async fn the_moods_find_the_words_they_use() {
         let order = house.fake.lock().unwrap().orders.last().cloned();
         assert_eq!(order.unwrap()["seg"][0]["fx"], number, "{word}");
     }
+}
+
+#[tokio::test]
+async fn effects_not_given_are_asked_for_later_then_published() {
+    let house = House::start_retrying(Duration::from_secs(3), "", |fake| fake.mute = true).await;
+    house.until("online", |h| h.online() == Some(true)).await;
+    // Read again every second, the light works; its effects can wait.
+    house.fake.lock().unwrap().si["state"]["bri"] = json!(255);
+    house
+        .until("read again", |h| {
+            h.value("brightness") == Some(Value::Int(100))
+        })
+        .await;
+    assert_eq!(house.fake.lock().unwrap().asked, 1);
+    assert!(house.set("effect", Value::from("candle")).await.is_err());
+    house.fake.lock().unwrap().mute = false;
+    house
+        .until("effects", |h| h.value("effect").is_some())
+        .await;
+    assert_eq!(house.fake.lock().unwrap().asked, 2);
+    house.set("effect", Value::from("candle")).await.unwrap();
 }
 
 #[tokio::test]

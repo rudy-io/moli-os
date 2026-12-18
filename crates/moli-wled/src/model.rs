@@ -1,6 +1,7 @@
 //! What a WLED controller says (`/json/si`, `/json/eff`) and the orders it
 //! takes (`/json/state`): no network here.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use moli_core::{Access, Device, DeviceId, InstanceId, Kind, PointSpec, Semantic, Unit, Value};
@@ -9,6 +10,15 @@ use serde_json::{Value as Json, json};
 
 /// The effect that shows the segment's colour, still.
 const SOLID: u64 = 0;
+
+// The API has no authentication: any machine of the home network may answer
+// in the controller's place. What is kept of an answer is bounded.
+/// Effects read, at most (a real build has about 190).
+const MAX_EFFECTS: usize = 512;
+/// Characters in an effect's name, at most: a longer one is left out.
+const MAX_EFFECT_NAME: usize = 64;
+/// Segments read, at most: WLED's own limit on its largest boards.
+const MAX_SEGMENTS: usize = 64;
 
 /// Who the controller is and what it drives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +84,7 @@ impl State {
             .as_array()
             .into_iter()
             .flatten()
+            .take(MAX_SEGMENTS)
             .enumerate()
             // An unused segment ends at 0.
             .filter(|(_, seg)| seg["stop"].as_u64() != Some(0))
@@ -112,10 +123,11 @@ const SHARED: [(&str, &str); 4] = [
 
 /// The effects by number, from `/json/eff`. A build keeps the numbers of the
 /// effects it does not have under the name `RSVD` (or `-`): `None`, like a
-/// name already used.
+/// name already used or too long.
 pub fn effects(list: &Json) -> Vec<Option<Arc<str>>> {
-    let mut seen: Vec<Option<Arc<str>>> = Vec::new();
-    for name in list.as_array().into_iter().flatten() {
+    let mut seen: HashSet<Arc<str>> = HashSet::new();
+    let mut out = Vec::new();
+    for name in list.as_array().into_iter().flatten().take(MAX_EFFECTS) {
         // Some builds add the effect's settings after an `@`.
         let name = name.as_str().unwrap_or_default();
         let name = name.split('@').next().unwrap_or_default().trim();
@@ -124,10 +136,15 @@ pub fn effects(list: &Json) -> Vec<Option<Arc<str>>> {
             .find(|(theirs, _)| *theirs == name)
             .map_or(name, |(_, ours)| ours);
         let kept = !matches!(name, "" | "-" | "RSVD")
-            && !seen.iter().flatten().any(|known| &**known == name);
-        seen.push(kept.then(|| name.into()));
+            && name.chars().nth(MAX_EFFECT_NAME).is_none()
+            && !seen.contains(name);
+        out.push(kept.then(|| {
+            let name: Arc<str> = name.into();
+            seen.insert(name.clone());
+            name
+        }));
     }
-    seen
+    out
 }
 
 fn percent(level: u64) -> i64 {
@@ -401,6 +418,30 @@ mod tests {
                 Some("candle")
             ]
         );
+    }
+
+    #[test]
+    fn a_swollen_list_of_effects_is_cut() {
+        let names: Vec<String> = (0..100_000).map(|n| format!("Effect {n}")).collect();
+        let list = effects(&json!(names));
+        assert_eq!(list.len(), MAX_EFFECTS);
+        assert_eq!(list[511].as_deref(), Some("Effect 511"));
+        // A name too long is left out, the numbers after it stay right.
+        let (long, longest) = ("é".repeat(65), "é".repeat(64));
+        let list = effects(&json!([long, longest, "Blink"]));
+        let names: Vec<_> = list.iter().map(Option::as_deref).collect();
+        assert_eq!(names, [None, Some(&*longest), Some("Blink")]);
+    }
+
+    #[test]
+    fn a_swollen_list_of_segments_is_cut() {
+        let segments: Vec<Json> = (0..100_000)
+            .map(|id| json!({ "id": id, "stop": 10, "fx": 0 }))
+            .collect();
+        let state = State::read(&json!({ "on": true, "bri": 10, "seg": segments })).unwrap();
+        assert_eq!(state.segments.len(), MAX_SEGMENTS);
+        let body = order("color", &Value::from("#0a141e"), &state, &[], None).unwrap();
+        assert_eq!(body["seg"].as_array().unwrap().len(), MAX_SEGMENTS);
     }
 
     #[test]

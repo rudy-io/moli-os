@@ -119,7 +119,6 @@ toutes-les-briques = [
     "freebox",
     "frigate",
     "govee",
-    "wled",
     "grdf",
     "homeassistant",
     "hue",
@@ -152,6 +151,7 @@ toutes-les-briques = [
     "vicare",
     "victron",
     "voltalis",
+    "wled",
     "zendure",
     "z2m",
     "zwave",
@@ -170,7 +170,6 @@ esphome = ["dep:moli-esphome"]
 freebox = ["dep:moli-freebox"]
 frigate = ["dep:moli-frigate"]
 govee = ["dep:moli-govee"]
-wled = ["dep:moli-wled"]
 grdf = ["dep:moli-grdf"]
 homeassistant = ["dep:moli-homeassistant"]
 hue = ["dep:moli-hue"]
@@ -203,6 +202,7 @@ tesla = ["dep:moli-tesla"]
 vicare = ["dep:moli-vicare"]
 victron = ["dep:moli-victron"]
 voltalis = ["dep:moli-voltalis"]
+wled = ["dep:moli-wled"]
 ecojoko = ["dep:moli-ecojoko"]
 zendure = ["dep:moli-zendure"]
 z2m = ["dep:moli-z2m"]

@@ -14,7 +14,7 @@ mod model;
 
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail, ensure};
 use http::{Method, Request, StatusCode};
@@ -274,20 +274,27 @@ struct Light<'a> {
     info: Info,
     state: State,
     effects: Vec<Option<Arc<str>>>,
+    /// When to ask for the effects (again). `None`: they are known.
+    effects_due: Option<Instant>,
 }
 
 impl Light<'_> {
-    /// The effects of this build. Without them the light still works.
+    /// The effects of this build. Without them the light still works, and
+    /// they are asked for again later, not at each reading.
     async fn learn_effects(&mut self, ctx: &DriverCtx) {
         match ask(&self.host, self.wled.config.port, "/json/eff", None).await {
             Ok(list) => {
                 self.effects = model::effects(&list);
+                self.effects_due = None;
                 ctx.clear_warning();
             }
-            Err(e) => ctx.warn(moli_i18n::tr!(
-                "pilotes.wled.effets_illisibles",
-                error = format!("{e:#}")
-            )),
+            Err(e) => {
+                self.effects_due = Some(Instant::now() + self.wled.retry);
+                ctx.warn(moli_i18n::tr!(
+                    "pilotes.wled.effets_illisibles",
+                    error = format!("{e:#}")
+                ));
+            }
         }
     }
 
@@ -319,10 +326,11 @@ impl Light<'_> {
             !info.same_device(&self.info) || self.info.rssi.is_none() && info.rssi.is_some();
         self.info = info;
         self.state = state;
-        if renewed || self.effects.is_empty() {
+        let ask = renewed || self.effects_due.is_some_and(|due| due <= Instant::now());
+        if ask {
             self.learn_effects(ctx).await;
         }
-        if changed || renewed {
+        if changed || ask {
             self.declare(ctx);
         }
         self.publish(ctx);
@@ -369,6 +377,7 @@ async fn run(wled: &Wled, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         info,
         state,
         effects: Vec::new(),
+        effects_due: None,
     };
     light.learn_effects(ctx).await;
     light.declare(ctx);
