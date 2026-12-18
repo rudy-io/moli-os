@@ -540,6 +540,7 @@ fn integration_routes(humans: &Arc<session::Sessions>, options: &Options) -> Rou
         .route(
             "/api/integrations/tesla/{instance}/sign-out",
             upload(post(tesla_setup::sign_out), 1024, humans),
+        )
         .route("/api/integrations/matter/nodes", get(matter_admin::nodes))
         .route(
             "/api/integrations/matter/nodes/{node_id}/fabrics",

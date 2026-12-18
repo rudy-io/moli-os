@@ -701,6 +701,7 @@ impl Matter {
             Arc::new(live::AdminService::new(administrations));
         ctx.provide_matter_admin(&admin);
         let mut pairings = JoinSet::new();
+        let mut admin_jobs = JoinSet::new();
         let (tx, mut rx) = mpsc::channel(128);
         let mut workers = JoinSet::new();
         let mut watched = BTreeSet::new();
@@ -728,15 +729,35 @@ impl Matter {
                     pairings.spawn(live::pair(controller.clone(), job));
                 },
                 Some(request) = admin_requests.recv() => {
-                    live::administer(
-                        &controller,
-                        &mut devices,
-                        &mut watchers,
-                        &mut watched,
-                        ctx,
-                        request,
-                    ).await;
+                    match request {
+                        live::AdminRequest::Forget { node_id, reply } => {
+                            live::forget(
+                                &controller,
+                                &mut devices,
+                                &mut watchers,
+                                &mut watched,
+                                ctx,
+                                node_id,
+                                reply,
+                            ).await;
+                        }
+                        request => {
+                            let mut status = BTreeMap::<u64, (Option<String>, bool)>::new();
+                            for (node_id, _, meta) in devices.values() {
+                                let entry = status.entry(*node_id).or_insert((None, false));
+                                if entry.0.is_none() {
+                                    entry.0.clone_from(&meta.label);
+                                }
+                                entry.1 |= meta.online();
+                            }
+                            let controller = controller.clone();
+                            admin_jobs.spawn(async move {
+                                live::administer_network(&controller, request, status).await;
+                            });
+                        }
+                    }
                 },
+                Some(_) = admin_jobs.join_next(), if !admin_jobs.is_empty() => {},
                 Some(paired) = pairings.join_next(), if !pairings.is_empty() => {
                     if let Ok(Some(node)) = paired
                         && watched.len() < MAX_NODES

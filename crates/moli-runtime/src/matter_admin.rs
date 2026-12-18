@@ -4,9 +4,9 @@
 //!
 //! - **Forget locally**: drop the controller's own record of the device. The
 //!   device is not contacted and keeps Moli's fabric: it can be paired again.
-//! - **Remove a fabric on the device**: delete one *stale* Moli fabric from the
-//!   device's own fabric table. The controller's active fabric and any other
-//!   administrator's fabric are refused, before and by the controller library.
+//! - **Remove a fabric on the device**: delete one stale fabric marked with
+//!   Matter's shared Moli/test vendor ID. The active fabric and other vendor
+//!   IDs are refused; the interface warns that the marker is not unique.
 //!
 //! A driver able to do this registers a [`MatterAdmin`] with
 //! [`crate::DriverCtx::provide_matter_admin`]. Calls are explicit and never
@@ -74,8 +74,9 @@ pub struct MatterFabric {
     pub label: String,
     /// Whether this is the fabric the controller is talking over.
     pub active: bool,
-    /// Whether Moli created this fabric.
-    pub ours: bool,
+    /// The fabric's vendor ID matches the shared Moli/Matter-test ID. This is
+    /// only a candidate label, not proof which controller created the fabric.
+    pub moli_test_vendor: bool,
     /// Whether the interface may offer to remove it, and why not.
     pub removal: FabricRemoval,
 }
@@ -133,8 +134,9 @@ pub trait MatterAdmin: std::fmt::Debug + Send + Sync + 'static {
 
     /// Remove `fabric_index` from the device.
     ///
-    /// The implementation re-reads the table first: only a stale Moli fabric
-    /// is allowed; the active fabric and third-party fabrics are refused.
+    /// The implementation re-reads the table first: only a stale fabric with
+    /// the shared Moli/test vendor ID is allowed; the active fabric and other
+    /// vendor IDs are refused. The UI warns this ID is not unique.
     fn remove_fabric(
         &self,
         node_id: u64,

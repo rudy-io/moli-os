@@ -56,10 +56,10 @@ export async function listFabrics(nodeId, signal, fetcher) {
 }
 
 /** Forget the device here only. Nothing is sent to the device. */
-export async function forgetNode(nodeId, signal, fetcher) {
+export async function forgetNode(nodeId, pin, signal, fetcher) {
   return call(`${BASE}/${encodeURIComponent(nodeId)}/forget`, {
     method: 'POST',
-    body: { confirm: true },
+    body: { confirm: true, pin },
     signal,
   }, fetcher);
 }

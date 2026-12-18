@@ -3,11 +3,12 @@
 //! Two clearly different gestures, both reserved to the owner of the house and
 //! both explicit:
 //!
-//! - **Forget locally** (`…/forget`): drops Moli's own record of the device.
-//!   Nothing is sent to the device; it can be paired again.
+//! - **Forget locally** (`…/forget`): drops this installation's record of the
+//!   device. Nothing is sent to the device; a fresh house code is required.
 //! - **Remove a fabric on the device** (`…/fabrics/{index}/remove`): asks the
-//!   device to delete one *stale* Moli fabric. The active fabric and any other
-//!   administrator's fabric are refused. A fresh house code is required, and
+//!   device to delete one stale fabric marked with Matter's shared Moli/test
+//!   vendor ID. The active fabric and other vendor IDs are refused. The UI
+//!   warns that the marker is not unique. A fresh house code is required, and
 //!   an uncertain answer is reported as such: never retried automatically.
 //!
 //! Both are refused to scripts, agents and ordinary commands: the caller must
@@ -51,7 +52,7 @@ struct FabricView {
     vendor_id: u16,
     label: String,
     active: bool,
-    ours: bool,
+    moli_test_vendor: bool,
     /// `allowed`, `active`, `third_party` or `unknown`.
     removal: &'static str,
 }
@@ -170,7 +171,7 @@ pub(crate) async fn fabrics(
                     vendor_id: fabric.vendor_id,
                     label: fabric.label,
                     active: fabric.active,
-                    ours: fabric.ours,
+                    moli_test_vendor: fabric.moli_test_vendor,
                     removal: fabric.removal.code(),
                 })
                 .collect(),
@@ -180,11 +181,14 @@ pub(crate) async fn fabrics(
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ForgetRequest {
     /// The person confirms this exact device.
     confirm: bool,
+    /// A fresh house code, required for every destructive gesture.
+    #[serde(default)]
+    pin: Option<String>,
 }
 
 /// « Forget this device, here only. »
@@ -203,6 +207,17 @@ pub(crate) async fn forget(
     if !request.confirm {
         return error(StatusCode::UNPROCESSABLE_ENTITY, "confirmation_required");
     }
+    let Some(pin) = request.pin.as_deref() else {
+        return error(StatusCode::FORBIDDEN, "pin_required");
+    };
+    if let Err(failure) = humans.verify(pin, &caller) {
+        let (status, code) = match failure {
+            LoginError::Wrong => (StatusCode::UNAUTHORIZED, "invalid_pin"),
+            LoginError::Locked => (StatusCode::TOO_MANY_REQUESTS, "pin_rate_limited"),
+            LoginError::Disabled => (StatusCode::FORBIDDEN, "pin_disabled"),
+        };
+        return error(status, code);
+    }
     let Some(node_id) = number(&node_id) else {
         return error(StatusCode::BAD_REQUEST, "invalid_node");
     };
@@ -210,12 +225,30 @@ pub(crate) async fn forget(
         return error(StatusCode::SERVICE_UNAVAILABLE, "no_matter");
     };
     match admin.forget(node_id).await {
-        Ok(forgotten) => Json(Forgotten { forgotten }).into_response(),
-        Err(error) => admin_error(error),
+        Ok(forgotten) => {
+            hub.record_matter_admin(
+                node_id,
+                moli_core::MatterAdminOperation::ForgotLocally,
+                None,
+                Some(caller.describe()),
+                moli_core::Outcome::Ok,
+            );
+            Json(Forgotten { forgotten }).into_response()
+        }
+        Err(failure) => {
+            hub.record_matter_admin(
+                node_id,
+                moli_core::MatterAdminOperation::ForgotLocally,
+                None,
+                Some(caller.describe()),
+                moli_core::Outcome::Err(failure.code().into()),
+            );
+            admin_error(failure)
+        }
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveRequest {
     confirm: bool,
@@ -261,7 +294,25 @@ pub(crate) async fn remove_fabric(
         return error(StatusCode::SERVICE_UNAVAILABLE, "no_matter");
     };
     match admin.remove_fabric(node_id, fabric_index).await {
-        Ok(()) => Json(Removed { removed: true }).into_response(),
-        Err(error) => admin_error(error),
+        Ok(()) => {
+            hub.record_matter_admin(
+                node_id,
+                moli_core::MatterAdminOperation::RemovedFabric,
+                Some(fabric_index),
+                Some(caller.describe()),
+                moli_core::Outcome::Ok,
+            );
+            Json(Removed { removed: true }).into_response()
+        }
+        Err(failure) => {
+            hub.record_matter_admin(
+                node_id,
+                moli_core::MatterAdminOperation::RemovedFabric,
+                Some(fabric_index),
+                Some(caller.describe()),
+                moli_core::Outcome::Err(failure.code().into()),
+            );
+            admin_error(failure)
+        }
     }
 }

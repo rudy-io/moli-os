@@ -7,9 +7,8 @@
   import { gatewayApproval } from '../lib/gateway-approval.js';
   import Icon from '../ui/Icon.svelte';
 
-  // Two gestures, never one. « Forget here » touches only Moli's own record;
-  // « Remove on the device » deletes one stale Moli fabric after a fresh house
-  // code. The active fabric and other apps' fabrics are never offered.
+  // Both destructive gestures require the fresh house code. Fabric ownership
+  // is matched against this controller's fabric IDs, not the shared test VID.
   let nodes = $state(null);
   let loadError = $state(null);
   let expanded = $state(null);
@@ -40,7 +39,9 @@
 
   const approval = gatewayApproval({
     home,
-    label: (intent) => t('ajout.matter.gestion.remove_pin_label', { device: deviceName(intent.node) }),
+    label: (intent) => t(intent.kind === 'forget'
+      ? 'ajout.matter.gestion.forget_pin_label'
+      : 'ajout.matter.gestion.remove_pin_label', { device: deviceName(intent.node) }),
     reason: () => 'configuration',
     freshPin: () => true,
     waiting: (value) => { awaitingPin = value; },
@@ -121,24 +122,8 @@
     focus();
   }
 
-  async function confirmForget() {
-    if (!action || action.kind !== 'forget' || busy) return;
-    const node = action.node;
-    pending = 'forget';
-    failure = null;
-    const result = await forgetNode(node.node_id);
-    pending = null;
-    if (!alive) return;
-    if (!result.ok) { failure = { error: result.error }; return; }
-    success = { kind: 'forget', device: deviceName(node) };
-    action = null;
-    nodes = (nodes ?? []).filter((item) => item.node_id !== node.node_id);
-    if (expanded === node.node_id) { expanded = null; fabrics = null; }
-    focus();
-  }
-
-  function askRemove() {
-    if (!action || action.kind !== 'remove' || busy) return;
+  function askAction() {
+    if (!action || busy) return;
     failure = null;
     const intent = { ...action, revision };
     action = intent;
@@ -148,26 +133,32 @@
   async function perform(intent, _authenticated, pin) {
     if (!alive || intent.revision !== revision) return;
     if (!hub.connected) { failure = { error: 'connection' }; return; }
-    pending = 'remove';
+    pending = intent.kind;
     failure = null;
     success = null;
-    const result = await removeFabric(intent.node.node_id, intent.fabric.fabric_index, pin);
+    const result = intent.kind === 'forget'
+      ? await forgetNode(intent.node.node_id, pin)
+      : await removeFabric(intent.node.node_id, intent.fabric.fabric_index, pin);
     pending = null;
     if (!alive) return;
     if (!result.ok) {
       failure = { error: result.error };
-      // Never repeat a destructive request whose answer is uncertain: read
-      // the device's table again and let the person decide.
-      if (result.error === 'outcome_uncertain') await reloadFabrics(intent.node, true);
+      if (result.error === 'outcome_uncertain' && intent.kind === 'remove') {
+        await reloadFabrics(intent.node, true);
+      }
       return;
     }
-    success = {
-      kind: 'remove',
-      index: intent.fabric.fabric_index,
-      device: deviceName(intent.node),
-    };
-    action = null;
-    await reloadFabrics(intent.node, true);
+    if (intent.kind === 'forget') {
+      success = { kind: 'forget', device: deviceName(intent.node) };
+      action = null;
+      nodes = (nodes ?? []).filter((item) => item.node_id !== intent.node.node_id);
+      if (expanded === intent.node.node_id) { expanded = null; fabrics = null; }
+      focus();
+    } else {
+      success = { kind: 'remove', index: intent.fabric.fabric_index, device: deviceName(intent.node) };
+      action = null;
+      await reloadFabrics(intent.node, true);
+    }
   }
 
   onDestroy(() => {
@@ -271,7 +262,7 @@
       <h2 id="matter-forget-heading" tabindex="-1" bind:this={heading}>{t('ajout.matter.gestion.forget_titre', { device: deviceName(action.node) })}</h2>
       <p>{t('ajout.matter.gestion.forget_aide')}</p>
       <div class="row">
-        <button type="button" class="danger" disabled={busy} onclick={confirmForget}>{t('ajout.matter.gestion.forget_confirmer')}</button>
+        <button type="button" class="danger" disabled={busy} onclick={askAction}>{t('ajout.matter.gestion.forget_confirmer')}</button>
         <button type="button" class="quiet" disabled={busy} onclick={cancel}>{t('commun.annuler')}</button>
       </div>
     </section>
@@ -283,7 +274,7 @@
       <p>{t('ajout.matter.gestion.remove_aide')}</p>
       <p class="effect">{t('ajout.matter.gestion.remove_effet')}</p>
       <div class="row">
-        <button type="button" class="danger" disabled={busy} onclick={askRemove}>{t('ajout.matter.gestion.remove_confirmer')}</button>
+        <button type="button" class="danger" disabled={busy} onclick={askAction}>{t('ajout.matter.gestion.remove_confirmer')}</button>
         <button type="button" class="quiet" disabled={busy} onclick={cancel}>{t('commun.annuler')}</button>
       </div>
     </section>

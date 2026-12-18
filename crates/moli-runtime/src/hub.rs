@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use moli_core::{
     Action, ApprovalRequest, Decision, Device, DeviceId, DriverStatus, Event, InstanceId,
-    JournalEntry, Kind, Label, Origin, Outcome, PointId, PointSpec, Sample, Semantic, Value,
-    ValueError, now_ms, validate,
+    JournalEntry, Kind, Label, MatterAdminOperation, Origin, Outcome, PointId, PointSpec, Sample,
+    Semantic, Value, ValueError, now_ms, validate,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -1876,6 +1876,29 @@ impl Hub {
                 driver_kind: driver_kind.to_owned(),
                 enabled,
                 read_only,
+            },
+            outcome,
+            Instant::now(),
+        );
+    }
+
+    /// Journals a Matter administration gesture without retaining any code,
+    /// pairing data, or fabric key.
+    pub fn record_matter_admin(
+        &self,
+        node_id: u64,
+        operation: MatterAdminOperation,
+        fabric_index: Option<u8>,
+        actor: Option<String>,
+        outcome: Outcome,
+    ) {
+        self.record(
+            Origin::Ui,
+            actor,
+            Action::MatterAdmin {
+                node_id: node_id.to_string(),
+                operation,
+                fabric_index,
             },
             outcome,
             Instant::now(),

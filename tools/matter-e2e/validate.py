@@ -19,7 +19,7 @@ def api(path, body=None, origin="cli", status=200, cookie=None):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request('http://127.0.0.1:8790/api/' + path, data=data,
         headers={'Content-Type':'application/json', 'X-Moli-Origin':origin, **({'Cookie':cookie} if cookie else {})})
-    with urllib.request.urlopen(req, timeout=15) as r:
+    with urllib.request.urlopen(req, timeout=30) as r:
         assert r.status == status, (r.status, status)
         return json.load(r)
 
@@ -241,7 +241,7 @@ def pair(cookie):
     return wait(device, 'paired device comes back', 120)
 
 def administer():
-    """Remote removal of a stale Moli fabric, local forget, then a real re-pair."""
+    """Remote removal of a stored fabric, local forget, then a real re-pair."""
     cookie = login()
     wait(lambda: admin_ready(cookie), 'Matter admin ready', 60)
     base = 'integrations/matter/nodes'
@@ -255,7 +255,7 @@ def administer():
     fabrics = api(path, origin='ui', cookie=cookie)['fabrics']
     active = [f for f in fabrics if f['active']]
     stale = [f for f in fabrics if f['removal'] == 'allowed']
-    # A former Moli left its fabric behind: both carry Moli's vendor id.
+    # A former controller fabric is still held by this installation.
     assert len(active) == 1, fabrics
     assert len(stale) == 1, fabrics
     assert stale[0]['fabric_index'] != active[0]['fabric_index'], fabrics
@@ -266,7 +266,7 @@ def administer():
         refused(remove, {'confirm':True,'pin':os.environ['MOLI_UI_PIN']}, 403, origin=origin, cookie=cookie)
     assert refused(remove, {'confirm':True,'pin':'000000'}, 401, cookie=cookie)['error'] == 'invalid_pin'
     assert refused(remove, {'confirm':True,'pin':os.environ['MOLI_UI_PIN']}, 409, cookie=cookie)['error'] == 'active_fabric'
-    # The one gesture allowed: remove the stale Moli fabric on the device itself.
+    # The one gesture allowed: remove the stale fabric on the device itself.
     target = f'{path}/{stale[0]["fabric_index"]}/remove'
     assert api(target, {'confirm':True,'pin':os.environ['MOLI_UI_PIN']},
                origin='ui', cookie=cookie)['removed'] is True
@@ -276,7 +276,9 @@ def administer():
     # Local forget sends nothing; the device keeps Moli's active fabric.
     forget = f'{base}/{node_id}/forget'
     assert refused(forget, {'confirm':False}, 422, cookie=cookie)['error'] == 'confirmation_required'
-    assert api(forget, {'confirm':True}, origin='ui', cookie=cookie)['forgotten'] is True
+    assert refused(forget, {'confirm':True}, 403, cookie=cookie)['error'] == 'pin_required'
+    assert api(forget, {'confirm':True,'pin':os.environ['MOLI_UI_PIN']},
+               origin='ui', cookie=cookie)['forgotten'] is True
     wait(lambda: not api(base, origin='ui', cookie=cookie)['nodes'], 'local forget drops the node', 15)
     wait(lambda: device() is None, 'forgotten device leaves the house', 15)
     # The independent accessory really factory-resets, then Moli pairs it again.

@@ -41,6 +41,11 @@
     if (a.kind === 'driver_configured') {
       return {target:a.instance,detail:t(!a.enabled ? 'systeme.journal.pilote_pause' : a.read_only ? 'systeme.journal.pilote_reconfigure_lecture_seule' : 'systeme.journal.pilote_reconfigure', {kind:a.driver_kind})};
     }
+    if (a.kind === 'matter_admin') {
+      const operation = t(`systeme.journal.matter.${a.operation}`);
+      const suffix = a.fabric_index == null ? '' : ` · ${t('ajout.matter.gestion.fabric_index', { index: a.fabric_index })}`;
+      return { target: t('systeme.journal.matter.node', { node: a.node_id }), detail: `${operation}${suffix}` };
+    }
 
     if (a.kind === 'visibility') {
       const d = hub.devices[a.device];

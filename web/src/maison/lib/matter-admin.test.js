@@ -26,13 +26,13 @@ test('a malformed node list is never shown as empty', async () => {
   assert.deepEqual(await listNodes(undefined, fetcher), { ok: false, error: 'server' });
 });
 
-test('forgetting is a local gesture: one POST, the explicit confirmation, no pin', async () => {
+test('forgetting is a local gesture confirmed with a fresh house code', async () => {
   const { calls, fetcher } = recorder(json({ forgotten: true }));
-  const result = await forgetNode('18446744073709551615', undefined, fetcher);
+  const result = await forgetNode('18446744073709551615', '112233', undefined, fetcher);
   assert.deepEqual(result, { ok: true, data: { forgotten: true } });
   assert.equal(calls[0].url, '/api/integrations/matter/nodes/18446744073709551615/forget');
   assert.equal(calls[0].method, 'POST');
-  assert.deepEqual(JSON.parse(calls[0].body), { confirm: true });
+  assert.deepEqual(JSON.parse(calls[0].body), { confirm: true, pin: '112233' });
   assert.equal(calls[0].headers['x-moli-origin'], 'ui');
 });
 

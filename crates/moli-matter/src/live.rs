@@ -161,11 +161,10 @@ impl Pairing for Service {
 /// as the Matter spec numbers them.
 const OPERATIONAL_CREDENTIALS_CLUSTER: u32 = 0x003E;
 const ATTR_CURRENT_FABRIC_INDEX: u32 = 0x0005;
-
-/// The vendor id our controller's own fabric carries (the builder default,
-/// `DEFAULT_ADMIN_VENDOR_ID`). A device's fabric entry with this vendor id was
-/// created by Moli; any other belongs to another administrator.
-const MOLI_ADMIN_VENDOR_ID: u16 = matter_controller::builder::DEFAULT_ADMIN_VENDOR_ID;
+/// Matter's shared test vendor ID, also used by Moli. It identifies a
+/// candidate only: the UI must warn that other Moli/test controllers share it.
+const MOLI_TEST_VENDOR_ID: u16 = matter_controller::builder::DEFAULT_ADMIN_VENDOR_ID;
+const ADMIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// One administration request, handed to the driver loop (the controller and
 /// the live device map live there).
@@ -248,76 +247,91 @@ impl MatterAdmin for AdminService {
     }
 }
 
-/// Serves one administration request in the driver loop. The loop owns the
-/// controller and the device map, so a forgotten node is dropped here too.
-pub(crate) async fn administer(
+/// Serves the local forget operation in the driver loop. It touches the live
+/// device map and watcher handles, but never performs network I/O.
+pub(crate) async fn forget(
     controller: &MatterController,
     devices: &mut BTreeMap<moli_core::DeviceId, (u64, u16, crate::Endpoint)>,
     watchers: &mut BTreeMap<u64, tokio::task::AbortHandle>,
     watched: &mut std::collections::BTreeSet<u64>,
     ctx: &moli_runtime::DriverCtx,
+    node_id: u64,
+    reply: oneshot::Sender<Result<bool, AdminError>>,
+) {
+    let known = controller
+        .nodes()
+        .await
+        .map_err(|_| AdminError::Unavailable);
+    let result = match known {
+        Ok(nodes) if nodes.iter().any(|node| node.node_id == node_id) => {
+            match controller.forget_node(node_id).await {
+                Ok(forgotten) => {
+                    if forgotten {
+                        if let Some(handle) = watchers.remove(&node_id) {
+                            handle.abort();
+                        }
+                        watched.remove(&node_id);
+                        let gone: Vec<_> = devices
+                            .iter()
+                            .filter(|(_, (node, _, _))| *node == node_id)
+                            .map(|(id, _)| id.clone())
+                            .collect();
+                        for id in gone {
+                            devices.remove(&id);
+                            ctx.remove_device(&id);
+                        }
+                    }
+                    Ok(forgotten)
+                }
+                Err(_) => Err(AdminError::Unavailable),
+            }
+        }
+        Ok(_) => Err(AdminError::UnknownNode),
+        Err(error) => Err(error),
+    };
+    let _ = reply.send(result);
+}
+
+/// Serves admin reads/removals away from the driver loop. A sleeping or
+/// unreachable Matter device must not pause commands, subscriptions, pairing,
+/// or shutdown. Remove timeout is uncertain because the device may have acted.
+pub(crate) async fn administer_network(
+    controller: &MatterController,
     request: AdminRequest,
+    device_status: std::collections::BTreeMap<u64, (Option<String>, bool)>,
 ) {
     match request {
         AdminRequest::Nodes { reply } => {
-            let nodes = controller
-                .nodes()
+            let result = tokio::time::timeout(ADMIN_TIMEOUT, controller.nodes())
                 .await
+                .map_err(|_| AdminError::Unavailable)
+                .and_then(|result| result.map_err(|_| AdminError::Unavailable))
                 .map(|nodes| {
                     nodes
                         .into_iter()
-                        .map(|node| MatterNode {
-                            node_id: node.node_id,
-                            label: label_of(devices, node.node_id).or(node.label.clone()),
-                            fabric_id: node.fabric_id,
-                            vendor_id: node.vendor_id,
-                            product_id: node.product_id,
-                            online: devices
-                                .values()
-                                .any(|(id, _, meta)| *id == node.node_id && meta.online()),
+                        .map(|node| {
+                            let (label, online) = device_status
+                                .get(&node.node_id)
+                                .cloned()
+                                .unwrap_or((None, false));
+                            MatterNode {
+                                node_id: node.node_id,
+                                label: label.or(node.label.clone()),
+                                fabric_id: node.fabric_id,
+                                vendor_id: node.vendor_id,
+                                product_id: node.product_id,
+                                online,
+                            }
                         })
                         .collect()
-                })
-                .map_err(|_| AdminError::Unavailable);
-            let _ = reply.send(nodes);
+                });
+            let _ = reply.send(result);
         }
         AdminRequest::Fabrics { node_id, reply } => {
-            let _ = reply.send(fabrics_for(controller, node_id).await);
-        }
-        AdminRequest::Forget { node_id, reply } => {
-            let known = controller
-                .nodes()
+            let result = tokio::time::timeout(ADMIN_TIMEOUT, fabrics_for(controller, node_id))
                 .await
-                .map_err(|_| AdminError::Unavailable);
-            let result = match known {
-                Ok(nodes) if nodes.iter().any(|node| node.node_id == node_id) => {
-                    match controller.forget_node(node_id).await {
-                        Ok(forgotten) => {
-                            if forgotten {
-                                // Stop the watcher that would otherwise keep
-                                // retrying a node the controller no longer knows.
-                                if let Some(handle) = watchers.remove(&node_id) {
-                                    handle.abort();
-                                }
-                                watched.remove(&node_id);
-                                let gone: Vec<_> = devices
-                                    .iter()
-                                    .filter(|(_, (node, _, _))| *node == node_id)
-                                    .map(|(id, _)| id.clone())
-                                    .collect();
-                                for id in gone {
-                                    devices.remove(&id);
-                                    ctx.remove_device(&id);
-                                }
-                            }
-                            Ok(forgotten)
-                        }
-                        Err(_) => Err(AdminError::Unavailable),
-                    }
-                }
-                Ok(_) => Err(AdminError::UnknownNode),
-                Err(error) => Err(error),
-            };
+                .map_err(|_| AdminError::Unreachable)
+                .and_then(std::convert::identity);
             let _ = reply.send(result);
         }
         AdminRequest::RemoveFabric {
@@ -325,19 +339,21 @@ pub(crate) async fn administer(
             fabric_index,
             reply,
         } => {
-            let _ = reply.send(remove_device_fabric(controller, node_id, fabric_index).await);
+            let result = match tokio::time::timeout(
+                ADMIN_TIMEOUT,
+                remove_device_fabric(controller, node_id, fabric_index),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => Err(AdminError::Uncertain),
+            };
+            let _ = reply.send(result);
+        }
+        AdminRequest::Forget { reply, .. } => {
+            let _ = reply.send(Err(AdminError::Unavailable));
         }
     }
-}
-
-fn label_of(
-    devices: &BTreeMap<moli_core::DeviceId, (u64, u16, crate::Endpoint)>,
-    node_id: u64,
-) -> Option<String> {
-    devices
-        .values()
-        .find(|(node, _, _)| *node == node_id)
-        .and_then(|(_, _, meta)| meta.label.clone())
 }
 
 /// The device's own fabric table, with each entry classified for the
@@ -364,7 +380,7 @@ async fn fabrics_for(
         .into_iter()
         .map(|fabric| {
             let active = current == Some(fabric.fabric_index);
-            let ours = fabric.vendor_id == MOLI_ADMIN_VENDOR_ID;
+            let moli_test_vendor = fabric.vendor_id == MOLI_TEST_VENDOR_ID;
             MatterFabric {
                 fabric_index: fabric.fabric_index,
                 fabric_id: fabric.fabric_id,
@@ -372,22 +388,23 @@ async fn fabrics_for(
                 vendor_id: fabric.vendor_id,
                 label: fabric.label,
                 active,
-                ours,
-                removal: removal_for(fabric.vendor_id, fabric.fabric_index, current),
+                moli_test_vendor,
+                removal: removal_for(moli_test_vendor, fabric.fabric_index, current),
             }
         })
         .collect())
 }
 
-/// The one rule that decides whether the interface may offer a removal:
-/// a readable active index, not that index, and Moli's own vendor id.
-fn removal_for(vendor_id: u16, fabric_index: u8, current: Option<u8>) -> FabricRemoval {
+/// A removal candidate requires a readable active index, a non-active entry,
+/// and the shared Moli/Matter-test vendor ID. The UI warns that this ID is not
+/// unique to this installation before the person confirms the irreversible act.
+fn removal_for(moli_test_vendor: bool, fabric_index: u8, current: Option<u8>) -> FabricRemoval {
     let Some(current) = current else {
         return FabricRemoval::Unknown;
     };
     if current == fabric_index {
         FabricRemoval::Active
-    } else if vendor_id == MOLI_ADMIN_VENDOR_ID {
+    } else if moli_test_vendor {
         FabricRemoval::Allowed
     } else {
         FabricRemoval::ThirdParty
@@ -667,23 +684,14 @@ mod tests {
     }
 
     #[test]
-    fn only_a_stale_moli_fabric_is_removable() {
-        // The active index is ours, whatever its vendor: never removed.
-        assert_eq!(
-            removal_for(MOLI_ADMIN_VENDOR_ID, 2, Some(2)),
-            FabricRemoval::Active
-        );
-        // Another administrator's fabric: never removed.
-        assert_eq!(removal_for(0x1234, 3, Some(2)), FabricRemoval::ThirdParty);
-        // A stale fabric of ours: the one gesture allowed.
-        assert_eq!(
-            removal_for(MOLI_ADMIN_VENDOR_ID, 3, Some(2)),
-            FabricRemoval::Allowed
-        );
+    fn only_a_stale_moli_or_test_vendor_fabric_is_a_candidate() {
+        // The active index is never removed.
+        assert_eq!(removal_for(true, 2, Some(2)), FabricRemoval::Active);
+        // Other vendor IDs are never candidates.
+        assert_eq!(removal_for(false, 3, Some(2)), FabricRemoval::ThirdParty);
+        // A stale Moli/test-vendor fabric is a candidate, subject to the UI warning.
+        assert_eq!(removal_for(true, 3, Some(2)), FabricRemoval::Allowed);
         // The device did not say which fabric is active: fail closed.
-        assert_eq!(
-            removal_for(MOLI_ADMIN_VENDOR_ID, 3, None),
-            FabricRemoval::Unknown
-        );
+        assert_eq!(removal_for(true, 3, None), FabricRemoval::Unknown);
     }
 }

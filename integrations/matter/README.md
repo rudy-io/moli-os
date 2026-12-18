@@ -93,16 +93,19 @@ before a sleepy device wakes. Remove the options once the device is paired.
 From the interface: **System → Add a device → A Matter device? → Manage Matter devices**. Two
 gestures, deliberately distinct:
 
-- **Forget here** (`POST /api/integrations/matter/nodes/{node}/forget`) drops Moli's own record of
-  the device and stops watching it. **Nothing is sent to the device**: it keeps Moli's fabric and
+- **Forget here** (`POST /api/integrations/matter/nodes/{node}/forget`) asks for the fresh house
+  code, then drops this installation's record of the device and stops watching it. **Nothing is sent
+  to the device**: it keeps the fabric and
   its other administrators. Values and room stay in the house's files; the device stops being
   driven. Re-pairing by code works only if the device is in commissioning mode: a device that still
   holds Moli's fabric must first be factory-reset by its manufacturer gesture.
 - **Remove on the device** (`POST /api/integrations/matter/nodes/{node}/fabrics/{index}/remove`)
   sends `RemoveFabric` to the device. It is reserved to the owner, needs a fresh house code, and
-  names the exact device, fabric and effect before confirming. Moli only offers a **stale fabric of
-  its own** (the device's entry whose administrator vendor id is Moli's): the fabric this controller
-  is using right now is never offered, and another application's fabric is never offered. The
+  names the exact device, fabric and effect before confirming. Moli only offers a **stale fabric held
+  marked with Matter's shared Moli/test vendor ID (`0xFFF1`): the fabric this controller is using
+  right now is never offered, and other vendor IDs are never offered. That ID is also used by
+  Matter test tools and is not unique to this installation; the confirmation warns the owner to
+  inspect the fabric label before proceeding. The
   controller library re-checks the active fabric (`WouldRemoveSelf`) and fails closed when the
   device cannot report `CurrentFabricIndex`; there is no force override. After a confirmed removal
   the fabric table is read again.
