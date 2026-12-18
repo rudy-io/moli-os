@@ -32,6 +32,7 @@ jobs:
       # No shared dependency cache or install scripts for contributed lockfiles.
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
+      - run: npm test
       - run: node scripts/ci-smoke.cjs
       - run: npx --no-install expo export --platform android --output-dir dist/android
       - run: npx --no-install expo export --platform ios --output-dir dist/ios

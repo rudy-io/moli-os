@@ -31,7 +31,8 @@ Ce qui marche aujourd'hui :
   maison, voix, **téléphone** et Telegram ;
 - l'**appli mobile « Moli »** (iOS, TestFlight) : le dashboard dans l'appli, et le téléphone
   devient un capteur de la maison (à la maison ou non, batterie, Wi-Fi, position) et reçoit
-  les notifications.
+  les notifications ; elle peut retenir deux adresses, celle qui marche partout et celle du
+  Wi-Fi de la maison, utilisée sur ce Wi-Fi seulement (`mobile/src/address.ts`).
 
 Sur le réseau local, Moli OS répond sur `http://<hôte>:8790`. Depuis l'extérieur, il peut
 passer par un tunnel Cloudflare protégé par Cloudflare Access (par exemple
