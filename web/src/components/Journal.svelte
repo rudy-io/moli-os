@@ -43,7 +43,12 @@
     }
     if (a.kind === 'matter_admin') {
       const operation = t(`systeme.journal.matter.${a.operation}`);
-      const suffix = a.fabric_index == null ? '' : ` · ${t('ajout.matter.gestion.fabric_index', { index: a.fabric_index })}`;
+      const index = a.fabric_index == null ? '' : ` · ${t('ajout.matter.gestion.fabric_index', { index: a.fabric_index })}`;
+      const identity = a.fabric_id == null ? '' : ` · ${t('systeme.journal.matter.fabric_identity', {
+        fabric: a.fabric_id,
+        vendor: Number(a.vendor_id).toString(16).padStart(4, '0').toUpperCase(),
+      })}`;
+      const suffix = `${index}${identity}`;
       return { target: t('systeme.journal.matter.node', { node: a.node_id }), detail: `${operation}${suffix}` };
     }
 

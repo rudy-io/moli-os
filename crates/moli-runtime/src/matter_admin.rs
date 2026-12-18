@@ -36,11 +36,11 @@ pub struct MatterNode {
 /// Why a fabric may or may not be removed from the device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FabricRemoval {
-    /// A stale fabric created by Moli: removing it is allowed.
+    /// A stale fabric with the shared Moli/test vendor ID: it is a candidate.
     Allowed,
     /// The fabric this controller is using right now: never removed.
     Active,
-    /// Another administrator's fabric: never removed.
+    /// A different vendor ID, so it is never offered for removal.
     ThirdParty,
     /// The device did not say which fabric is active: fail closed.
     Unknown,
@@ -66,6 +66,8 @@ pub struct MatterFabric {
     pub fabric_index: u8,
     /// 64-bit fabric id.
     pub fabric_id: u64,
+    /// Short SHA-256 fingerprint of the fabric's root public key.
+    pub root_key_fingerprint: String,
     /// The device's node id on that fabric.
     pub node_id: u64,
     /// Vendor id of the administrator that created the fabric.
@@ -81,6 +83,15 @@ pub struct MatterFabric {
     pub removal: FabricRemoval,
 }
 
+/// Safe public identifiers recorded when a fabric is removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RemovedFabric {
+    /// The 64-bit Matter fabric ID, excluding its key material.
+    pub fabric_id: u64,
+    /// Vendor ID advertised by the fabric administrator.
+    pub vendor_id: u16,
+}
+
 /// Why an administration call could not do what was asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdminError {
@@ -94,7 +105,7 @@ pub enum AdminError {
     Unreachable,
     /// The target is the controller's active fabric.
     ActiveFabric,
-    /// The target belongs to another administrator.
+    /// The target's vendor ID is not the shared Moli/test marker.
     ThirdParty,
     /// The device rejected the request and nothing changed.
     Rejected,
@@ -141,7 +152,7 @@ pub trait MatterAdmin: std::fmt::Debug + Send + Sync + 'static {
         &self,
         node_id: u64,
         fabric_index: u8,
-    ) -> BoxFuture<'_, Result<(), AdminError>>;
+    ) -> BoxFuture<'_, Result<RemovedFabric, AdminError>>;
 }
 
 #[cfg(test)]

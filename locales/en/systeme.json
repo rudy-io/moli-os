@@ -66,6 +66,7 @@
   "systeme.journal.matter.node": "Matter device · node {node}",
   "systeme.journal.matter.forgot_locally": "forgotten from this installation",
   "systeme.journal.matter.removed_fabric": "fabric removed from device",
+  "systeme.journal.matter.fabric_identity": "fabric {fabric}, vendor 0x{vendor}",
   "systeme.journal.changement.created": "created",
   "systeme.journal.changement.updated": "changed",
   "systeme.journal.changement.approved": "approved and turned on",

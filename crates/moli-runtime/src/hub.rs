@@ -19,6 +19,7 @@ use crate::device_cache::{self, CachedDevice};
 use crate::driver::CommandRequest;
 use crate::guard::{GuardPolicy, GuardStatus, Verdict};
 use crate::journal_log::JournalLog;
+use crate::matter_admin::RemovedFabric;
 use crate::secrets::{self, MasterKey, SecretStore};
 use crate::state_cache::{self, States};
 use crate::{Stats, labels};
@@ -1889,6 +1890,7 @@ impl Hub {
         node_id: u64,
         operation: MatterAdminOperation,
         fabric_index: Option<u8>,
+        fabric: Option<RemovedFabric>,
         actor: Option<String>,
         outcome: Outcome,
     ) {
@@ -1899,6 +1901,8 @@ impl Hub {
                 node_id: node_id.to_string(),
                 operation,
                 fabric_index,
+                fabric_id: fabric.map(|fabric| format!("0x{:016X}", fabric.fabric_id)),
+                vendor_id: fabric.map(|fabric| fabric.vendor_id),
             },
             outcome,
             Instant::now(),

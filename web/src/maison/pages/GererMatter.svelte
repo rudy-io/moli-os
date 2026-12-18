@@ -7,8 +7,9 @@
   import { gatewayApproval } from '../lib/gateway-approval.js';
   import Icon from '../ui/Icon.svelte';
 
-  // Both destructive gestures require the fresh house code. Fabric ownership
-  // is matched against this controller's fabric IDs, not the shared test VID.
+  // Both destructive gestures require the fresh house code. Removal eligibility
+  // uses the shared test vendor ID; displayed IDs and key fingerprints help a
+  // person identify the administrator, but do not prove which controller made it.
   let nodes = $state(null);
   let loadError = $state(null);
   let expanded = $state(null);
@@ -235,6 +236,8 @@
                         <div class="fabric-main">
                           <strong>{t('ajout.matter.gestion.fabric_index', { index: fabric.fabric_index })}</strong>
                           <span>{fabric.label || t('ajout.matter.gestion.sans_label')}</span>
+                          <span class="muted">{t('ajout.matter.gestion.fabric_id', { id: fabric.fabric_id })}</span>
+                          <span class="muted">{t('ajout.matter.gestion.root_fingerprint', { fingerprint: fabric.root_key_fingerprint })}</span>
                           <span class="muted">{t('ajout.matter.gestion.fabric_vendor', { vendor: fabric.vendor_id })}</span>
                         </div>
                         <span class="badge {fabric.removal}">{t(`ajout.matter.gestion.etat.${fabric.removal}`)}</span>
@@ -272,6 +275,11 @@
         {t('ajout.matter.gestion.remove_titre', { index: action.fabric.fabric_index, device: deviceName(action.node) })}
       </h2>
       <p>{t('ajout.matter.gestion.remove_aide')}</p>
+      <p class="muted">{t('ajout.matter.gestion.remove_identifiants', {
+        id: action.fabric.fabric_id,
+        fingerprint: action.fabric.root_key_fingerprint,
+        vendor: action.fabric.vendor_id,
+      })}</p>
       <p class="effect">{t('ajout.matter.gestion.remove_effet')}</p>
       <div class="row">
         <button type="button" class="danger" disabled={busy} onclick={askAction}>{t('ajout.matter.gestion.remove_confirmer')}</button>

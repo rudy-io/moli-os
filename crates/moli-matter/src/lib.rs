@@ -796,6 +796,9 @@ impl Matter {
                 },
                 Some(update) = rx.recv() => match update {
                     Update::Discovered(node,endpoints) => {
+                        // Forget can race with a discovery already queued by
+                        // the watcher. Once removed from `watched`, ignore it.
+                        if !watched.contains(&node) { continue; }
                         for id in rediscover(node, endpoints, &mut devices, |ep| ctx.device_id(&native(node, ep))) {
                             ctx.remove_device(&id);
                         }

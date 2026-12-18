@@ -101,12 +101,12 @@ gestures, deliberately distinct:
   holds Moli's fabric must first be factory-reset by its manufacturer gesture.
 - **Remove on the device** (`POST /api/integrations/matter/nodes/{node}/fabrics/{index}/remove`)
   sends `RemoveFabric` to the device. It is reserved to the owner, needs a fresh house code, and
-  names the exact device, fabric and effect before confirming. Moli only offers a **stale fabric held
-  marked with Matter's shared Moli/test vendor ID (`0xFFF1`): the fabric this controller is using
-  right now is never offered, and other vendor IDs are never offered. That ID is also used by
-  Matter test tools and is not unique to this installation; the confirmation warns the owner to
-  inspect the fabric label before proceeding. The
-  controller library re-checks the active fabric (`WouldRemoveSelf`) and fails closed when the
+  names the exact device, fabric and effect before confirming. Moli only offers a stale fabric
+  marked with Matter's shared Moli/test vendor ID (`0xFFF1`). The active fabric and other vendor
+  IDs are never offered. This marker is also used by Matter test tools and is not unique to this
+  installation; the confirmation shows the fabric ID and root-key fingerprint for comparison with
+  trusted information. Labels may be blank. The controller library re-checks the active fabric
+  (`WouldRemoveSelf`) and fails closed when the
   device cannot report `CurrentFabricIndex`; there is no force override. After a confirmed removal
   the fabric table is read again.
 

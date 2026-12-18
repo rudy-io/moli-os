@@ -278,6 +278,10 @@ pub enum Action {
         operation: MatterAdminOperation,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fabric_index: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fabric_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vendor_id: Option<u16>,
     },
     Command {
         point: PointId,

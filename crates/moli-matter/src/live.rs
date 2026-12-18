@@ -13,7 +13,7 @@ use matter_controller::{
     MatterController, MessageLink, NetworkCredentials, Node, ReadPath, ThreadDataset,
 };
 use moli_runtime::matter_admin::{
-    AdminError, FabricRemoval, MatterAdmin, MatterFabric, MatterNode,
+    AdminError, FabricRemoval, MatterAdmin, MatterFabric, MatterNode, RemovedFabric,
 };
 use moli_runtime::pairing::{
     Pairing, PairingError, PairingEvent, PairingRequest, PairingSession, PairingVia,
@@ -183,7 +183,7 @@ pub(crate) enum AdminRequest {
     RemoveFabric {
         node_id: u64,
         fabric_index: u8,
-        reply: oneshot::Sender<Result<(), AdminError>>,
+        reply: oneshot::Sender<Result<RemovedFabric, AdminError>>,
     },
 }
 
@@ -235,14 +235,20 @@ impl MatterAdmin for AdminService {
         &self,
         node_id: u64,
         fabric_index: u8,
-    ) -> BoxFuture<'_, Result<(), AdminError>> {
+    ) -> BoxFuture<'_, Result<RemovedFabric, AdminError>> {
         Box::pin(async move {
-            self.ask(|reply| AdminRequest::RemoveFabric {
-                node_id,
-                fabric_index,
-                reply,
-            })
-            .await
+            let (reply, answer) = oneshot::channel();
+            self.requests
+                .send(AdminRequest::RemoveFabric {
+                    node_id,
+                    fabric_index,
+                    reply,
+                })
+                .await
+                .map_err(|_| AdminError::Unavailable)?;
+            // Once queued, a dropped reply can mean RemoveFabric reached the
+            // device before the pilot stopped; never present it as a safe retry.
+            answer.await.map_err(|_| AdminError::Uncertain)?
         })
     }
 }
@@ -384,6 +390,7 @@ async fn fabrics_for(
             MatterFabric {
                 fabric_index: fabric.fabric_index,
                 fabric_id: fabric.fabric_id,
+                root_key_fingerprint: short_fingerprint(&fabric.root_public_key),
                 node_id: fabric.node_id,
                 vendor_id: fabric.vendor_id,
                 label: fabric.label,
@@ -393,6 +400,17 @@ async fn fabrics_for(
             }
         })
         .collect())
+}
+
+fn short_fingerprint(root_public_key: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let digest = ring::digest::digest(&ring::digest::SHA256, root_public_key);
+    let mut fingerprint = String::with_capacity(16);
+    for byte in &digest.as_ref()[..8] {
+        fingerprint.push(char::from(HEX[usize::from(byte >> 4)]));
+        fingerprint.push(char::from(HEX[usize::from(byte & 0x0F)]));
+    }
+    fingerprint
 }
 
 /// A removal candidate requires a readable active index, a non-active entry,
@@ -436,7 +454,7 @@ async fn remove_device_fabric(
     controller: &MatterController,
     node_id: u64,
     fabric_index: u8,
-) -> Result<(), AdminError> {
+) -> Result<RemovedFabric, AdminError> {
     let fabrics = fabrics_for(controller, node_id).await?;
     let target = fabrics
         .iter()
@@ -448,8 +466,12 @@ async fn remove_device_fabric(
         FabricRemoval::ThirdParty => return Err(AdminError::ThirdParty),
         FabricRemoval::Unknown => return Err(AdminError::Uncertain),
     }
+    let removed = RemovedFabric {
+        fabric_id: target.fabric_id,
+        vendor_id: target.vendor_id,
+    };
     match controller.node(node_id).remove_fabric(fabric_index).await {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(removed),
         Err(matter_controller::Error::WouldRemoveSelf) => Err(AdminError::ActiveFabric),
         Err(matter_controller::Error::OperationalCredentialsRejected(_)) => {
             Err(AdminError::Rejected)
@@ -693,5 +715,36 @@ mod tests {
         assert_eq!(removal_for(true, 3, Some(2)), FabricRemoval::Allowed);
         // The device did not say which fabric is active: fail closed.
         assert_eq!(removal_for(true, 3, None), FabricRemoval::Unknown);
+    }
+
+    #[test]
+    fn a_stale_fabric_with_another_vendor_id_is_third_party() {
+        assert_eq!(removal_for(false, 4, Some(2)), FabricRemoval::ThirdParty);
+        assert_ne!(removal_for(false, 4, Some(2)), FabricRemoval::Allowed);
+    }
+
+    #[test]
+    fn public_key_fingerprint_is_short_and_stable() {
+        let fingerprint = short_fingerprint(&[0x01, 0x02, 0x03]);
+        assert_eq!(fingerprint.len(), 16);
+        assert_eq!(fingerprint, short_fingerprint(&[0x01, 0x02, 0x03]));
+        assert_ne!(fingerprint, short_fingerprint(&[0x01, 0x02, 0x04]));
+    }
+
+    #[tokio::test]
+    async fn a_lost_remove_reply_is_uncertain_but_an_unavailable_queue_is_not() {
+        let (requests, mut receiver) = mpsc::channel(1);
+        let admin = AdminService::new(requests);
+        let removal = tokio::spawn(async move { admin.remove_fabric(1, 2).await });
+        drop(receiver.recv().await.expect("removal request queued"));
+        assert_eq!(removal.await.unwrap(), Err(AdminError::Uncertain));
+
+        let (requests, receiver) = mpsc::channel(1);
+        drop(receiver);
+        let admin = AdminService::new(requests);
+        assert_eq!(
+            admin.remove_fabric(1, 2).await,
+            Err(AdminError::Unavailable)
+        );
     }
 }

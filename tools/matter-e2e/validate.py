@@ -253,6 +253,11 @@ def administer():
     node_id = node['node_id']
     path = f'{base}/{node_id}/fabrics'
     fabrics = api(path, origin='ui', cookie=cookie)['fabrics']
+    for fabric in fabrics:
+        assert fabric['fabric_id'].startswith('0x') and len(fabric['fabric_id']) == 18, fabric
+        assert len(fabric['root_key_fingerprint']) == 16, fabric
+        assert all(c in '0123456789ABCDEF' for c in fabric['root_key_fingerprint']), fabric
+        assert fabric['vendor_id'].startswith('0x') and len(fabric['vendor_id']) == 6, fabric
     active = [f for f in fabrics if f['active']]
     stale = [f for f in fabrics if f['removal'] == 'allowed']
     # A former controller fabric is still held by this installation.

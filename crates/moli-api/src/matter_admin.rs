@@ -49,7 +49,8 @@ struct FabricView {
     fabric_index: u8,
     fabric_id: String,
     node_id: String,
-    vendor_id: u16,
+    root_key_fingerprint: String,
+    vendor_id: String,
     label: String,
     active: bool,
     moli_test_vendor: bool,
@@ -166,9 +167,10 @@ pub(crate) async fn fabrics(
                 .into_iter()
                 .map(|fabric| FabricView {
                     fabric_index: fabric.fabric_index,
-                    fabric_id: fabric.fabric_id.to_string(),
+                    fabric_id: format!("0x{:016X}", fabric.fabric_id),
                     node_id: fabric.node_id.to_string(),
-                    vendor_id: fabric.vendor_id,
+                    root_key_fingerprint: fabric.root_key_fingerprint,
+                    vendor_id: format!("0x{:04X}", fabric.vendor_id),
                     label: fabric.label,
                     active: fabric.active,
                     moli_test_vendor: fabric.moli_test_vendor,
@@ -230,6 +232,7 @@ pub(crate) async fn forget(
                 node_id,
                 moli_core::MatterAdminOperation::ForgotLocally,
                 None,
+                None,
                 Some(caller.describe()),
                 moli_core::Outcome::Ok,
             );
@@ -239,6 +242,7 @@ pub(crate) async fn forget(
             hub.record_matter_admin(
                 node_id,
                 moli_core::MatterAdminOperation::ForgotLocally,
+                None,
                 None,
                 Some(caller.describe()),
                 moli_core::Outcome::Err(failure.code().into()),
@@ -294,11 +298,12 @@ pub(crate) async fn remove_fabric(
         return error(StatusCode::SERVICE_UNAVAILABLE, "no_matter");
     };
     match admin.remove_fabric(node_id, fabric_index).await {
-        Ok(()) => {
+        Ok(removed) => {
             hub.record_matter_admin(
                 node_id,
                 moli_core::MatterAdminOperation::RemovedFabric,
                 Some(fabric_index),
+                Some(removed),
                 Some(caller.describe()),
                 moli_core::Outcome::Ok,
             );
@@ -309,6 +314,7 @@ pub(crate) async fn remove_fabric(
                 node_id,
                 moli_core::MatterAdminOperation::RemovedFabric,
                 Some(fabric_index),
+                None,
                 Some(caller.describe()),
                 moli_core::Outcome::Err(failure.code().into()),
             );
