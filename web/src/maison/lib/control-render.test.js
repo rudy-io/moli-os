@@ -756,10 +756,11 @@ test('a Zigbee valve is a climate shown with its measured temperature, setpoint 
   assert.doesNotMatch(html, /class="dial/);
 });
 
-test('a valve card says its name, unless the tile above already does', () => {
+test('a valve card says the name the house gives it, else the device\'s own', () => {
   const card = (props) => show('ValveCard', valvePoints(), valveValues, {}, props);
-  assert.match(card({ name: 'Bureau' }), /<h3[^>]*>Bureau<\/h3>/);
-  assert.doesNotMatch(card({ name: 'Bureau', bare: true }), /<h3/);
+  assert.match(card({ name: 'Bureau' }), /<b class="name[^>]*>Bureau<\/b>/);
+  assert.doesNotMatch(card({ name: 'Bureau' }), /Fixture/);
+  assert.match(card({ name: undefined }), /<b class="name[^>]*>Fixture<\/b>/);
 });
 
 test('a room thermostat says when a valve was turned by hand, and offers to resume the schedule', () => {
