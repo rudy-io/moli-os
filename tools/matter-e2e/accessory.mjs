@@ -1,6 +1,8 @@
 // Synthetic development device; run only through run.sh's network namespace.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { ServerNode, Endpoint, Environment, VendorId } from '@matter/main';
+import { DeviceCommissioner } from '@matter/protocol';
+import { Seconds } from '@matter/general';
 import { ExtendedColorLightDevice } from '@matter/main/devices/extended-color-light';
 import { WindowCoveringDevice } from '@matter/main/devices/window-covering';
 import { ThermostatDevice } from '@matter/main/devices/thermostat';
@@ -110,11 +112,55 @@ if (process.env.E2E_EXTENDED === '1') {
 }
 const light = new Endpoint(OnOffLightDevice, {id:'light', onOff:{onOff:false}});
 await node.add(light);
-light.events.onOff.onOff$Changed.on(value => writeFileSync(`${dir}/accessory-state.json`, JSON.stringify({on:value})));
+// A factory reset recreates the node's endpoints, so the state the harness
+// observes is polled from the live endpoint rather than cached in a listener.
+let lightOn = null;
+const lightTimer = setInterval(() => {
+ try {
+  const on = light.state.onOff.onOff;
+  if (on === lightOn) return;
+  lightOn = on;
+  writeFileSync(`${dir}/accessory-state.json`, JSON.stringify({on}));
+ } catch { /* the endpoint is being recreated by a reset */ }
+}, 50);
 await node.start();
 writeFileSync(`${dir}/pairing-code`, node.state.commissioning.pairingCodes.manualPairingCode, {mode:0o600});
 manifest.light = light.number;
 writeFileSync(`${dir}/endpoints.json`, JSON.stringify(manifest));
 writeFileSync(`${dir}/accessory-metadata.json`, JSON.stringify(policy,null,2));
+// Disposable namespace-local IPC: a real factory reset of the independent
+// accessory, so the harness can prove that re-pairing works after it, and a
+// real commissioning window, so a former Moli can leave its fabric behind.
+let repairApplied = 0, repairBusy = false;
+const repairTimer = setInterval(async () => {
+ if (repairBusy) return;
+ let request;
+ try { request = JSON.parse(readFileSync(`${dir}/repair-request.json`, 'utf8')); }
+ catch (error) { if (error.code === 'ENOENT') return; throw error; }
+ if (request.seq === repairApplied) return;
+ if (!Number.isSafeInteger(request.seq) || request.seq < 1) throw Error('Invalid synthetic repair request');
+ repairBusy = true;
+ try {
+  await node.erase();
+  writeFileSync(`${dir}/pairing-code`, node.state.commissioning.pairingCodes.manualPairingCode, {mode:0o600});
+  repairApplied = request.seq;
+  writeFileSync(`${dir}/repair-reply.json`, JSON.stringify({seq:repairApplied}));
+ } finally { repairBusy = false; }
+}, 100);
+let windowApplied = 0, windowBusy = false;
+const windowTimer = setInterval(async () => {
+ if (windowBusy) return;
+ let request;
+ try { request = JSON.parse(readFileSync(`${dir}/window-request.json`, 'utf8')); }
+ catch (error) { if (error.code === 'ENOENT') return; throw error; }
+ if (request.seq === windowApplied) return;
+ if (!Number.isSafeInteger(request.seq) || request.seq < 1) throw Error('Invalid synthetic window request');
+ windowBusy = true;
+ try {
+  await node.env.get(DeviceCommissioner).allowBasicCommissioning({timeout: Seconds(300)});
+  windowApplied = request.seq;
+  writeFileSync(`${dir}/window-reply.json`, JSON.stringify({seq:windowApplied}));
+ } finally { windowBusy = false; }
+}, 100);
 writeFileSync(`${dir}/accessory-ready`, 'ready');
-for (const sig of ['SIGTERM','SIGINT']) process.on(sig, async()=>{clearInterval(policyTimer); await node.close(); process.exit(0)});
+for (const sig of ['SIGTERM','SIGINT']) process.on(sig, async()=>{clearInterval(policyTimer); clearInterval(lightTimer); clearInterval(repairTimer); clearInterval(windowTimer); await node.close(); process.exit(0)});
