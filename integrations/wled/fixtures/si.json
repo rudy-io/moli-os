@@ -1,0 +1,145 @@
+{
+  "state": {
+    "on": true,
+    "bri": 190,
+    "transition": 10,
+    "bs": 0,
+    "ps": -1,
+    "pl": -1,
+    "ledmap": 0,
+    "nl": {
+      "on": false,
+      "dur": 60,
+      "mode": 1,
+      "tbri": 0,
+      "rem": -1
+    },
+    "udpn": {
+      "send": false,
+      "recv": true,
+      "sgrp": 1,
+      "rgrp": 1
+    },
+    "lor": 0,
+    "mainseg": 0,
+    "seg": [
+      {
+        "id": 0,
+        "start": 0,
+        "stop": 6,
+        "len": 6,
+        "grp": 1,
+        "spc": 0,
+        "of": 0,
+        "on": true,
+        "frz": false,
+        "bri": 255,
+        "cct": 127,
+        "set": 0,
+        "lc": 1,
+        "col": [
+          [
+            255,
+            160,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "fx": 34,
+        "sx": 54,
+        "ix": 128,
+        "pal": 0,
+        "c1": 128,
+        "c2": 128,
+        "c3": 16,
+        "sel": true,
+        "rev": false,
+        "mi": false,
+        "o1": false,
+        "o2": false,
+        "o3": false,
+        "si": 0,
+        "m12": 0,
+        "bm": 0
+      }
+    ]
+  },
+  "info": {
+    "ver": "16.0.1",
+    "vid": 2606300,
+    "cn": "Niji",
+    "release": "ESP8266",
+    "repo": "wled/WLED",
+    "leds": {
+      "count": 6,
+      "pwr": 200,
+      "fps": 43,
+      "maxpwr": 850,
+      "maxseg": 16,
+      "bootps": 1,
+      "seglc": [
+        1
+      ],
+      "lc": 1,
+      "rgbw": false,
+      "wv": 0,
+      "cct": 0
+    },
+    "str": false,
+    "name": "WLED",
+    "udpport": 21324,
+    "simplifiedui": false,
+    "live": false,
+    "liveseg": -1,
+    "lm": "",
+    "lip": "",
+    "ws": 0,
+    "fxcount": 220,
+    "palcount": 72,
+    "cpalcount": 0,
+    "umpalcount": 0,
+    "cpalmax": 10,
+    "maps": [
+      {
+        "id": 0
+      }
+    ],
+    "wifi": {
+      "bssid": "AA:BB:CC:DD:EE:FF",
+      "rssi": -81,
+      "signal": 38,
+      "channel": 11,
+      "ap": false
+    },
+    "fs": {
+      "u": 49,
+      "t": 1024,
+      "pmt": 0
+    },
+    "ndc": 0,
+    "arch": "esp8266",
+    "core": "3.1.2",
+    "clock": 80,
+    "flash": 4,
+    "lwip": 2,
+    "freeheap": 20016,
+    "uptime": 381,
+    "um": [
+      32
+    ],
+    "opt": 79,
+    "brand": "WLED",
+    "product": "FOSS",
+    "mac": "aabbccddeeff",
+    "ip": "192.168.1.x"
+  }
+}
