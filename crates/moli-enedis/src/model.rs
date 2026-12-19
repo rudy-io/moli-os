@@ -58,6 +58,8 @@ pub struct Day {
 pub struct Curve {
     pub hours: Vec<Hour>,
     pub last_day: Option<Day>,
+    /// Every day with all its measures, oldest first.
+    pub complete: Vec<Date>,
 }
 
 fn minutes(step: &str) -> Option<i64> {
@@ -136,27 +138,44 @@ pub fn curve(body: &[u8], tz: &TimeZone) -> Result<Curve, serde_json::Error> {
             .or_default()
             .add(watts, step);
     }
-    Ok(Curve {
-        hours: hours
-            .into_iter()
-            .filter(|(_, sum)| sum.minutes == 60)
-            .filter_map(|(hour, sum)| {
-                Some(Hour {
-                    hour: u64::try_from(hour).ok()?,
-                    kwh: (sum.kwh * 1000.0).round() / 1000.0,
-                })
-            })
-            .collect(),
-        last_day: days
-            .into_iter()
-            .rev()
-            .find(|(date, sum)| day_minutes(*date, tz) == Some(sum.minutes))
-            .map(|(date, sum)| Day {
-                date,
+    let hours = hours
+        .into_iter()
+        .filter(|(_, sum)| sum.minutes == 60)
+        .filter_map(|(hour, sum)| {
+            Some(Hour {
+                hour: u64::try_from(hour).ok()?,
                 kwh: (sum.kwh * 1000.0).round() / 1000.0,
-                peak_w: sum.peak_w,
-            }),
+            })
+        })
+        .collect();
+    let whole: Vec<(Date, Sum)> = days
+        .into_iter()
+        .filter(|(date, sum)| day_minutes(*date, tz) == Some(sum.minutes))
+        .collect();
+    Ok(Curve {
+        hours,
+        complete: whole.iter().map(|(date, _)| *date).collect(),
+        last_day: whole.into_iter().next_back().map(|(date, sum)| Day {
+            date,
+            kwh: (sum.kwh * 1000.0).round() / 1000.0,
+            peak_w: sum.peak_w,
+        }),
     })
+}
+
+/// The days of the window the curve leaves out: from `first` to the day
+/// before yesterday. Yesterday is not one of them: the meter often sends it
+/// later in the day, and the afternoon's second chance is there for it.
+#[must_use]
+pub fn holes(curve: &Curve, first: Date, today: Date) -> Vec<Date> {
+    let Ok(last) = today.checked_sub(2.days()) else {
+        return Vec::new();
+    };
+    first
+        .series(1.day())
+        .take_while(|day| *day <= last)
+        .filter(|day| !curve.complete.contains(day))
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -419,6 +438,37 @@ mod tests {
         assert!((day.kwh - 25.0).abs() < 1e-9);
         assert_eq!(long.hours.len(), 25);
         assert!(long.hours.iter().all(|h| (h.kwh - 1.0).abs() < 1e-9));
+    }
+
+    #[test]
+    fn holes_are_the_days_without_their_whole_curve_before_yesterday() {
+        let mut curve = whole_day("2026-12-12", 96);
+        curve.complete.push(date(2026, 12, 9));
+        curve.complete.sort();
+        assert_eq!(curve.complete, vec![date(2026, 12, 9), date(2026, 12, 12)]);
+        let holes = holes(&curve, date(2026, 12, 8), date(2026, 12, 15));
+        assert_eq!(
+            holes,
+            vec![
+                date(2026, 12, 8),
+                date(2026, 12, 10),
+                date(2026, 12, 11),
+                date(2026, 12, 13)
+            ]
+        );
+        // Yesterday (14) is not one: it may still come.
+        let whole = Curve {
+            complete: (8..=13).map(|d| date(2026, 12, d)).collect(),
+            ..Curve::default()
+        };
+        assert!(super::holes(&whole, date(2026, 12, 8), date(2026, 12, 15)).is_empty());
+    }
+
+    #[test]
+    fn a_day_with_a_measure_missing_is_not_complete() {
+        let curve = whole_day("2026-11-02", 95);
+        assert!(curve.complete.is_empty());
+        assert_eq!(curve.last_day, None);
     }
 
     #[test]

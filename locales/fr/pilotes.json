@@ -430,6 +430,8 @@
   "pilotes.enedis.statut": "la Conso API a répondu {status}",
   "pilotes.enedis.statut_motif": "la Conso API a répondu {status} : {motif}",
   "pilotes.enedis.sans_courbe": "Enedis ne fournit pas la courbe horaire ({motif}) : seule la consommation de chaque jour est relevée, sans le détail par heure ni le pic",
+  "pilotes.enedis.courbe_trouee": "Enedis ne fournit pas la courbe horaire de ces jours : {jours}. Leur consommation quotidienne les remplace, sans le détail par heure ni le pic",
+  "pilotes.enedis.courbe_trouee_sans_jour": "Enedis ne fournit pas la courbe horaire de ces jours : {jours}. Leur consommation quotidienne n'a pas pu être lue non plus : nouvel essai à la prochaine relève",
   "pilotes.enedis.reponse_illisible": "réponse de la Conso API illisible",
   "pilotes.enedis.pas_de_donnees": "aucune mesure depuis une semaine : vérifier que la courbe de charge est activée dans l'espace client Enedis",
   "pilotes.grdf.compteur": "Compteur gaz",
