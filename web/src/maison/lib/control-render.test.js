@@ -738,6 +738,17 @@ test('a fault is told in words and an unknown state keeps its own', () => {
   assert.match(html, /code 27/);
 });
 
+test('a Valetudo robot on its base is told so, with its own suction words', () => {
+  const points = [...robot().slice(0, 6), point('fan_speed', enumeration('min', 'low', 'max'), true, 'config')];
+  const html = show('VacuumCard', points, { state: 'docked', clean: false, pause: false, battery: 100, fan_speed: 'low' });
+  assert.match(html, /Sur sa base|On its base/);
+  // At its base: start and ring only.
+  assert.equal(orders(html), 2);
+  assert.match(html, /aria-pressed="true"[^>]*>[^<]*(Faible|Low)/);
+  const back = show('VacuumCard', robot(), { state: 'returning', clean: false, pause: false, dock: true, battery: 40 });
+  assert.match(back, /Retour à la base|Going home/);
+});
+
 const valvePoints = (setpointWrite = true, modeWrite = true) => [
   point('occupied_heating_setpoint', { ...number(4, 35, 0.5) }, setpointWrite, 'temperature'),
   point('local_temperature', { type: 'numeric' }, false, 'temperature'),

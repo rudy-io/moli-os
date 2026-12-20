@@ -1,0 +1,20 @@
+[
+  { "topic": "valetudo/BraveSampleOtter/$homie", "payload": "4.0.0" },
+  { "topic": "valetudo/BraveSampleOtter/StatusStateAttribute/status", "payload": "docked" },
+  { "topic": "valetudo/BraveSampleOtter/$name", "payload": "Robot" },
+  { "topic": "valetudo/BraveSampleOtter/$nodes", "payload": "BasicControlCapability,ConsumableMonitoringCapability,CurrentStatisticsCapability,FanSpeedControlCapability,GoToLocationCapability,LocateCapability,SpeakerVolumeControlCapability,WifiConfigurationCapability,ZoneCleaningCapability,MapData,AttachmentStateAttribute,BatteryStateAttribute,StatusStateAttribute,ValetudoEvents" },
+  { "topic": "valetudo/BraveSampleOtter/$implementation", "payload": "Valetudo" },
+  { "topic": "valetudo/BraveSampleOtter/$state", "payload": "ready" },
+  { "topic": "valetudo/BraveSampleOtter/BasicControlCapability/$properties", "payload": "operation" },
+  { "topic": "valetudo/BraveSampleOtter/BasicControlCapability/operation/$format", "payload": "START,STOP,PAUSE,HOME" },
+  { "topic": "valetudo/BraveSampleOtter/FanSpeedControlCapability/preset/$format", "payload": "min,low,medium,high,max" },
+  { "topic": "valetudo/BraveSampleOtter/FanSpeedControlCapability/preset", "payload": "max" },
+  { "topic": "valetudo/BraveSampleOtter/LocateCapability/locate/$format", "payload": "PERFORM" },
+  { "topic": "valetudo/BraveSampleOtter/CurrentStatisticsCapability/area", "payload": "630000" },
+  { "topic": "valetudo/BraveSampleOtter/CurrentStatisticsCapability/time", "payload": "1440" },
+  { "topic": "valetudo/BraveSampleOtter/BatteryStateAttribute/level", "payload": "100" },
+  { "topic": "valetudo/BraveSampleOtter/BatteryStateAttribute/status", "payload": "charged" },
+  { "topic": "valetudo/BraveSampleOtter/StatusStateAttribute/flag", "payload": "none" },
+  { "topic": "valetudo/BraveSampleOtter/StatusStateAttribute/error", "payload": "{\"severity\":{\"kind\":\"none\",\"level\":\"none\"},\"subsystem\":\"none\",\"message\":\"\"}" },
+  { "topic": "valetudo/BraveSampleOtter/StatusStateAttribute/error_description", "payload": "No error" }
+]
