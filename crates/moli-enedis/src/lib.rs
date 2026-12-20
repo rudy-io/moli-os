@@ -12,6 +12,11 @@
 //! over a month so that the gaps heal: each day's consumption is still read,
 //! spread evenly over its hours for the energy page, without its peak. The
 //! warning says why, in Enedis's own words.
+//!
+//! When the curve is served but leaves days out (seen in December 2026: some
+//! days, then none after a date, while the daily totals were all there), the
+//! same reading asks the daily totals too, so that those days are not lost,
+//! and the warning names them.
 
 mod model;
 
@@ -245,6 +250,13 @@ fn unreadable() -> Failure {
 /// The hourly curve, or, when Enedis has none, the day's total.
 enum Got {
     Curve(Curve),
+    /// A curve with days left out (`holes`), and the daily totals asked to
+    /// fill them: none when the daily answer failed, the curve still kept.
+    Patched {
+        curve: Curve,
+        totals: Vec<Total>,
+        holes: Vec<jiff::civil::Date>,
+    },
     Daily(Vec<Total>, Option<String>),
 }
 
@@ -256,9 +268,27 @@ async fn read(
     tz: &TimeZone,
 ) -> Result<Got, Failure> {
     match fetch(web, Ask::Curve, prm, bearer, now).await {
-        Ok(body) => model::curve(&body, tz)
-            .map(Got::Curve)
-            .map_err(|_| unreadable()),
+        Ok(body) => {
+            let curve = model::curve(&body, tz).map_err(|_| unreadable())?;
+            let today = now.date();
+            let first = today.checked_sub(DAYS.days()).map_err(|_| unreadable())?;
+            let holes = model::holes(&curve, first, today);
+            if holes.is_empty() {
+                return Ok(Got::Curve(curve));
+            }
+            // The curve is kept whatever the daily answer: only a refused
+            // token stops the reading.
+            let totals = match fetch(web, Ask::Daily, prm, bearer, now).await {
+                Ok(body) => model::totals(&body).unwrap_or_default(),
+                Err(Failure::Refused) => return Err(Failure::Refused),
+                Err(_) => Vec::new(),
+            };
+            Ok(Got::Patched {
+                curve,
+                totals,
+                holes,
+            })
+        }
         Err(Failure::Missing(why)) => {
             let body = fetch(web, Ask::Daily, prm, bearer, now)
                 .await
@@ -287,7 +317,10 @@ fn publish(ctx: &DriverCtx, id: &DeviceId, curve: &Curve) {
             ctx.set_state(id, "hours", Value::Text(hours.into()));
         }
     }
-    if let Some(day) = &curve.last_day {
+    // A later day the daily totals gave stays: `last_day` never goes back.
+    if let Some(day) = &curve.last_day
+        && last_day(ctx, id).is_none_or(|known| known <= day.date)
+    {
         ctx.set_state(id, "last_day_kwh", Value::Float(day.kwh));
         ctx.set_state(id, "last_day_peak", Value::Float(day.peak_w));
         ctx.set_state(id, "last_day", Value::Text(day.date.to_string().into()));
@@ -376,6 +409,28 @@ async fn run(driver: &Enedis, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                         "pilotes.enedis.sans_courbe",
                         motif = &*motif
                     ));
+                }
+                Ok(Got::Patched {
+                    curve,
+                    totals,
+                    holes,
+                }) => {
+                    publish(ctx, &id, &curve);
+                    publish_totals(ctx, &id, &totals, &tz);
+                    let filled = holes
+                        .iter()
+                        .filter(|day| totals.iter().any(|t| t.date == **day))
+                        .count();
+                    let days = holes
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    ctx.warn(if filled == holes.len() {
+                        moli_i18n::tr!("pilotes.enedis.courbe_trouee", jours = &*days)
+                    } else {
+                        moli_i18n::tr!("pilotes.enedis.courbe_trouee_sans_jour", jours = &*days)
+                    });
                 }
                 Ok(Got::Curve(curve)) => {
                     publish(ctx, &id, &curve);
@@ -518,12 +573,111 @@ mod fallback {
         );
     }
 
+    /// A curve answer with every quarter of these days, at 1000 W.
+    fn curve_of(days: &[&str]) -> &'static str {
+        let tz = TimeZone::get(ZONE).unwrap();
+        let mut points = Vec::new();
+        for day in days {
+            let date: jiff::civil::Date = day.parse().unwrap();
+            let mut t = date.to_zoned(tz.clone()).unwrap();
+            let end = date.tomorrow().unwrap().to_zoned(tz.clone()).unwrap();
+            while t < end {
+                t = t.checked_add(15.minutes()).unwrap();
+                points.push(serde_json::json!({
+                    "v": "1000",
+                    "d": t.strftime("%Y-%m-%d %H:%M:%S").to_string(),
+                    "p": "PT15M",
+                }));
+            }
+        }
+        let body = serde_json::json!({
+            "grandeur": [{ "grandeurPhysique": "PA", "unite": "W", "points": points }]
+        });
+        Box::leak(body.to_string().into_boxed_str())
+    }
+
+    /// The window of a reading on 23 November, up to the day before yesterday.
+    const WEEK: [&str; 6] = [
+        "2026-11-16",
+        "2026-11-17",
+        "2026-11-18",
+        "2026-11-19",
+        "2026-11-20",
+        "2026-11-21",
+    ];
+
     #[test]
-    fn a_curve_served_asks_nothing_more() {
-        let curve = r#"{"interval_reading":[]}"#;
-        let (got, asked) = ask(vec![(200, curve)]);
-        assert!(matches!(got, Ok(Got::Curve(_))) || got.is_err());
+    fn a_whole_curve_asks_nothing_more() {
+        let (got, asked) = ask(vec![(200, curve_of(&WEEK))]);
+        let Ok(Got::Curve(curve)) = got else {
+            panic!("expected the curve alone");
+        };
+        assert_eq!(curve.complete.len(), 6);
         assert_eq!(asked.len(), 1);
+    }
+
+    #[test]
+    fn yesterday_missing_is_no_hole() {
+        // Yesterday often comes later in the day: the afternoon asks again.
+        let (got, asked) = ask(vec![(200, curve_of(&WEEK[..]))]);
+        assert!(matches!(got, Ok(Got::Curve(_))));
+        assert!(
+            asked.iter().all(|a| !a.contains("quotidienne")),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn a_curve_with_holes_brings_the_daily_totals() {
+        let served = curve_of(&["2026-11-16", "2026-11-17", "2026-11-19"]);
+        let (got, asked) = ask(vec![(200, served), (200, DAILY)]);
+        let Ok(Got::Patched {
+            curve,
+            totals,
+            holes,
+        }) = got
+        else {
+            panic!("expected the curve and the daily totals");
+        };
+        assert_eq!(
+            holes.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["2026-11-18", "2026-11-20", "2026-11-21"]
+        );
+        assert_eq!(curve.complete.len(), 3);
+        assert_eq!(totals.len(), 2);
+        assert_eq!(asked.len(), 2);
+        assert!(
+            asked[1].starts_with("/api/consommation_quotidienne?")
+                && asked[1].contains("dateDebut=2026-10-23"),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_curve_is_all_holes() {
+        let (got, asked) = ask(vec![(200, r#"{"grandeur":[]}"#), (200, DAILY)]);
+        let Ok(Got::Patched { holes, .. }) = got else {
+            panic!("expected the daily totals");
+        };
+        assert_eq!(holes.len(), 6);
+        assert_eq!(asked.len(), 2);
+    }
+
+    #[test]
+    fn the_curve_stays_when_the_daily_totals_fail() {
+        let served = curve_of(&["2026-11-16"]);
+        let (got, _) = ask(vec![(200, served), (429, "{}")]);
+        let Ok(Got::Patched { curve, totals, .. }) = got else {
+            panic!("expected the curve kept");
+        };
+        assert_eq!(curve.complete.len(), 1);
+        assert!(totals.is_empty());
+    }
+
+    #[test]
+    fn a_refused_token_on_the_daily_totals_stops() {
+        let (got, _) = ask(vec![(200, curve_of(&["2026-11-16"])), (403, "{}")]);
+        assert!(matches!(got, Err(Failure::Refused)));
     }
 
     #[test]

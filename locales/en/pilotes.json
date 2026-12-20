@@ -430,6 +430,8 @@
   "pilotes.enedis.statut": "the Conso API answered {status}",
   "pilotes.enedis.statut_motif": "the Conso API answered {status}: {motif}",
   "pilotes.enedis.sans_courbe": "Enedis does not provide the hourly curve ({motif}): only each day's consumption is read, without the hours or the peak",
+  "pilotes.enedis.courbe_trouee": "Enedis does not provide the hourly curve for these days: {jours}. Their daily consumption stands in, without the hours or the peak",
+  "pilotes.enedis.courbe_trouee_sans_jour": "Enedis does not provide the hourly curve for these days: {jours}. Their daily consumption could not be read either: next try at the next reading",
   "pilotes.enedis.reponse_illisible": "unreadable answer from the Conso API",
   "pilotes.enedis.pas_de_donnees": "no measure for a week: check that the load curve is enabled in the Enedis customer area",
   "pilotes.grdf.compteur": "Gas meter",
