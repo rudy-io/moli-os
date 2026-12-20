@@ -271,6 +271,18 @@ pub enum Action {
         enabled: bool,
         read_only: bool,
     },
+    /// A person forgot a Matter node locally or removed one of this
+    /// controller's fabrics from the device. Never stores a PIN or key.
+    MatterAdmin {
+        node_id: String,
+        operation: MatterAdminOperation,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fabric_index: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fabric_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vendor_id: Option<u16>,
+    },
     Command {
         point: PointId,
         value: Value,
@@ -330,6 +342,13 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<String>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatterAdminOperation {
+    ForgotLocally,
+    RemovedFabric,
 }
 
 /// What happened to a remote connector's grant.

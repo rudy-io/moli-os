@@ -7,8 +7,13 @@
 
 import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
+import NetInfo from "@react-native-community/netinfo";
+import { pick, readLocal, wifiName, type Local } from "./address";
 
 const HOUSE = "moli.house";
+const LOCAL = "moli.house.local";
+/** On its own Wi-Fi a house answers at once: past this, the other address. */
+const LOCAL_WAIT = 2500;
 
 /** The address baked into this build, if any (a house's own build). Anything
  * but an address is ignored (build 7 got {} and crashed at launch). */
@@ -37,6 +42,38 @@ export async function saveHouse(base: string): Promise<void> {
 
 export async function forgetHouse(): Promise<void> {
   await SecureStore.deleteItemAsync(HOUSE).catch(() => {});
+  await saveLocal(null);
+}
+
+/** The address for the house's own Wi-Fi, if one was given (src/address.ts). */
+export async function savedLocal(): Promise<Local | null> {
+  try {
+    return readLocal(await SecureStore.getItemAsync(LOCAL));
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLocal(local: Local | null): Promise<void> {
+  if (!local) await SecureStore.deleteItemAsync(LOCAL).catch(() => {});
+  else await SecureStore.setItemAsync(LOCAL, JSON.stringify(local), { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK });
+}
+
+/** The Wi-Fi's name now; null off Wi-Fi, or when the system keeps it (the
+ * location is not allowed). Asked afresh: the last state known may date from
+ * another network, or from before the permission. */
+export async function currentWifi(): Promise<string | null> {
+  const net = await Promise.race([NetInfo.refresh(), new Promise<null>((r) => setTimeout(() => r(null), 3000))]).catch(() => null);
+  return net?.type === "wifi" ? wifiName((net.details as { ssid?: string | null } | null)?.ssid) : null;
+}
+
+/** The address to reach the house `away` at now: its local one on its Wi-Fi. */
+export async function reachAt(away: string): Promise<string> {
+  return pick(away, await savedLocal(), currentWifi, async (base) => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), LOCAL_WAIT);
+    return (await isMoli(base, abort.signal).finally(() => clearTimeout(timer))) === true;
+  });
 }
 
 /** The house in use: the one chosen in the app, else this build's own. */

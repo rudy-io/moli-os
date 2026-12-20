@@ -2285,6 +2285,7 @@ dependencies = [
  "moli-i18n",
  "moli-net",
  "moli-runtime",
+ "ring",
  "serde",
  "tokio",
  "tracing",
@@ -2459,6 +2460,7 @@ dependencies = [
  "moli-victron",
  "moli-voltalis",
  "moli-weather",
+ "moli-wled",
  "moli-z2m",
  "moli-zendure",
  "moli-zigbee",
@@ -2969,6 +2971,24 @@ dependencies = [
  "moli-net",
  "serde_json",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "moli-wled"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "http",
+ "moli-core",
+ "moli-i18n",
+ "moli-net",
+ "moli-runtime",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "toml",
  "tracing",
 ]
 

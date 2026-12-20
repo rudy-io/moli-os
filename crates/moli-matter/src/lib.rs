@@ -678,6 +678,10 @@ impl Matter {
         Ok(controller)
     }
 
+    // One arm per source of work (watchers, pairing jobs, admin requests,
+    // commands, subscriptions): keeping them together makes the ordering and
+    // cancellation rules visible.
+    #[allow(clippy::too_many_lines)]
     async fn run(&self, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         let controller = self.controller(ctx).await?;
         let pace = self.config.pairing_pace()?;
@@ -690,13 +694,22 @@ impl Matter {
         // Pairing from the interface: the code reaches this running loop in
         // memory, and the new node is watched at once (no restart).
         let (_pairing, mut jobs) = self.pairing(ctx, pace)?;
+        // Administration from the interface: two explicit gestures (forget
+        // locally, remove a stale fabric on the device), never automatic.
+        let (administrations, mut admin_requests) = mpsc::channel(4);
+        let admin: Arc<dyn moli_runtime::matter_admin::MatterAdmin> =
+            Arc::new(live::AdminService::new(administrations));
+        ctx.provide_matter_admin(&admin);
         let mut pairings = JoinSet::new();
+        let mut admin_jobs = JoinSet::new();
         let (tx, mut rx) = mpsc::channel(128);
         let mut workers = JoinSet::new();
         let mut watched = BTreeSet::new();
+        let mut watchers: BTreeMap<u64, tokio::task::AbortHandle> = BTreeMap::new();
         for n in &nodes {
             watched.insert(n.node_id);
-            workers.spawn(watch(controller.node(n.node_id), tx.clone()));
+            let handle = workers.spawn(watch(controller.node(n.node_id), tx.clone()));
+            watchers.insert(n.node_id, handle);
         }
         let mut devices: BTreeMap<DeviceId, (u64, u16, Endpoint)> = BTreeMap::new();
         if nodes.is_empty() {
@@ -706,16 +719,52 @@ impl Matter {
         }
         loop {
             tokio::select! {
-                _ = workers.join_next(), if !workers.is_empty() => return Err(failure()),
+                joined = workers.join_next(), if !workers.is_empty() => match joined {
+                    // A watcher we stopped on purpose (device forgotten).
+                    Some(Err(error)) if error.is_cancelled() => {}
+                    Some(Ok(())) => {}
+                    _ => return Err(failure()),
+                },
                 Some(job) = jobs.recv() => {
                     pairings.spawn(live::pair(controller.clone(), job));
                 },
+                Some(request) = admin_requests.recv() => {
+                    match request {
+                        live::AdminRequest::Forget { node_id, reply } => {
+                            live::forget(
+                                &controller,
+                                &mut devices,
+                                &mut watchers,
+                                &mut watched,
+                                ctx,
+                                node_id,
+                                reply,
+                            ).await;
+                        }
+                        request => {
+                            let mut status = BTreeMap::<u64, (Option<String>, bool)>::new();
+                            for (node_id, _, meta) in devices.values() {
+                                let entry = status.entry(*node_id).or_insert((None, false));
+                                if entry.0.is_none() {
+                                    entry.0.clone_from(&meta.label);
+                                }
+                                entry.1 |= meta.online();
+                            }
+                            let controller = controller.clone();
+                            admin_jobs.spawn(async move {
+                                live::administer_network(&controller, request, status).await;
+                            });
+                        }
+                    }
+                },
+                Some(_) = admin_jobs.join_next(), if !admin_jobs.is_empty() => {},
                 Some(paired) = pairings.join_next(), if !pairings.is_empty() => {
                     if let Ok(Some(node)) = paired
                         && watched.len() < MAX_NODES
                         && watched.insert(node)
                     {
-                        workers.spawn(watch(controller.node(node), tx.clone()));
+                        let handle = workers.spawn(watch(controller.node(node), tx.clone()));
+                        watchers.insert(node, handle);
                         ctx.ready();
                     }
                 },
@@ -747,6 +796,9 @@ impl Matter {
                 },
                 Some(update) = rx.recv() => match update {
                     Update::Discovered(node,endpoints) => {
+                        // Forget can race with a discovery already queued by
+                        // the watcher. Once removed from `watched`, ignore it.
+                        if !watched.contains(&node) { continue; }
                         for id in rediscover(node, endpoints, &mut devices, |ep| ctx.device_id(&native(node, ep))) {
                             ctx.remove_device(&id);
                         }

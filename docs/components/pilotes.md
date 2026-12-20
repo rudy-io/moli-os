@@ -76,7 +76,7 @@ Le hub l'appelle quand une surface demande une image : rien n'est récupéré po
 ```toml
 [[driver]]
 id = "enceinte"         # non vide, sans ':' ni '/', unique ; réservés : core, assistant, automations
-kind = "sonos"          # z2m, zwave, rfxcom2mqtt, hue, dirigera, tuya, reolink, sonos, philips, frigate, bambu, tapo, lifx, govee, shelly, igd, synology, proxmox, helpers, calendar, profile
+kind = "sonos"          # z2m, zwave, rfxcom2mqtt, hue, dirigera, tuya, reolink, sonos, philips, frigate, bambu, tapo, lifx, govee, wled, shelly, igd, synology, proxmox, helpers, calendar, profile
 # enabled = false       # désactive l'instance sans la supprimer
 
 [driver.options]        # s'applique au [[driver]] qui précède ; clés inconnues refusées
@@ -1803,6 +1803,33 @@ hosts = ["192.168.1.x"]   # adresses interrogées directement
 - **Tests** : aucun ne touche le réseau. Messages comparés à ceux du manuel, les deux fixtures (construites d'après le manuel, **pas des captures**), réponses incomplètes ou farfelues, identifiants ; table des lumières : publication, 3 relevés manqués, retour, ordre refusé à une lumière muette ou trop ancienne, lumière qui répond non déplacée, lumière muette suivie, adresse reprise, `discovery = false`, plafond ; options, ordres bornés, valeurs publiées. **La boucle UDP elle-même (`run`, `Session`) n'est couverte par aucun test.**
 - **Pièges attendus, à confirmer sur du matériel** : multidiffusion filtrée par certains Wi-Fi (donner `hosts`) ; machine à plusieurs interfaces (le `scan` part par la route par défaut) ; `devStatus` peut-être en retard sur un ordre.
 - **Sources** : manuel de l'API locale de Govee ; lus pour comprendre, sans rien copier : `govee-local-api` et l'intégration `govee_light_local` de Home Assistant (Apache-2.0 toutes deux). Aucune donnée reprise, donc rien dans `NOTICE`.
+
+## `wled` : rubans et lampes WLED (`crates/moli-wled`)
+
+- **Couvre** : marche/arrêt, luminosité, couleur, effet. Une instance = un contrôleur WLED (ESP8266 ou ESP32).
+- **Protocole** : 100 % local, API JSON de WLED en HTTP (80), sans compte ni secret. `GET /json/si` (état et description, 5 s entre deux relevés), `GET /json/eff` (les effets, au démarrage puis quand la version ou leur nombre change), `POST /json/state` (les ordres). Une connexion par échange, pas le websocket de WLED : un ESP8266 en accepte très peu à la fois, et sa page et ses applis s'en servent.
+- **Configuration** :
+
+```toml
+[[driver]]
+id = "wled"
+kind = "wled"
+[driver.options]
+host = "192.168.1.x"
+# port = 80
+# mac = "aa:bb:cc:dd:ee:ff"   # pour le retrouver s'il change d'adresse avant d'avoir été vu
+# poll_secs = 5               # 1 à 3600
+# transition_ms = 700         # fondu des ordres de Moli, 0 à 60000 ; défaut : celui du contrôleur
+```
+
+- **Secrets** : aucun. L'API n'a pas d'authentification : tout appareil du réseau peut piloter la lumière.
+- **Identité** : la MAC (`info.mac`). Comme `shelly`, un contrôleur injoignable est cherché ailleurs sur le réseau par sa MAC et suivi ; un autre WLED à son adresse est refusé.
+- **Points** : `on` ✎, `brightness` ✎ (1-100 %), `color` ✎ (`#rrggbb`, si `leds.lc` dit que les LED ont des couleurs), `effect` ✎ (les noms que le contrôleur annonce, sans les numéros réservés `RSVD` ni les doublons), `rssi`. Couleur et effet lus sont ceux du segment principal.
+- **Ordres** : demandés avec `"v": true`, donc WLED répond l'état obtenu, et c'est **lui** qui est publié ; une version qui ne répond que `success` est relue. Une couleur ou un effet va à **tous** les segments en service. Une couleur arrête l'effet (`Solid`) : la plupart des effets dessinent avec une palette et la cacheraient. Régler la luminosité, la couleur ou l'effet allume la lumière.
+- **Pièges** : `503` quand un autre client occupe son seul tampon JSON (un nouvel essai après 0,2 s). Chaque échange est borné à 2 s : un ordre derrière un relevé muet est répondu dans le temps du hub. **Hors ligne après 3 relevés manqués**, puis nouvel essai chaque minute. Un contrôleur garde le nom « WLED » tant que personne ne le change : `native_name` = « WLED <4 derniers chiffres de la MAC> ».
+- **Pas encore** : préréglages, palettes, vitesse et intensité des effets, canal blanc, un appareil par segment, découverte mDNS.
+- **Tests** : lecture des deux captures réelles anonymisées (`integrations/wled/fixtures/`), effets, ordres, segments ; et le pilote entier à travers le hub face à un faux contrôleur sur `127.0.0.1` : état publié d'après la réponse, changement fait ailleurs, `503`, ancienne version, contrôleur muet puis revenu, autre contrôleur refusé.
+
 ## `igd` : box internet (`crates/moli-igd`)
 
 - **Couvre** : toute passerelle UPnP IGD (Livebox, Freebox…) : connexion, IP publique, durée, débit de ligne. **Lecture seule.**
@@ -2624,6 +2651,7 @@ ni pièce native). Il ne déplace jamais rien. Sans argument : plan à blanc ; `
 | `tapo` | `moli-tapo` | HTTP 80 + KLAP v2 | oui : tout | pas encore (cible : Tapo L530) |
 | `lifx` | `moli-lifx` | UDP 56700 (protocole LAN), diffusion | oui : marche, luminosité, température, couleur (selon le modèle) | LIFX White et Mini W (micrologiciel 3.90) : lecture et ordres ; couleur et température non testées |
 | `govee` | `moli-govee` | UDP 4001/4002/4003 (API locale Govee), multidiffusion | oui : marche, luminosité, couleur, température | pas encore (aucune lumière Govee disponible) |
+| `wled` | `moli-wled` | API JSON de WLED, HTTP 80 | oui : marche, luminosité, couleur, effet | WLED 16.0.1 sur ESP8266 : lecture et ordres |
 | `shelly` | `moli-shelly` | WebSocket local 80 (JSON-RPC Gen2), notifications poussées, digest SHA-256 | oui : sorties (`on`) | Pro 4PM, Pro 3EM (une phase câblée) : lecture identique à HA au Wh près ; ordre sur une sortie : pas encore |
 | `igd` | `moli-igd` | UPnP IGD (SSDP + SOAP) | non | Livebox |
 | `freebox` | `moli-freebox` | API Freebox OS : HTTP 80 (`api_version`) puis HTTPS 443, autorités de Free | non | Freebox Server v7 (Delta) |

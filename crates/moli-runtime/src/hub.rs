@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use moli_core::{
     Action, ApprovalRequest, Decision, Device, DeviceId, DriverStatus, Event, InstanceId,
-    JournalEntry, Kind, Label, Origin, Outcome, PointId, PointSpec, Sample, Semantic, Value,
-    ValueError, now_ms, validate,
+    JournalEntry, Kind, Label, MatterAdminOperation, Origin, Outcome, PointId, PointSpec, Sample,
+    Semantic, Value, ValueError, now_ms, validate,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -19,6 +19,7 @@ use crate::device_cache::{self, CachedDevice};
 use crate::driver::CommandRequest;
 use crate::guard::{GuardPolicy, GuardStatus, Verdict};
 use crate::journal_log::JournalLog;
+use crate::matter_admin::RemovedFabric;
 use crate::secrets::{self, MasterKey, SecretStore};
 use crate::state_cache::{self, States};
 use crate::{Stats, labels};
@@ -542,6 +543,12 @@ struct Model {
     /// Drivers that pair new devices on request, held weakly: a stopped
     /// driver drops its own and disappears from here.
     pairings: Vec<(InstanceId, std::sync::Weak<dyn crate::pairing::Pairing>)>,
+    /// Drivers that administer their devices on request, held weakly like
+    /// [`Self::pairings`].
+    matter_admins: Vec<(
+        InstanceId,
+        std::sync::Weak<dyn crate::matter_admin::MatterAdmin>,
+    )>,
 }
 
 #[derive(Debug)]
@@ -1870,6 +1877,32 @@ impl Hub {
                 driver_kind: driver_kind.to_owned(),
                 enabled,
                 read_only,
+            },
+            outcome,
+            Instant::now(),
+        );
+    }
+
+    /// Journals a Matter administration gesture without retaining any code,
+    /// pairing data, or fabric key.
+    pub fn record_matter_admin(
+        &self,
+        node_id: u64,
+        operation: MatterAdminOperation,
+        fabric_index: Option<u8>,
+        fabric: Option<RemovedFabric>,
+        actor: Option<String>,
+        outcome: Outcome,
+    ) {
+        self.record(
+            Origin::Ui,
+            actor,
+            Action::MatterAdmin {
+                node_id: node_id.to_string(),
+                operation,
+                fabric_index,
+                fabric_id: fabric.map(|fabric| format!("0x{:016X}", fabric.fabric_id)),
+                vendor_id: fabric.map(|fabric| fabric.vendor_id),
             },
             outcome,
             Instant::now(),
@@ -3384,6 +3417,38 @@ impl Hub {
     ) -> Option<(InstanceId, Arc<dyn crate::pairing::Pairing>)> {
         let model = self.read();
         model.pairings.iter().find_map(|(id, held)| {
+            let running = model.drivers.get(id)?;
+            if running.kind != kind || instance.is_some_and(|wanted| wanted != id) {
+                return None;
+            }
+            Some((id.clone(), held.upgrade()?))
+        })
+    }
+
+    pub(crate) fn provide_matter_admin(
+        &self,
+        instance: &InstanceId,
+        admin: &Arc<dyn crate::matter_admin::MatterAdmin>,
+    ) {
+        let mut model = self.write();
+        model
+            .matter_admins
+            .retain(|(id, held)| id != instance && held.strong_count() > 0);
+        model
+            .matter_admins
+            .push((instance.clone(), Arc::downgrade(admin)));
+    }
+
+    /// A running driver of `kind` that administers its devices: the one of
+    /// `instance` when given, otherwise the first one running.
+    #[must_use]
+    pub fn matter_admin(
+        &self,
+        kind: &str,
+        instance: Option<&InstanceId>,
+    ) -> Option<(InstanceId, Arc<dyn crate::matter_admin::MatterAdmin>)> {
+        let model = self.read();
+        model.matter_admins.iter().find_map(|(id, held)| {
             let running = model.drivers.get(id)?;
             if running.kind != kind || instance.is_some_and(|wanted| wanted != id) {
                 return None;

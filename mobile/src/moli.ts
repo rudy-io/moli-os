@@ -15,7 +15,7 @@ import * as SecureStore from "expo-secure-store";
 import * as TaskManager from "expo-task-manager";
 import NetInfo from "@react-native-community/netinfo";
 import { Platform } from "react-native";
-import { currentHouse } from "./house";
+import { currentHouse, reachAt } from "./house";
 import { t } from "./texts";
 import { play } from "./variant";
 
@@ -28,7 +28,7 @@ export const LOCATION_TASK = "moli-location";
 export const REGION_TASK = "moli-home-region";
 
 export type Home = { latitude: number; longitude: number; radius: number };
-/** `base`: the house it was made with (missing in pairings from before the app could change house). */
+/** `base`: the house it was made with, its address from anywhere (missing in pairings from before the app could change house). */
 export type Pairing = { id: string; token: string; home?: Home | null; base?: string };
 
 export async function pairing(): Promise<Pairing | null> {
@@ -163,10 +163,11 @@ export async function report(
   const token = await within(4000, currentPushToken());
   if (token && token !== pushSent) body.push_token = token;
   try {
+    const house = p.base ?? (await currentHouse());
+    if (!house) return;
+    const base = await reachAt(house);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 15_000);
-    const base = p.base ?? (await currentHouse());
-    if (!base) return;
     const res = await fetch(`${base}/api/phones/${p.id}/report`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${p.token}` },

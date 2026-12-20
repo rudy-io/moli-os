@@ -19,7 +19,7 @@ Mesures sur une installation réelle, à côté de son Home Assistant (détail d
 
 Ce qui marche aujourd'hui :
 - 25 intégrations : Zigbee (Zigbee2MQTT), Hue, Tuya (local et cloud), Reolink, Sonos (et ses
-  annonces vocales), télé Philips, Frigate, Bambu (et son AMS), Klipper, Tapo, LIFX, box UPnP,
+  annonces vocales), télé Philips, Frigate, Bambu (et son AMS), Klipper, Tapo, LIFX, WLED, box UPnP,
   imprimante IPP, l'hôte et les ordinateurs, la présence par Wi-Fi, les aides de la maison,
   la **voiture Tesla** (son API officielle),
   **Telegram** (votre bot, sans relais), les **téléphones** (appli Moli), et des profils
@@ -31,7 +31,8 @@ Ce qui marche aujourd'hui :
   maison, voix, **téléphone** et Telegram ;
 - l'**appli mobile « Moli »** (iOS, TestFlight) : le dashboard dans l'appli, et le téléphone
   devient un capteur de la maison (à la maison ou non, batterie, Wi-Fi, position) et reçoit
-  les notifications.
+  les notifications ; elle peut retenir deux adresses, celle qui marche partout et celle du
+  Wi-Fi de la maison, utilisée sur ce Wi-Fi seulement (`mobile/src/address.ts`).
 
 Sur le réseau local, Moli OS répond sur `http://<hôte>:8790`. Depuis l'extérieur, il peut
 passer par un tunnel Cloudflare protégé par Cloudflare Access (par exemple
