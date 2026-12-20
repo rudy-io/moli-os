@@ -18,7 +18,9 @@ import * as Battery from "expo-battery";
 import * as Notifications from "expo-notifications";
 import Constants from "expo-constants";
 import { pairing, pairingRequest, pairingScript, report, resume, savePairing, startBackground, unpair } from "./src/moli";
-import { allowedSuffixes, currentHouse, forgetHouse, looksLikeMoliSession, PRESET, saveHouse } from "./src/house";
+import NetInfo from "@react-native-community/netinfo";
+import type { Local } from "./src/address";
+import { allowedSuffixes, currentHouse, forgetHouse, looksLikeMoliSession, PRESET, reachAt, savedLocal, saveHouse, saveLocal } from "./src/house";
 import { declineOffer, fingerprintReady, forgetPin, keepPin, offerDeclined, pinKept, unlockPin } from "./src/pinlock";
 import { t } from "./src/texts";
 import { Welcome } from "./src/Welcome";
@@ -100,13 +102,51 @@ async function pushToken(): Promise<string | null> {
 // Which house, then its dashboard. `undefined`: still reading the keychain.
 export default function App() {
   const [base, setBase] = useState<string | null | undefined>(undefined);
-  const [last, setLast] = useState<string | null>(null);
+  const [last, setLast] = useState<{ base: string | null; local: Local | null }>({ base: null, local: null });
+  // Where the house is reached now: its local address on its own Wi-Fi, `base`
+  // elsewhere (src/address.ts). `undefined`: not known yet.
+  const [at, setAt] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     currentHouse().then(setBase, () => setBase(PRESET));
   }, []);
 
-  const choose = useCallback(async (next: string) => {
+  // Looked at on opening, each time the app comes back, and when the network
+  // changes. Reaching home with the page open changes nothing until the next
+  // return: the page in use still works, and would lose what is being typed.
+  const atNow = useRef(at);
+  atNow.current = at;
+  useEffect(() => {
+    if (!base) {
+      setAt(undefined);
+      return;
+    }
+    let live = true;
+    let turn = 0;
+    const look = async (returning: boolean) => {
+      const mine = ++turn;
+      const next = await reachAt(base).catch(() => base);
+      if (!live || mine !== turn) return;
+      if (returning || atNow.current === undefined || atNow.current !== base) setAt(next);
+    };
+    look(true);
+    const app = AppState.addEventListener("change", (s) => {
+      if (s === "active") look(true);
+    });
+    let network: string | null = null;
+    const net = NetInfo.addEventListener((s) => {
+      const now = `${s.type} ${(s.details as { ssid?: string | null } | null)?.ssid ?? ""}`;
+      if (network !== null && now !== network && AppState.currentState === "active") look(false);
+      network = now;
+    });
+    return () => {
+      live = false;
+      app.remove();
+      net();
+    };
+  }, [base]);
+
+  const choose = useCallback(async (next: string, local: Local | null) => {
     // A pairing made with another house is that house's: let it go. One from
     // before the app could change house (no `base`) follows the first house
     // chosen; if it is not its house, Moli refuses the token (401) and the
@@ -114,14 +154,17 @@ export default function App() {
     const p = await pairing();
     if (p?.base && p.base !== next) await unpair();
     await saveHouse(next);
+    await saveLocal(local);
     setBase(next);
   }, []);
 
   const leave = useCallback(async () => {
-    setLast(base ?? null);
+    const local = await savedLocal();
+    setLast({ base: base ?? null, local });
     await unpair();
     // The code kept behind the fingerprint belongs to this house only.
     if (base) await forgetPin(base);
+    if (local) await forgetPin(local.base);
     await forgetHouse();
     // Even a build made for one house lets its owner type another.
     setBase(null);
@@ -129,13 +172,13 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      {base === undefined ? (
+      {base === undefined || (base && !at) ? (
         <View style={styles.center} />
       ) : base === null ? (
-        <Welcome initial={last} onDone={choose} />
+        <Welcome initial={last.base} initialLocal={last.local} onDone={choose} />
       ) : (
-        <Guard key={base} onLeave={leave}>
-          <House base={base} onLeave={leave} />
+        <Guard key={at} onLeave={leave}>
+          <House base={at!} house={base} onLeave={leave} />
         </Guard>
       )}
     </SafeAreaProvider>
@@ -168,7 +211,9 @@ class Guard extends Component<{ children: ReactNode; onLeave: () => void }, { br
   }
 }
 
-function House({ base, onLeave }: { base: string; onLeave: () => void }) {
+/** `house`: the address it is known by (the pairing's); `base`: where it is
+ * reached now, the same or its local one. */
+function House({ base, house, onLeave }: { base: string; house: string; onLeave: () => void }) {
   const webRef = useRef<WebView>(null);
   const [failed, setFailed] = useState(false);
   // The address turned out not to be a Moli (checked once signed in).
@@ -510,14 +555,14 @@ function House({ base, onLeave }: { base: string; onLeave: () => void }) {
     }
     if (msg.type !== "paired") return;
     if (msg.status === 200 && msg.body?.id && msg.body.token) {
-      await savePairing({ id: msg.body.id, token: msg.body.token, home: (msg.body.home as never) ?? null, base });
+      await savePairing({ id: msg.body.id, token: msg.body.token, home: (msg.body.home as never) ?? null, base: house });
       await report("appairage");
       setAskLocation(true);
     } else {
       // Not signed in yet, or refused: try again on the next page.
       pairingAsked.current = false;
     }
-  }, [base, askLeave, wall.onMessage, ble.onMessage, nonce]);
+  }, [base, house, askLeave, wall.onMessage, ble.onMessage, nonce]);
 
   const startLocation = useCallback(async () => {
     setAskLocation(false);

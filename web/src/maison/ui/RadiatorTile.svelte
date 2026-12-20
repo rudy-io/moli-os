@@ -13,10 +13,10 @@
    *  the room's valves are open, and what comes next. A valve on its own (no
    *  room around it) says whether it is open or closed. `onopen`: the whole tile opens the valve's card (its setpoint,
    *  its modes); `open`: that card is open. */
-  let { id, icons = false, onopen = null, open = false } = $props();
+  let { id, name = null, icons = false, onopen = null, open = false } = $props();
 
   const d = $derived(device(id));
-  const label = $derived(nameOf(id));
+  const label = $derived(name ?? nameOf(id));
   const keys = $derived(climateKeys(d));
   const unitOf = (key) => pointOf(d, key)?.unit ?? '°';
   const temperature = $derived(value(id, keys.temperature));

@@ -31,6 +31,7 @@
   "scripts": {
     "start": "expo start",
     "typecheck": "tsc --noEmit",
+    "test": "node --test scripts/test-address.mjs",
     "ios": "expo run:ios",
     "android": "expo run:android"
   },

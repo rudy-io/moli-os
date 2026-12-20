@@ -1,0 +1,34 @@
+[integration]
+id = "wled"
+name = "WLED (rubans et lampes à LED, API JSON locale)"
+brands = ["WLED"]
+# The controllers seen so far.
+models = ["WLED 16.0.1 (ESP8266, 6 LED RGB)"]
+# The controller's JSON API over HTTP.
+transport = "native"
+driver = "wled"
+crate = "moli-wled"
+
+# Real answers of a WLED 16.0.1 on an ESP8266, anonymised (MAC, addresses,
+# device id). Replayed through the driver by moli-wled's tests.
+[[fixture]]
+file = "fixtures/si.json"
+
+[[fixture]]
+file = "fixtures/eff.json"
+
+[discovery]
+# WLED announces itself as _wled._tcp (not used by the driver).
+mdns = ["_wled._tcp"]
+ssdp = []
+ports = [80]
+
+[needs]
+secrets = []
+vars = []
+# host is required; port, mac, poll_secs, transition_ms are optional.
+options = ["host"]
+
+[origin]
+reused = "aucun code repris. Protocole : documentation publique de l'API JSON de WLED (kno.wled.ge)"
+author = "agent"
