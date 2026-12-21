@@ -17,10 +17,11 @@ publie devient un appareil.
 
 | Modèle | Version | Vérifié | Date |
 |---|---|---|---|
-| — | — | pas encore | — |
+| Xiaomi Mi Robot Vacuum, 1re génération (`RoborockV1ValetudoRobot`) | Valetudo 2025.10.1 | découverte, état, batterie, défaut ; sonner, démarrer, pause, reprendre, arrêter, retour à la base, les cinq puissances (`min` à `max`) | 2026-12-21 |
 
-- **Non testé sur du vrai matériel** : tout ; couvert par des tests sur des messages construits
-  d'après la référence MQTT de Valetudo.
+- **Non testé sur du vrai matériel** : `clean_time` et `clean_area` (statistiques courantes non
+  exposées sur ce robot), plusieurs robots sur un broker, un robot en erreur ; couverts seulement
+  par des tests sur des messages construits d'après la référence MQTT de Valetudo.
 - **Reste** : nettoyage par pièce ou par zone, aller à un point, carte, consommables, station
   (vidage, lavage), volume, verrouillage des touches.
 

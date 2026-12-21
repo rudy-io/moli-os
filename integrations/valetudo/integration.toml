@@ -3,7 +3,8 @@ id = "valetudo"
 name = "Aspirateurs robots Valetudo (MQTT local)"
 # Any robot Valetudo runs on (Roborock, Dreame, Xiaomi…): no list per brand.
 brands = ["Valetudo"]
-models = []
+# The robots seen so far.
+models = ["Xiaomi Mi Robot Vacuum 1re génération (RoborockV1ValetudoRobot, Valetudo 2025.10.1)"]
 transport = "mqtt"
 driver = "valetudo"
 crate = "moli-valetudo"
