@@ -1,0 +1,34 @@
+[integration]
+id = "valetudo"
+name = "Aspirateurs robots Valetudo (MQTT local)"
+# Any robot Valetudo runs on (Roborock, Dreame, Xiaomi…): no list per brand.
+brands = ["Valetudo"]
+# The robots seen so far.
+models = ["Xiaomi Mi Robot Vacuum 1re génération (RoborockV1ValetudoRobot, Valetudo 2025.10.1)"]
+transport = "mqtt"
+driver = "valetudo"
+crate = "moli-valetudo"
+
+[discovery]
+# Robots appear from their retained Homie topics, not from the network.
+mdns = []
+ssdp = []
+# The MQTT broker.
+ports = [1883]
+
+[needs]
+# A broker password, if any: the vault's `password`, or the environment
+# variable named by `password_env`; never in moli.toml.
+secrets = []
+vars = []
+# Every option has a default.
+options = []
+
+[origin]
+reused = "référence MQTT de Valetudo (convention Homie) : sujets et charges documentés"
+author = "agent"
+
+# Built from Valetudo's MQTT reference, not a capture. Replayed by the
+# crate's tests (crates/moli-valetudo/src/tests.rs).
+[[fixture]]
+file = "fixtures/retained.json"

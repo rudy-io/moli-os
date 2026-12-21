@@ -76,7 +76,7 @@ Le hub l'appelle quand une surface demande une image : rien n'est récupéré po
 ```toml
 [[driver]]
 id = "enceinte"         # non vide, sans ':' ni '/', unique ; réservés : core, assistant, automations
-kind = "sonos"          # z2m, zwave, rfxcom2mqtt, hue, dirigera, tuya, reolink, sonos, philips, frigate, bambu, tapo, lifx, govee, wled, shelly, igd, synology, proxmox, helpers, calendar, profile
+kind = "sonos"          # z2m, zwave, rfxcom2mqtt, valetudo, hue, dirigera, tuya, reolink, sonos, philips, frigate, bambu, tapo, lifx, govee, wled, shelly, igd, synology, proxmox, helpers, calendar, profile
 # enabled = false       # désactive l'instance sans la supprimer
 
 [driver.options]        # s'applique au [[driver]] qui précède ; clés inconnues refusées
@@ -98,9 +98,9 @@ l'exige).
 - Un humain y range une valeur par un tube, jamais au clavier :
   `printf %s "$V" | moli-os secrets set <instance> <nom>` ; `moli-os secrets forget <instance> <nom>`.
   Redémarrer moli-os ensuite (les pilotes lisent leurs secrets au démarrage).
-- Seuls `z2m`, `zwave` et `rfxcom2mqtt` (`password_env`) et, en option, `hue` (`app_key_env`) lisent un
+- Seuls `z2m`, `zwave`, `rfxcom2mqtt` et `valetudo` (`password_env`) et, en option, `hue` (`app_key_env`) lisent un
   secret dans une variable d'environnement ; la config ne contient que le **nom** de la
-  variable. `z2m` lit aussi son mot de passe dans le coffre (`password`) quand `password_env` est
+  variable. `z2m` et `valetudo` lisent aussi leur mot de passe dans le coffre (`password`) quand `password_env` est
   absent : rien de secret dans l'environnement (qu'un outil de déploiement peut afficher).
 - Aucune surface ne sert jamais un secret.
 
@@ -804,6 +804,60 @@ discovery_topic = "homeassistant"  # défaut (homeassistant.discovery_topic du p
   typage, décodage des trames et des échos, encodage `on`, retrait, refus d'un sujet de
   commande étranger, collision d'identifiants, plafonds ; `src/lib.rs` : routage des
   sujets, état du pont, conditions du nettoyage, décision de commande.
+
+## `valetudo` : aspirateurs robots Valetudo (`crates/moli-valetudo`)
+
+- **Couvre** : tout robot qui tourne sous [Valetudo](https://valetudo.cloud) (Roborock, Dreame,
+  Xiaomi…), sans cloud. Une instance = un broker ; chaque robot qui y publie devient un appareil.
+- **Protocole** : MQTT local (1883 par défaut), convention Homie de Valetudo. Abonnement à
+  quelques sujets sous `{prefix}/+/` seulement : `$state`, `$name`, `$nodes`,
+  `StatusStateAttribute/+`, `BatteryStateAttribute/level`, `FanSpeedControlCapability/preset` et
+  son `$format`, `CurrentStatisticsCapability/+`. Jamais la carte (`MapData`, gros et fréquent).
+  Ordres sur `{prefix}/{identifiant}/BasicControlCapability/operation/set` (`START`, `STOP`,
+  `PAUSE`, `HOME`), `LocateCapability/locate/set` (`PERFORM`) et
+  `FanSpeedControlCapability/preset/set`.
+- **Configuration** :
+
+```toml
+[[driver]]
+id = "valetudo"
+kind = "valetudo"
+[driver.options]
+host = "192.168.1.x"
+# port = 1883
+# topic_prefix = "valetudo"              # « Topic prefix » de Valetudo
+# username = "moli-os"
+# password_env = "MOLI_VALETUDO_PASSWORD" # NOM de la variable ; sinon le `password` du coffre
+# client_id = "…"                        # défaut : moli-os-<instance>
+```
+
+- **Appareils** : un robot naît quand son `$nodes` arrive (ses capacités) ; ce qu'il a publié
+  avant (état retenu) est gardé et publié avec lui. Il est republié quand ses points changent
+  (puissances annoncées dans `$format`, capacités). Identité : `valetudo:<identifiant>`
+  (lettres, chiffres, `-` et `_`, 64 au plus) ; nom : `$name`. 16 robots au plus par instance.
+  Un robot retiré du broker n'est pas supprimé : il reste hors ligne.
+- **Points** (seulement si le robot a la capacité) : les clés des robots Tuya, que lit la carte
+  robot de l'Accueil (`VacuumCard.svelte`) : `clean`, `pause`, `dock` (écriture, `Control` :
+  accord humain pour un agent), `locate` (écriture), `state` (le mot de Valetudo : `docked`,
+  `idle`, `cleaning`, `paused`, `returning`, `error`, `moving`, `manual_control`), `battery` (%),
+  `fan_speed` (écriture, `Config`, les puissances du robot), `clean_time` (s) et `clean_area` (m²,
+  au dixième, depuis des cm²) si les statistiques courantes sont exposées, `fault` (`Alert` : état
+  `error` ou erreur d'une gravité autre que `none`) et `detail` (`error_description`).
+  Lus : `clean` vrai en `cleaning` ou `paused`, `pause` en `paused`, `dock` en `returning`.
+- **Ordres** : `clean` vrai → `START`, faux → `STOP` ; `pause` vrai → `PAUSE`, faux → `START`
+  (Valetudo reprend la session) ; `dock` vrai → `HOME`, faux → `STOP` ; `locate` vrai →
+  `PERFORM` ; `fan_speed` → la puissance, si le robot l'annonce. Refusés : broker injoignable,
+  robot inconnu ou hors ligne, capacité absente. Un ordre réussi est remis au broker : l'état
+  suit par les sujets du robot.
+- **Disponibilité** : `$state` à `ready` ; `lost` (testament MQTT), `disconnected`, `init` ou un
+  `$state` vidé : hors ligne.
+- **Pas encore** : nettoyage par pièce ou par zone, aller à un point, carte, consommables,
+  station (vidage, lavage), volume, verrouillage des touches.
+- **Tests** : `src/tests.rs` sur `integrations/valetudo/fixtures/retained.json` (construite
+  d'après la référence MQTT de Valetudo, **pas une capture**) : naissance avec `$nodes`, valeurs
+  d'avant gardées, puissances ajoutées, états, défaut, disponibilité, valeurs farfelues,
+  identifiants, plafond, ordres, décision de commande, mot de passe. **La boucle MQTT elle-même
+  (`run`) n'est couverte par aucun test.**
 
 ## `zigbee` : Zigbee natif, clé EZSP (`crates/moli-zigbee`)
 
@@ -2619,6 +2673,7 @@ ni pièce native). Il ne déplace jamais rien. Sans argument : plan à blanc ; `
 | `tapo` | `moli-tapo` | HTTP 80 + KLAP v2 | oui : tout | pas encore (cible : Tapo L530) |
 | `lifx` | `moli-lifx` | UDP 56700 (protocole LAN), diffusion | oui : marche, luminosité, température, couleur (selon le modèle) | LIFX White et Mini W (micrologiciel 3.90) : lecture et ordres ; couleur et température non testées |
 | `govee` | `moli-govee` | UDP 4001/4002/4003 (API locale Govee), multidiffusion | oui : marche, luminosité, couleur, température | pas encore (aucune lumière Govee disponible) |
+| `valetudo` | `moli-valetudo` | MQTT local (Valetudo, convention Homie) | oui : démarrer, pause, arrêt, retour à la base, sonner, aspiration | Xiaomi Mi Robot Vacuum 1re génération (Valetudo 2025.10.1) : lecture et tous les ordres |
 | `wled` | `moli-wled` | API JSON de WLED, HTTP 80 | oui : marche, luminosité, couleur, effet | WLED 16.0.1 sur ESP8266 : lecture et ordres |
 | `shelly` | `moli-shelly` | WebSocket local 80 (JSON-RPC Gen2), notifications poussées, digest SHA-256 | oui : sorties (`on`) | Pro 4PM, Pro 3EM (une phase câblée) : lecture identique à HA au Wh près ; ordre sur une sortie : pas encore |
 | `igd` | `moli-igd` | UPnP IGD (SSDP + SOAP) | non | Livebox |

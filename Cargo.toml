@@ -58,6 +58,7 @@ moli-tapo = { path = "crates/moli-tapo" }
 moli-lifx = { path = "crates/moli-lifx" }
 moli-govee = { path = "crates/moli-govee" }
 moli-wled = { path = "crates/moli-wled" }
+moli-valetudo = { path = "crates/moli-valetudo" }
 moli-shelly = { path = "crates/moli-shelly" }
 moli-izypower = { path = "crates/moli-izypower" }
 moli-solarman = { path = "crates/moli-solarman" }
