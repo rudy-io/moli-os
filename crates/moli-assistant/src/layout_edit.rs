@@ -203,6 +203,144 @@ pub fn set_home_card(
     Ok(Some(HomeList { before, after }))
 }
 
+/// What [`save_custom_card`] did with one of the house's cards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedCard {
+    /// A card of this id was there: replaced where it stood, its place on
+    /// the Accueil (`on_accueil`) unchanged.
+    Replaced { on_accueil: bool },
+    /// A new card, at the end of `cards`: never on the Accueil, a person puts
+    /// it there.
+    Added,
+    /// `cards` already holds `max` cards: nothing written.
+    Full,
+}
+
+/// Writes one of the house's cards (`cards`, #343) as an agent made it:
+/// replaced where it stood when its `id` is there, else added at the end.
+/// A new card never reaches the Accueil by itself: without a `home` list
+/// (every card shown), one is written first, the Accueil as it was
+/// (`known`: the Accueil's own cards). The card is written as given: the
+/// caller checked it.
+pub fn save_custom_card(path: &Path, card: &Json, max: usize, known: &[&str]) -> Result<SavedCard> {
+    let id = card
+        .get("id")
+        .and_then(Json::as_str)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "a card needs an `id`"))?
+        .to_owned();
+    let _one_at_a_time = EDITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut document = read(path)?;
+    let root = document
+        .as_object_mut()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "home.json is not an object"))?;
+    let cards = root.entry("cards").or_insert_with(|| json!([]));
+    let cards = cards
+        .as_array_mut()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "`cards` is not a list"))?;
+    let ids: Vec<String> = cards
+        .iter()
+        .filter_map(|c| c.get("id")?.as_str().map(str::to_owned))
+        .collect();
+    let saved = if ids.contains(&id) {
+        if let Some(old) = cards
+            .iter_mut()
+            .find(|c| c.get("id").and_then(Json::as_str) == Some(id.as_str()))
+        {
+            *old = card.clone();
+        }
+        let on_accueil = root
+            .get("home")
+            .and_then(Json::as_array)
+            .is_none_or(|list| {
+                list.iter()
+                    .any(|n| n.as_str() == Some(&format!("custom:{id}")))
+            });
+        SavedCard::Replaced { on_accueil }
+    } else {
+        if cards.len() >= max {
+            return Ok(SavedCard::Full);
+        }
+        cards.push(card.clone());
+        if !root.get("home").is_some_and(Json::is_array) {
+            let list: Vec<String> = ids
+                .iter()
+                .map(|i| format!("custom:{i}"))
+                .chain(known.iter().map(|n| (*n).to_owned()))
+                .collect();
+            root.insert("home".into(), json!(list));
+        }
+        SavedCard::Added
+    };
+    write(path, &document)?;
+    Ok(saved)
+}
+
+/// An agent asks that one of the house's cards be deleted (`by`: who asks,
+/// kept on the card as `delete_asked` until a person deletes or keeps it),
+/// or a person keeps it (`None`: the request is gone). `Ok(false)`: no card
+/// of this id, nothing written.
+pub fn ask_delete_custom_card(path: &Path, id: &str, by: Option<&str>) -> Result<bool> {
+    let _one_at_a_time = EDITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut document = read(path)?;
+    let Some(card) = document
+        .get_mut("cards")
+        .and_then(Json::as_array_mut)
+        .and_then(|cards| {
+            cards
+                .iter_mut()
+                .find(|c| c.get("id").and_then(Json::as_str) == Some(id))
+        })
+        .and_then(Json::as_object_mut)
+    else {
+        return Ok(false);
+    };
+    match by {
+        Some(by) => {
+            card.insert("delete_asked".into(), json!(by));
+        }
+        None => {
+            if card.remove("delete_asked").is_none() {
+                return Ok(true);
+            }
+        }
+    }
+    write(path, &document)?;
+    Ok(true)
+}
+
+/// Takes one of the house's cards away: out of `cards`, and its name out of
+/// the Accueil's list. `Ok(None)`: no card of this id, nothing written;
+/// `Ok(Some(card))`: the card that was there.
+pub fn delete_custom_card(path: &Path, id: &str) -> Result<Option<Json>> {
+    let _one_at_a_time = EDITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut document = read(path)?;
+    let root = document
+        .as_object_mut()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "home.json is not an object"))?;
+    let Some(cards) = root.get_mut("cards").and_then(Json::as_array_mut) else {
+        return Ok(None);
+    };
+    let Some(at) = cards
+        .iter()
+        .position(|c| c.get("id").and_then(Json::as_str) == Some(id))
+    else {
+        return Ok(None);
+    };
+    let gone = cards.remove(at);
+    let name = format!("custom:{id}");
+    if let Some(list) = root.get_mut("home").and_then(Json::as_array_mut) {
+        list.retain(|n| n.as_str() != Some(name.as_str()));
+    }
+    write(path, &document)?;
+    Ok(Some(gone))
+}
+
 /// Renames a room, the old name kept as an alias (so labels and devices that
 /// still say the old name keep resolving to the room). A room the file does
 /// not list yet (the devices name it) is added.
@@ -467,6 +605,71 @@ mod tests {
     }
 
     #[test]
+    fn an_agents_new_card_never_reaches_the_accueil_by_itself() {
+        const KNOWN: &[&str] = &["warmth", "lights"];
+        let path = file(Some(
+            r#"{"title":"Chez nous","cards":[{"id":"portail","rows":[]}]}"#,
+        ));
+        let card = json!({ "id": "garage", "title": "Garage", "rows": [[{ "device": "a:1" }]] });
+        assert_eq!(
+            save_custom_card(&path, &card, 12, KNOWN).unwrap(),
+            SavedCard::Added
+        );
+        let written = json_of(&path);
+        // No list before: the Accueil as it was is written, without the new card.
+        assert_eq!(
+            written["home"],
+            json!(["custom:portail", "warmth", "lights"])
+        );
+        assert_eq!(written["cards"][1], card);
+        assert_eq!(written["title"], "Chez nous");
+
+        // Replaced where it stood; a person had put it on the Accueil.
+        set_home_card(&path, "custom:garage", true, KNOWN).unwrap();
+        let again = json!({ "id": "garage", "title": "Atelier", "rows": [] });
+        assert_eq!(
+            save_custom_card(&path, &again, 12, KNOWN).unwrap(),
+            SavedCard::Replaced { on_accueil: true }
+        );
+        let written = json_of(&path);
+        assert_eq!(written["cards"][1], again);
+        assert_eq!(written["cards"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_full_house_of_cards_takes_no_more_and_is_untouched() {
+        let content = r#"{"cards":[{"id":"a","rows":[]}]}"#;
+        let path = file(Some(content));
+        let card = json!({ "id": "b", "rows": [] });
+        assert_eq!(
+            save_custom_card(&path, &card, 1, &[]).unwrap(),
+            SavedCard::Full
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        // Replacing one stays possible.
+        let a = json!({ "id": "a", "title": "A", "rows": [] });
+        assert_eq!(
+            save_custom_card(&path, &a, 1, &[]).unwrap(),
+            SavedCard::Replaced { on_accueil: true }
+        );
+    }
+
+    #[test]
+    fn a_card_deleted_leaves_the_cards_and_the_accueil() {
+        let path = file(Some(
+            r#"{"home":["custom:a","lights","custom:b"],"cards":[{"id":"a","rows":[]},{"id":"b","rows":[]}]}"#,
+        ));
+        let gone = delete_custom_card(&path, "a").unwrap();
+        assert_eq!(gone, Some(json!({ "id": "a", "rows": [] })));
+        let written = json_of(&path);
+        assert_eq!(written["home"], json!(["lights", "custom:b"]));
+        assert_eq!(written["cards"], json!([{ "id": "b", "rows": [] }]));
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(delete_custom_card(&path, "a").unwrap(), None);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
     fn a_card_and_a_brick_changed_one_after_the_other_both_stay() {
         let path = file(Some(r#"{"home":["energy","lights"]}"#));
         set_home_card(&path, "energy", false, &["energy", "lights"]).unwrap();
@@ -482,6 +685,8 @@ mod tests {
         assert!(set_hidden(&path, "a:1", true).is_err());
         assert!(rename_room(&path, "Salon", "Séjour").is_err());
         assert!(set_home_card(&path, "energy", false, &["energy"]).is_err());
+        assert!(save_custom_card(&path, &json!({ "id": "a", "rows": [] }), 12, &[]).is_err());
+        assert!(delete_custom_card(&path, "a").is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ pas du json");
     }
 

@@ -681,6 +681,8 @@ async fn a_grant_reaches_the_tools_of_its_scope_and_a_replayed_refresh_revokes_i
     for closed in [
         "set_label",
         "rename_room",
+        "save_card",
+        "delete_card",
         "approve_automation",
         "decide_request",
         "camera_snapshot",

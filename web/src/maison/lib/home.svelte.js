@@ -82,6 +82,22 @@ export async function placeCard(name, on) {
   }
 }
 
+/** One of the house's cards deleted (`keep` false) or kept, by a person,
+ *  when an agent asked that it be deleted (`delete_card`). */
+export async function decideCardDeletion(id, keep) {
+  const url = `/api/home/custom/${encodeURIComponent(id)}${keep ? '/keep' : ''}`;
+  try {
+    const res = await fetch(url, { method: keep ? 'POST' : 'DELETE' });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error ?? res.statusText);
+    await reloadLayout();
+    return true;
+  } catch (err) {
+    note(err.message, 'warn');
+    return false;
+  }
+}
+
 export function note(text, tone = 'info') {
   // The same words already on screen: once is enough (fifteen volume presses
   // that all fail must not stack fifteen banners).
