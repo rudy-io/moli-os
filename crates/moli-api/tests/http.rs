@@ -4790,6 +4790,15 @@ async fn an_agent_writes_a_card_and_a_person_decides_what_the_accueil_shows() {
             json!({ "id": "icone", "icon": "licorne", "rows": [[{ "device": "fake:lamp" }]] }),
             "licorne",
         ),
+        // Every reason at once: the icon and the device.
+        (
+            json!({ "id": "deux", "icon": "licorne", "rows": [[{ "device": "z2m:absent" }]] }),
+            "licorne",
+        ),
+        (
+            json!({ "id": "deux", "icon": "licorne", "rows": [[{ "device": "z2m:absent" }]] }),
+            "z2m:absent",
+        ),
     ] {
         let (answer, error) = mcp_call(&addr, "save_card", json!({ "card": wrong })).await;
         assert!(error, "{wrong}: {answer}");

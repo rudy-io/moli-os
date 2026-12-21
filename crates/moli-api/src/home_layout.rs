@@ -413,9 +413,6 @@ pub(crate) fn card_errors(card: &Value, devices: &[DeviceView]) -> Vec<String> {
     let layout = serde_json::json!({ "cards": [card] });
     let mut out = Vec::new();
     card_warnings(layout.get("cards"), &mut out);
-    if !out.is_empty() {
-        return out;
-    }
     let devices_by_id: HashMap<&DeviceId, &DeviceView> =
         devices.iter().map(|v| (&v.device.id, v)).collect();
     let id = card.get("id").and_then(Value::as_str).unwrap_or_default();
@@ -449,7 +446,7 @@ pub(crate) fn card_errors(card: &Value, devices: &[DeviceView]) -> Vec<String> {
             }
         }
     }
-    if items == 0 {
+    if items == 0 && card.get("rows").is_some_and(Value::is_array) {
         out.push(format!("card « {id} »: `rows` holds no item"));
     }
     out
