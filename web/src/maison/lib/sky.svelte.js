@@ -5,7 +5,12 @@
 
 import { t, locale } from '../../lib/i18n.svelte.js';
 
-export const sky = $state({ forecast: null, map: null });
+class Sky {
+  forecast = $state(null);
+  // Raw: thousands of numbers, always replaced whole, read at every pixel.
+  map = $state.raw(null);
+}
+export const sky = new Sky();
 
 const FORECAST_EVERY = 15 * 60_000;
 const MAP_EVERY = 30 * 60_000;
@@ -25,9 +30,13 @@ async function loadForecast() {
 }
 
 let landTries = 0;
+let mapAt = 0;
 async function loadMap() {
   const m = await json('/api/weather/map');
-  if (m?.weather?.hours?.length) sky.map = m;
+  if (m?.weather?.hours?.length) {
+    sky.map = m;
+    mapAt = Date.now();
+  }
   // The land comes a little later the very first time: asked again soon.
   if (m && !m.land && landTries++ < 6) setTimeout(loadMap, 20_000);
 }
@@ -38,7 +47,9 @@ let timers = [];
 export function watchSky() {
   if (watchers++ === 0) {
     loadForecast();
-    loadMap();
+    // Back on the page: the map already there is kept while it is fresh, and
+    // its drawing with it (a wall screen redraws it in more than a second).
+    if (!sky.map?.land || Date.now() - mapAt >= MAP_EVERY) loadMap();
     timers = [setInterval(loadForecast, FORECAST_EVERY), setInterval(loadMap, MAP_EVERY)];
   }
   return () => {
