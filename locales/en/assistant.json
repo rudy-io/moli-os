@@ -306,5 +306,22 @@
   "assistant.tools.problems.description": "Read current alarms, offline devices, low batteries and pending approvals. Changes nothing.",
   "assistant.flyer.question": "photo of a document (events)",
   "assistant.flyer.events_one": "{count} event read",
-  "assistant.flyer.events_other": "{count} events read"
+  "assistant.flyer.events_other": "{count} events read",
+  "assistant.asks.show": "show|display|let me see|i want to see|i'd like to see|bring up",
+  "assistant.asks.act": "turn|switch|set|open|close|shut|start|stop|pause|play|put|dim|raise|lower|lock|unlock|make|press|change|mute|unmute|skip|run|launch|activate|deactivate|enable|disable|increase|decrease|warm|cool|heat|resume|vacuum|clean|dock|plug|unplug|send|announce|i want|i'd like|louder|quieter|brighter|darker|warmer|cooler|next|previous|lights on|lights off|light on|light off",
+  "assistant.asks.act_first": "on|off",
+  "assistant.asks.automate": "when|whenever|if|every|each|as soon as|remind|warn|alert|notify|let me know|schedule|automation|automations|automate|routine|scenario|morning|noon|evening|midnight|night|tonight|tomorrow|hour|hours|minutes|monday|tuesday|wednesday|thursday|friday|saturday|sunday|sunrise|sunset",
+  "assistant.asks.question": "what|which|how|why|where|who|is the|are the|is my|are my|did the|does the|has the|and what|and how|and why",
+  "assistant.asks.compound": "and turn|and switch|and set|and open|and close|and start|and stop|and put|and dim|and play|then",
+  "assistant.asks.yes": "yes|yeah|yep|ok|okay|sure|go ahead|do it|please|that's right|exactly|of course|perfect",
+  "assistant.asks.no": "no|nope|don't|cancel|never mind",
+  "assistant.asks.follow": "and|too|also|as well|same|again|instead|rather",
+  "assistant.asks.admits": "fail|didn't work|did not work|couldn't|could not|can't|cannot|unable|error|not reach|unreachable|no answer|doesn't exist|does not exist|not found|wasn't",
+  "assistant.asks.not_asked": "Nothing was done: the words heard do not clearly ask for this action, the transcription may be wrong. If the person asked a question, answer it. Otherwise say in a few words what you heard and ask one short question about what they want (\"Do you want me to turn on the living room?\"). Do not act in this turn, do not say it is done.",
+  "assistant.reply.failed": "That didn't work: {devices}.",
+  "assistant.reply.partly_failed": "Done for {done}, but it didn't work for {failed}.",
+  "assistant.reply.no_such_device": "I couldn't find that device, nothing changed.",
+  "assistant.tools.failed_note": "Failed: nothing changed. Say so plainly. Try again only if can_be_set holds exactly what the person asked for.",
+  "assistant.prompt.spoken_show": "\n\nThe person asks to see something on the screen: call `show` with that card (a card of the house: kind custom and its id), even if its name was misheard and only one is close, and add a few short words. Showing is never a `set` nor an `automation`. If nothing matches, say so and ask which one.",
+  "assistant.prompt.no_screen": "\n\nThe person asks to see something, but speaks to a box with no screen: say you cannot show it here, and give the gist in words if you know it. Call neither `set` nor `automation` for that."
 }

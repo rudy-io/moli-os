@@ -183,15 +183,20 @@ export async function stopRecording() {
   frames = [];
   moli.voice = 'idle';
   if (text) await ask(text, recordingSurface, true);
-  else note(t('moli.voix.rien_entendu'));
+  else if (text === '') note(t('moli.voix.rien_entendu'));
 }
 
-/** WAV → text, or '' (nothing heard, or a failure already said). */
+/** WAV → text, '' (nothing heard, or a failure already said), or null (heard,
+ *  but not words of the house: asked to say it again). */
 export async function transcribe(wav) {
   try {
     const res = await fetch('/api/assistant/listen', { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: wav });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error ?? res.statusText);
+    if (body.unclear) {
+      note(t('moli.voix.repete'));
+      return null;
+    }
     return body.text ?? '';
   } catch {
     note(t('moli.voix.pas_compris'), 'error');

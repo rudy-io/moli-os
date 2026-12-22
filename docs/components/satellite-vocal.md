@@ -416,7 +416,8 @@ C'est une commande comme une autre — **la garde s'applique** (pièce protégé
    « allume le salon ». Après une simple réponse (l'heure, la météo, « je ne comprends pas »),
    la réponse est dite puis le carillon clôt la conversation. Sans cette règle, un salon
    vivant était pris pour la question suivante, et la suivante, pendant des minutes
-   (7 nov. 2026). Sinon, retour à `idle`.
+   (7 nov. 2026). Exception : quand Moli n'a pas agi parce que la phrase ne le demandait pas
+   clairement et qu'il pose une question, il écoute la réponse (« oui »). Sinon, retour à `idle`.
 8. Pour raccrocher : une phrase de fin dite seule (« merci », « c'est tout », « stop »,
    « au revoir »…), une **phrase d'arrêt n'importe où dans ce qui est dit** (« arrête de nous
    écouter », « tais-toi », « éteins-toi », « laisse tomber », « chut », « ça suffit » :

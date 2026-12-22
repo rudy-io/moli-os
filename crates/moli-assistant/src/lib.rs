@@ -22,6 +22,7 @@ mod door;
 mod energy_tools;
 mod exchanges;
 mod flyer;
+mod heard;
 mod house;
 mod house_model;
 mod house_tools;
@@ -220,7 +221,7 @@ fn default_model() -> String {
 }
 
 fn default_transcribe() -> String {
-    "gpt-4o-mini-transcribe".into()
+    "gpt-transcribe".into()
 }
 
 fn default_speech_model() -> String {
@@ -479,6 +480,10 @@ pub struct Reply {
     /// The rule of the house that answered instead of the model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule: Option<u64>,
+    /// The answer asks what was meant instead of acting on words that did not
+    /// ask for it: a satellite listens again.
+    #[serde(skip)]
+    pub asks: bool,
     /// The tools called, for the history.
     #[serde(skip)]
     pub tools: Vec<String>,
@@ -747,9 +752,28 @@ impl Assistant {
         )
     }
 
-    /// Speech to text: the cloud first, the local Whisper (WAV only) when
-    /// it fails or is off.
+    /// What someone of the household said, with the house's names to help;
+    /// nothing when the room was taken for speech (another alphabet, the names
+    /// read back).
     pub async fn listen(&self, audio: &[u8], mime: &str) -> Result<Heard, AssistantError> {
+        let vocabulary = self.vocabulary().await;
+        let mut heard = self.transcribe(audio, mime, &vocabulary).await?;
+        if heard::foreign_script(&heard.text) || heard::echoes(&heard.text, &vocabulary) {
+            tracing::info!(heard = %heard.text, "not the household's words, heard as nothing");
+            heard.text.clear();
+            heard.unclear = true;
+        }
+        Ok(heard)
+    }
+
+    /// Speech to text: the cloud first, the local Whisper (WAV only) when
+    /// it fails or is off. `vocabulary`: names it may hear.
+    pub(crate) async fn transcribe(
+        &self,
+        audio: &[u8],
+        mime: &str,
+        vocabulary: &[String],
+    ) -> Result<Heard, AssistantError> {
         let c = &self.0.config;
         let local = voice::host_port(&c.local_listen);
         if c.transcribe_model.is_empty() && local.is_none() {
@@ -771,7 +795,7 @@ impl Assistant {
                 Ok(key) => match self
                     .0
                     .endpoint
-                    .transcribe(key.as_deref(), &c.transcribe_model, audio, mime)
+                    .transcribe(key.as_deref(), &c.transcribe_model, audio, mime, vocabulary)
                     .await
                 {
                     Ok(text) => {
@@ -780,6 +804,7 @@ impl Assistant {
                         return Ok(Heard {
                             text,
                             engine: "cloud",
+                            unclear: false,
                         });
                     }
                     Err(e) => {
@@ -798,6 +823,7 @@ impl Assistant {
                     Heard {
                         text,
                         engine: "local",
+                        unclear: false,
                     }
                 })
                 .map_err(|e| AssistantError::Upstream(e.to_string()));
@@ -1292,21 +1318,25 @@ impl Assistant {
     ) -> Result<Reply, AssistantError> {
         let page = turn.surface.as_deref() == Some("page");
         let power = self.power_now().await;
+        let asked = heard::asked(&turn.messages);
         let mut messages = vec![json!({ "role": "system", "content": with_voice(
                 self.system_prompt(layout, page, &power)
                     + &self.web_line()
                     + &moli_i18n::tr!("assistant.mascot.instructions"),
                 turn.spoken,
-            ) })];
+            ) + &screen_line(turn, asked) })];
         messages.extend(recent(&turn.messages));
 
-        let offered = self.offered_tools(turn.spoken);
+        // Spoken, the screen is offered to who asks for it and has one.
+        let blind = turn.spoken && (!asked.show || heard_by_satellite(turn));
+        let offered = self.offered_tools(turn.spoken, blind);
         let mut run = Run {
             asker: turn.asker.clone().unwrap_or_default(),
             voice: heard_by_satellite(turn),
             // The agent's words, brought back by the conversation inside a
             // reply of Moli's: still not an order.
             heard_agent: self.relays_agent(&turn.messages),
+            asked,
             spoken: turn.spoken,
             meanwhile: turn.meanwhile.clone(),
             ..Run::default()
@@ -1409,7 +1439,8 @@ impl Assistant {
                 .as_str()
                 .and_then(|a| serde_json::from_str(a).ok())
                 .unwrap_or_else(|| json!({}));
-            if let Some(words) = waiting_words(name)
+            if !heard::held_back(name, run)
+                && let Some(words) = waiting_words(name)
                 && let Some(meanwhile) = run.meanwhile.take()
             {
                 let _ = meanwhile.send(words);
@@ -1491,6 +1522,7 @@ impl Assistant {
             house: false,
             undoable: false,
             rule: None,
+            asks: false,
             tools: run.tools,
             search_cost: run.search_cost,
             draft_cost: run.draft_cost,
@@ -1513,8 +1545,13 @@ impl Assistant {
             }
         }
         let whole = once(text);
-        let filtered = trim_filler(&whole, !run.cards.is_empty());
-        let reply = spoken_reply(&whole, filtered, &run);
+        // Unsure of what was meant, the question is the answer: kept.
+        let filtered = if run.doubt {
+            whole.trim().to_owned()
+        } else {
+            trim_filler(&whole, !run.cards.is_empty())
+        };
+        let reply = heard::truthful(spoken_reply(&whole, filtered, &run), &run.actions);
         if run.heard_agent {
             self.remember_relay(&reply);
         }
@@ -1541,6 +1578,7 @@ impl Assistant {
             house: false,
             undoable: false,
             rule: None,
+            asks: run.doubt && whole.trim_end().ends_with('?'),
             tools: run.tools,
             search_cost: run.search_cost,
             draft_cost: run.draft_cost,
@@ -1686,14 +1724,17 @@ impl Assistant {
         .render()
     }
 
-    /// The tools offered for one turn. Spoken, nobody waits for cards: no
-    /// `show`, one round trip less (the screen still gets the cards the
-    /// question calls for). Handing over only when an agent is there.
-    fn offered_tools(&self, spoken: bool) -> Json {
+    /// The tools offered for one turn. `blind`: spoken without asking to see
+    /// anything, nobody waits for cards: no `show`, one round trip less (the
+    /// screen still gets the cards the question calls for). Handing over only
+    /// when an agent is there.
+    fn offered_tools(&self, spoken: bool, blind: bool) -> Json {
         let mut offered = tools();
         if let Some(list) = offered.as_array_mut() {
-            if spoken {
+            if blind {
                 list.retain(|t| t["function"]["name"] != "show");
+            }
+            if spoken {
                 list.push(end_tool());
             }
             if self.position().is_some() {
@@ -1714,6 +1755,11 @@ impl Assistant {
         // tool it was not given.
         if run.heard_agent && ACTS.contains(&name) {
             return json!({ "error": format!("{name} is not offered after the agent's words") });
+        }
+        if heard::held_back(name, run) {
+            tracing::info!(tool = name, "held back: the words heard do not ask for it");
+            run.doubt = true;
+            return heard::not_asked();
         }
         match name {
             "get_device" => self.get_device(args, layout),
@@ -2061,7 +2107,17 @@ impl Assistant {
             Err(e) => {
                 action.status = "failed";
                 action.error = Some(e.to_string());
-                json!({ "status": "failed", "error": e.to_string() })
+                let writable = action
+                    .point
+                    .split()
+                    .map(|(d, _)| self.writable_points(&d))
+                    .unwrap_or_default();
+                json!({
+                    "status": "failed",
+                    "error": e.to_string(),
+                    "note": moli_i18n::tr!("assistant.tools.failed_note"),
+                    "can_be_set": writable,
+                })
             }
         };
         run.actions.push(action);
@@ -2274,6 +2330,10 @@ struct Run {
     heard_agent: bool,
     /// The answer will be heard (`Turn::spoken`).
     spoken: bool,
+    /// What the person's words ask for, and whether a tool was held back
+    /// because they did not (`heard::held_back`).
+    asked: heard::Asked,
+    doubt: bool,
     /// Where the words to say while a tool works go, until they are said:
     /// once a turn.
     meanwhile: Option<moli_runtime::voice::Meanwhile>,
@@ -3095,6 +3155,18 @@ fn with_voice(prompt: String, spoken: bool) -> String {
     }
 }
 
+/// Asked aloud to show something: on the screen that heard it, or, from a
+/// satellite, which has none, said so.
+fn screen_line(turn: &Turn, asked: heard::Asked) -> String {
+    if !turn.spoken || !asked.show {
+        String::new()
+    } else if heard_by_satellite(turn) {
+        moli_i18n::tr!("assistant.prompt.no_screen")
+    } else {
+        moli_i18n::tr!("assistant.prompt.spoken_show")
+    }
+}
+
 /// A catalogue entry that is a list of words, `|` between them (the words
 /// the safety nets look for in the house's language).
 fn word_list(key: &str) -> Vec<String> {
@@ -3654,7 +3726,7 @@ mod tests {
         let moli = Assistant::new(lamp_hub().await, None, None, None, config).unwrap();
         assert!(moli.0.hermes.is_none());
         assert!(
-            !names(&moli.offered_tools(false))
+            !names(&moli.offered_tools(false, false))
                 .iter()
                 .any(|n| n == "delegate")
         );
@@ -3681,7 +3753,7 @@ mod tests {
             status["note"].is_string() && status.get("answer").is_none(),
             "{status}"
         );
-        let offered = moli.offered_tools(false);
+        let offered = moli.offered_tools(false, false);
         assert!(
             names(&tools_for(&offered, &by("person:claire")))
                 .iter()
@@ -4435,7 +4507,7 @@ mod tests {
         )
         .unwrap();
         let reply = moli
-            .turn(spoken("Turn the lamp on, check it, then turn it off."))
+            .turn(spoken("Allume la lampe, vérifie, puis éteins-la."))
             .await
             .unwrap();
         assert_eq!(reply.actions.len(), 2);
@@ -4452,6 +4524,83 @@ mod tests {
                 .value,
             Value::Bool(false)
         );
+    }
+
+    /// « Montre la carte et ses agents » (21 Dec. 2026): the screen is offered,
+    /// an order or an automation is held back, and Moli's question is kept.
+    #[tokio::test]
+    async fn words_that_ask_for_no_order_give_none() {
+        let call = |name: &str, args: Json| {
+            json!({"choices":[{"message":{"content":null,"tool_calls":[{
+                "id":"c","type":"function","function":{"name":name,"arguments":args.to_string()}
+            }]}}]})
+            .to_string()
+        };
+        let question = "J'ai entendu « la carte et ses agents ». Tu veux voir quelle carte ?";
+        let (url, asked) = crate::llm::tests::fake_provider(vec![
+            call("automation", json!({"request":"afficher la carte"})),
+            call(
+                "set",
+                json!({"point":"fake:lamp/on","value":true,"say":"C'est allumé.","complete":true}),
+            ),
+            json!({"choices":[{"message":{"content":question}}]}).to_string(),
+        ])
+        .await;
+        let config = serde_json::from_value(json!({ "base_url": url })).unwrap();
+        let moli = Assistant::new(lamp_hub().await, None, None, None, config).unwrap();
+        let reply = moli
+            .turn(spoken("Montre la carte et ses agents."))
+            .await
+            .unwrap();
+        assert_eq!(reply.reply, question);
+        assert!(reply.asks && reply.actions.is_empty(), "{reply:?}");
+        assert_eq!(
+            moli.0
+                .hub
+                .state(&PointId::from("fake:lamp/on"))
+                .unwrap()
+                .value,
+            Value::Bool(false)
+        );
+        let asked = asked.lock().unwrap();
+        assert!(asked[0].contains(r#""name":"show""#));
+        assert!(asked[2].contains("not_done"), "{}", asked[2]);
+    }
+
+    /// Written, an order needs no such words: nothing was misheard.
+    #[tokio::test]
+    async fn a_written_order_is_not_held_back() {
+        let moli = moli_with_lamp(
+            br#"{"choices":[{"message":{"role":"assistant",
+            "content":null,
+            "tool_calls":[{"id":"c1","type":"function","function":{"name":"set",
+            "arguments":"{\"point\":\"fake:lamp/on\",\"value\":true,\"say\":\"C'est fait.\"}"}}]}}]}"#,
+        )
+        .await;
+        let turn: Turn = serde_json::from_value(json!({
+            "messages": [{ "role": "user", "content": "Lampe" }],
+        }))
+        .unwrap();
+        assert_eq!(moli.turn(turn).await.unwrap().actions[0].status, "done");
+    }
+
+    /// A box has no screen: `show` is not offered, and it is told so.
+    #[tokio::test]
+    async fn a_satellite_is_told_it_has_no_screen() {
+        let (url, asked) = crate::llm::tests::fake_provider(vec![
+            json!({"choices":[{"message":{"content":"Je ne peux pas l'afficher ici."}}]})
+                .to_string(),
+        ])
+        .await;
+        let config = serde_json::from_value(json!({ "base_url": url })).unwrap();
+        let moli = Assistant::new(lamp_hub().await, None, None, None, config).unwrap();
+        let mut turn = spoken("Montre la météo");
+        turn.surface = Some("satellite".into());
+        turn.asker = Some("satellite:esphome:a".into());
+        moli.turn(turn).await.unwrap();
+        let asked = asked.lock().unwrap();
+        assert!(!asked[0].contains(r#""name":"show""#));
+        assert!(asked[0].contains("sans écran"), "{}", asked[0]);
     }
 
     /// An order that failed is not announced as done: the model hears the

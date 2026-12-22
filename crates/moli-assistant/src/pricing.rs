@@ -58,6 +58,7 @@ pub(crate) fn hear(model: &str, seconds: f64) -> f64 {
     let per_minute = match model {
         "" => 0.0,
         m if m.starts_with("gpt-4o-mini-transcribe") => 0.003,
+        m if m.starts_with("gpt-transcribe") => 0.0045,
         _ => 0.006,
     };
     per_minute * seconds / 60.0

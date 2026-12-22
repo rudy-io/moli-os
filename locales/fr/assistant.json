@@ -306,5 +306,22 @@
   "assistant.tools.problems.description": "Lecture des problèmes actuels : alarmes, appareils injoignables, batteries faibles et validations en attente. Ne change rien.",
   "assistant.flyer.question": "photo d’un document (événements)",
   "assistant.flyer.events_one": "{count} événement lu",
-  "assistant.flyer.events_other": "{count} événements lus"
+  "assistant.flyer.events_other": "{count} événements lus",
+  "assistant.asks.show": "montre|montrer|montrez|affiche|afficher|affichez|fais voir|faire voir|fait voir|je veux voir|je voudrais voir|j'aimerais voir|laisse voir",
+  "assistant.asks.act": "allume|allumer|allumez|rallume|rallumer|éteins|éteindre|éteignez|eteins|eteindre|ouvre|ouvrir|ouvrez|ferme|fermer|fermez|mets|mettre|mettez|remets|remettre|règle|régler|regle|baisse|baisser|monte|monter|remonte|remonter|descends|descendre|augmente|augmenter|diminue|diminuer|réduis|réduire|tamise|tamiser|lance|lancer|relance|démarre|démarrer|arrête|arrêter|arrete|coupe|couper|active|activer|désactive|désactiver|appuie|appuyer|joue|jouer|change|changer|passe|passer|chauffe|chauffer|réchauffe|refroidis|rafraîchis|aspire|aspirer|nettoie|nettoyer|verrouille|verrouiller|déverrouille|déverrouiller|branche|brancher|débranche|débrancher|envoie|envoyer|annonce|annoncer|fais|faire|reprends|rentre|renvoie|appelle|bascule|je veux|je voudrais|j'aimerais|plus fort|moins fort|plus chaud|plus froid|moins chaud|moins froid|plus clair|plus sombre|pause|stop|silence|suivant|suivante|précédent|précédente",
+  "assistant.asks.act_first": "éteint|éteinds|allumé|allumée|allumés|ouvert|ouvrez|fermé|fermés|met|arrêté|coupé|lancé|baissé|monté",
+  "assistant.asks.automate": "quand|lorsque|lorsqu|dès|si|chaque|tous les|toutes les|rappelle|rappeler|préviens|prévenir|avertis|avertir|alerte|alerter|signale|programme|programmer|planifie|planifier|automatisme|automatismes|automatisation|automatisations|automatise|routine|scénario|matin|midi|soir|minuit|nuit|demain|heure|heures|minutes|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|lever du soleil|coucher du soleil",
+  "assistant.asks.question": "quel|quelle|quels|quelles|combien|pourquoi|comment|où|qui|à quelle|depuis quand|est-ce que le|est-ce que la|est-ce que les|est-ce que l'|et quel|et quelle|et combien|et pourquoi|et comment",
+  "assistant.asks.compound": "et allume|et éteins|et mets|et ouvre|et ferme|et règle|et baisse|et monte|et lance|et arrête|et coupe|puis",
+  "assistant.asks.yes": "oui|ouais|ok|okay|d'accord|vas-y|allez|c'est ça|exactement|bien sûr|volontiers|s'il te plaît|je confirme|parfait",
+  "assistant.asks.no": "non|pas la peine|laisse|surtout pas|annule",
+  "assistant.asks.follow": "et|aussi|pareil|également|encore|plutôt",
+  "assistant.asks.admits": "échou|échec|pas réussi|pas pu|pas marché|pas fonctionné|impossible|erreur|ne peux pas|ne peut pas|n'arrive pas|injoignable|pas répondu|ne répond pas|n'existe pas|pas trouvé|pas été",
+  "assistant.asks.not_asked": "Rien n'a été fait : les mots entendus ne demandent pas clairement cette action, la dictée s'est peut-être trompée. Si la personne posait une question, réponds-y. Sinon, dis en quelques mots ce que tu as entendu et pose une seule question courte sur ce qu'elle veut (« Tu veux que j'allume le salon ? »). N'agis pas dans ce tour, ne dis pas que c'est fait.",
+  "assistant.reply.failed": "Ça n'a pas marché : {devices}.",
+  "assistant.reply.partly_failed": "C'est fait pour {done}, mais ça n'a pas marché pour {failed}.",
+  "assistant.reply.no_such_device": "Je n'ai pas trouvé cet appareil, rien n'a changé.",
+  "assistant.tools.failed_note": "Échec : rien n'a changé. Dis-le clairement. Ne réessaie que si can_be_set contient exactement ce que la personne a demandé.",
+  "assistant.prompt.spoken_show": "\n\nLa personne demande à voir quelque chose à l'écran : appelle `show` avec la carte demandée (une carte de la maison : kind custom et son id), même si son nom a été mal transcrit et qu'un seul ressemble, et ajoute quelques mots courts. Montrer n'est jamais un `set` ni une `automation`. Si rien ne correspond, dis-le et demande laquelle.",
+  "assistant.prompt.no_screen": "\n\nLa personne demande à voir quelque chose, mais elle parle à un boîtier sans écran : dis que tu ne peux pas l'afficher ici, et donne l'essentiel en mots si tu le connais. N'appelle ni `set` ni `automation` pour ça."
 }

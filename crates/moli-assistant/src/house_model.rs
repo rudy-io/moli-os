@@ -770,7 +770,7 @@ impl Assistant {
         }
     }
 
-    fn directory(&self) -> Option<std::sync::Arc<dyn crate::Directory>> {
+    pub(crate) fn directory(&self) -> Option<std::sync::Arc<dyn crate::Directory>> {
         self.0
             .directory
             .read()

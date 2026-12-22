@@ -275,9 +275,10 @@ pub(crate) async fn listen(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     match moli.listen(&audio, mime).await {
-        Ok(heard) => {
-            axum::Json(json!({ "text": heard.text, "engine": heard.engine })).into_response()
-        }
+        Ok(heard) => axum::Json(
+            json!({ "text": heard.text, "engine": heard.engine, "unclear": heard.unclear }),
+        )
+        .into_response(),
         Err(e) => failure(&e),
     }
 }

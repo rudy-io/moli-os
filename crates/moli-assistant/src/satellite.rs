@@ -110,22 +110,6 @@ pub(crate) fn hush(reply: &mut Reply) {
     reply.end = true;
 }
 
-/// Most of what was heard is in another alphabet: the transcription took the
-/// room for Russian or Chinese (7 Nov. 2026: « Семакия пишет », « 你都好食 »).
-/// The house speaks French or English: nobody spoke to Moli.
-fn foreign_script(text: &str) -> bool {
-    let latin = |c: char| {
-        c.is_ascii_alphabetic() || matches!(c, '\u{00C0}'..='\u{024F}' | '\u{1E00}'..='\u{1EFF}')
-    };
-    let (letters, latins) = text
-        .chars()
-        .filter(|c| c.is_alphabetic())
-        .fold((0usize, 0usize), |(all, l), c| {
-            (all + 1, l + usize::from(latin(c)))
-        });
-    letters > 0 && latins * 2 < letters
-}
-
 impl Assistant {
     /// Says `text` on a speaker (`point`, its `announce` point) and waits until
     /// it has said it: its `speaking` point holds the words while it says them.
@@ -271,15 +255,7 @@ impl VoiceBrain for Assistant {
             let heard = self.listen(&wav, "audio/wav").await;
             // Its recording goes with the turn that follows.
             self.note_heard(voice::seconds_of(&wav, "audio/wav"), audio);
-            heard
-                .map(|heard| {
-                    if foreign_script(&heard.text) {
-                        tracing::info!(heard = %heard.text, "satellite: another alphabet, heard as nothing");
-                        return String::new();
-                    }
-                    heard.text
-                })
-                .map_err(|e| e.to_string())
+            heard.map(|heard| heard.text).map_err(|e| e.to_string())
         })
     }
 
@@ -316,7 +292,8 @@ impl VoiceBrain for Assistant {
                     // cuisine aussi »). After a plain answer, a lively room was
                     // heard as the next question, and the next, for minutes
                     // (7 Nov. 2026).
-                    closes: reply.end || !acted(&reply),
+                    // Unless Moli asked what was meant: « oui » must be heard.
+                    closes: reply.end || !(acted(&reply) || reply.asks),
                     text: reply.reply,
                 })
                 .map_err(|e| e.to_string())
@@ -889,23 +866,6 @@ mod tests {
             "",
         ] {
             assert!(!asks_to_stop(said, &stop), "{said}");
-        }
-    }
-
-    #[test]
-    fn another_alphabet_is_not_the_house_speaking() {
-        for heard in ["Семакия пишет.", "你都好食", "Ащё! Ащё! Ламезика!"]
-        {
-            assert!(foreign_script(heard), "{heard}");
-        }
-        for heard in [
-            "Allume en bas.",
-            "Ja, dit is Tommie, ik antwoord.",
-            "Ça a été éteint à 20 h ?",
-            "",
-            "1 2 3",
-        ] {
-            assert!(!foreign_script(heard), "{heard}");
         }
     }
 

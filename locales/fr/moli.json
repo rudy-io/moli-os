@@ -26,6 +26,7 @@
   "moli.voix.micro_indisponible": "Micro indisponible.",
   "moli.voix.rien_entendu": "Je n’ai rien entendu.",
   "moli.voix.pas_compris": "Je n’ai pas compris, tu peux l’écrire ?",
+  "moli.voix.repete": "Je n’ai pas compris, tu peux répéter ?",
   "moli.voix.valider_ecran": "Il faut valider à l’écran.",
 
   "moli.erreur.cle": "Je ne suis pas encore branché : il me manque ma clé.",

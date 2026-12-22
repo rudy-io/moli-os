@@ -15,7 +15,7 @@ consigne d'un nœud « Moli écrit » (`house::private`) ; il lit `home`, `zone`
 model = "gpt-4.1-mini"                 # la conversation
 builder_model = "gpt-4.1"              # dessiner des automatismes (rare, donc un modèle plus fort)
 # receipts_model = "gpt-4.1"           # lire les tickets de caisse du Cellier (un modèle qui voit les images) ; "" = model
-transcribe_model = "gpt-4o-mini-transcribe"   # voix → texte ; "" = pas de voix
+transcribe_model = "gpt-transcribe"           # voix → texte ; "" = pas de voix
 # base_url = "https://api.openai.com/v1"      # http://… pour un modèle local (pas de clé exigée)
 ```
 
@@ -343,6 +343,29 @@ avec une vraie voix, se remet à écouter, se tait si on lui coupe la parole, et
 « au revoir », « ça ira », « bonne nuit ») ou après deux incompréhensions de suite. Le micro
 exige HTTPS (par exemple `https://maison.example.org` derrière Cloudflare Access) ; l'onglet
 masqué raccroche.
+
+### Ce qui est entendu n'est pas toujours ce qui est dit (`heard.rs`)
+
+Le 21 décembre, « montre la carte essai-agent » a été transcrit « Montre la carte et ses agents » ; le
+modèle, sans outil pour montrer une carte, a dessiné un automatisme puis tenté un ordre sur un point qui
+n'existe pas, et a répondu que c'était « déjà actif ». Depuis :
+
+- **Les noms de la maison accompagnent l'enregistrement** : le nom de l'assistant, les pièces et leurs
+  alias, les titres des cartes, les prénoms du foyer, les appareils visibles (ceux qu'on commande
+  d'abord), 100 au plus. `gpt-transcribe` les reçoit en `keywords[]`, les autres modèles en `prompt`.
+  Un fournisseur qui les refuse (HTTP 400) est redemandé sans eux. À la sonnette, ils ne partent pas.
+- **`gpt-transcribe` est le modèle par défaut** : OpenAI arrête `gpt-4o-mini-transcribe` le 26 février
+  2027. Un `transcribe_model` écrit dans `moli.toml` est gardé tel quel.
+- **Un ordre dicté doit être demandé** : `set`, `ambiance` et `automation` ne partent d'un tour parlé que
+  si les mots de la personne le demandent (`assistant.asks.*`, par langue), ou s'ils répondent à une
+  question de Moli (« oui »), ou prolongent un ordre (« et la cuisine aussi »). Sinon rien n'est fait :
+  Moli répond à la question ou demande ce qu'on voulait. Une demande écrite n'est pas concernée, ni le
+  modèle maison, qui a ses propres garde-fous.
+- **« Montre », « affiche », « fais voir »** : l'outil `show` est offert à la voix aussi. Sur un boîtier
+  vocal, sans écran, Moli dit qu'il ne peut pas l'afficher.
+- **Un ordre raté est dit raté** : si la réponse du modèle ne l'admet pas, Moli la remplace.
+- **Un autre alphabet, ou les noms relus tels quels**, comptent comme rien d'entendu : le tableau de bord
+  invite à répéter (`unclear` dans la réponse de `/api/assistant/listen`), sans interroger le modèle.
 
 ### Serveur
 

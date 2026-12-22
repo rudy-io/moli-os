@@ -1,0 +1,432 @@
+//! What a transcription can be trusted with. Speech to text writes the
+//! nearest words it knows: « montre la carte essai-agent » became « montre la
+//! carte et ses agents », and the model, left without the screen, ordered a
+//! point nobody has (21 Dec. 2026). So: the house's own names are given to the
+//! transcription (`Assistant::vocabulary`), a spoken turn acts only when the
+//! person's words ask for it (`acts`), and an order that failed is never told
+//! as done (`truthful`).
+
+use moli_core::DeviceId;
+use serde_json::{Value as Json, json};
+
+use super::{Action, Assistant, Message, Role, Run, house, word_list};
+use crate::house::Layout;
+
+/// Names given to the transcription at most.
+const MAX_TERMS: usize = 100;
+const MAX_TERM_CHARS: usize = 60;
+/// A confirmation (« oui, vas-y ») is this short.
+const MAX_YES_WORDS: usize = 6;
+/// An answer to Moli's question (« celle du salon ») is this short.
+const MAX_ANSWER_WORDS: usize = 8;
+
+/// What a person's words ask for, as the safety nets read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Asked {
+    /// Something to show.
+    pub show: bool,
+    /// Something to do now.
+    pub act: bool,
+    /// Something to do later, or whenever something happens.
+    pub automate: bool,
+}
+
+/// The words of `text`, lowercase, one space around each. Accents stay:
+/// « allume » is an order, « allumé » tells how things are.
+fn padded(text: &str) -> String {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    format!(" {} ", words.join(" "))
+}
+
+fn has(said: &str, key: &str) -> bool {
+    word_list(key).iter().any(|w| said.contains(&padded(w)))
+}
+
+fn starts(said: &str, key: &str) -> bool {
+    word_list(key).iter().any(|w| said.starts_with(&padded(w)))
+}
+
+/// A question about how things are, and nothing else: « quelle température il
+/// fait ? », not « quelle température il fait, et allume la lampe ».
+fn only_asks(said: &str) -> bool {
+    starts(said, "assistant.asks.question") && !has(said, "assistant.asks.compound")
+}
+
+fn act_now(said: &str) -> bool {
+    // « Fais voir » and « je veux voir » ask for the screen, not for an order.
+    let mut rest = said.to_owned();
+    for shown in word_list("assistant.asks.show") {
+        rest = rest.replace(&padded(&shown), " ");
+    }
+    !only_asks(said)
+        && (has(&rest, "assistant.asks.act") || starts(&rest, "assistant.asks.act_first"))
+}
+
+fn act_later(said: &str) -> bool {
+    has(said, "assistant.asks.automate")
+        || said
+            .split(' ')
+            .any(|w| w.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// What the last thing said asks for, in the light of the conversation:
+/// « oui » to Moli's question, « et la cuisine aussi » after an order.
+pub(crate) fn asked(messages: &[Message]) -> Asked {
+    let mut before = Asked::default();
+    let mut questioned = false;
+    for message in messages {
+        if message.role == Role::Assistant {
+            questioned = message.content.trim_end().ends_with('?');
+            continue;
+        }
+        let said = padded(&message.content);
+        let count = said.split_whitespace().count();
+        let refused = starts(&said, "assistant.asks.no");
+        let yes = questioned && count <= MAX_YES_WORDS && starts(&said, "assistant.asks.yes");
+        let goes_on = !refused
+            && !only_asks(&said)
+            && ((questioned && count <= MAX_ANSWER_WORDS) || has(&said, "assistant.asks.follow"));
+        before = Asked {
+            show: has(&said, "assistant.asks.show") || (goes_on && before.show),
+            act: act_now(&said) || yes || (goes_on && before.act),
+            automate: act_later(&said) || yes || (goes_on && before.automate),
+        };
+        questioned = false;
+    }
+    before
+}
+
+/// Whether `tool` is held back: the turn was heard, and the words do not ask
+/// for what it does.
+pub(crate) fn held_back(tool: &str, run: &Run) -> bool {
+    run.spoken
+        && match tool {
+            "set" | "ambiance" => !run.asked.act,
+            "automation" => !run.asked.automate,
+            _ => false,
+        }
+}
+
+/// What the model is told instead of the tool's result.
+pub(crate) fn not_asked() -> Json {
+    json!({ "status": "not_done", "note": moli_i18n::tr!("assistant.asks.not_asked") })
+}
+
+/// An order that failed is told as failed: the model said « already on » of an
+/// order the house had refused.
+pub(crate) fn truthful(reply: String, actions: &[Action]) -> String {
+    let names = |status: &str| {
+        let mut names: Vec<&str> = Vec::new();
+        for action in actions.iter().filter(|a| a.status == status) {
+            if action.device != "?" && !names.contains(&action.device.as_str()) {
+                names.push(&action.device);
+            }
+        }
+        names
+    };
+    let done = names("done");
+    // Tried again on the right point of the same device: it worked.
+    let failed: Vec<&str> = names("failed")
+        .into_iter()
+        .filter(|name| !done.contains(name))
+        .collect();
+    let unknown = actions
+        .iter()
+        .any(|a| a.status == "failed" && a.device == "?");
+    if failed.is_empty() && !(unknown && done.is_empty()) {
+        return reply;
+    }
+    let lower = reply.to_lowercase();
+    if word_list("assistant.asks.admits")
+        .iter()
+        .any(|w| lower.contains(w.as_str()))
+    {
+        return reply;
+    }
+    let told = if failed.is_empty() {
+        moli_i18n::tr!("assistant.reply.no_such_device")
+    } else if done.is_empty() {
+        moli_i18n::tr!("assistant.reply.failed", devices = failed.join(", "))
+    } else {
+        moli_i18n::tr!(
+            "assistant.reply.partly_failed",
+            done = done.join(", "),
+            failed = failed.join(", ")
+        )
+    };
+    if actions.iter().any(|a| a.status == "held") {
+        return format!("{told} {reply}");
+    }
+    told
+}
+
+/// Most of what was heard is in another alphabet: the transcription took the
+/// room for Russian or Chinese (7 Nov. 2026: « Семакия пишет », « 你都好食 »).
+/// The house speaks French or English: nobody spoke to Moli.
+pub(crate) fn foreign_script(text: &str) -> bool {
+    let latin = |c: char| {
+        c.is_ascii_alphabetic() || matches!(c, '\u{00C0}'..='\u{024F}' | '\u{1E00}'..='\u{1EFF}')
+    };
+    let (letters, latins) = text
+        .chars()
+        .filter(|c| c.is_alphabetic())
+        .fold((0usize, 0usize), |(all, l), c| {
+            (all + 1, l + usize::from(latin(c)))
+        });
+    letters > 0 && latins * 2 < letters
+}
+
+/// The transcription gave back the names it was given: over a silence, some
+/// models read their hint out.
+pub(crate) fn echoes(text: &str, vocabulary: &[String]) -> bool {
+    text.matches(',').count() >= 2 && padded(&vocabulary.join(" ")).contains(&padded(text))
+}
+
+impl Assistant {
+    /// The names the household says: its assistant, rooms, cards, people, and
+    /// devices (those one can act on first).
+    pub(crate) async fn vocabulary(&self) -> Vec<String> {
+        let layout = Layout::load(self.0.layout_path.as_deref()).await;
+        let mut names = vec![moli_i18n::assistant()];
+        for room in &layout.rooms {
+            names.push(room.name.clone());
+            names.extend(room.aliases.iter().cloned());
+        }
+        names.extend(layout.cards().into_iter().map(|(_, title)| title));
+        if let Some(people) = self.directory() {
+            names.extend(people.names());
+        }
+        let snapshot = self.0.hub.snapshot();
+        let (acted_on, read): (Vec<_>, Vec<_>) = snapshot
+            .devices
+            .iter()
+            .filter(|v| !layout.hides(v.device.id.as_str()))
+            .partition(|v| v.device.points.iter().any(|p| p.access.write));
+        names.extend(
+            acted_on
+                .into_iter()
+                .chain(read)
+                .map(|v| house::name_of(v).to_owned()),
+        );
+        terms(names)
+    }
+
+    /// What can be changed on a device, for a model that named another point.
+    pub(crate) fn writable_points(&self, device: &DeviceId) -> Vec<String> {
+        self.0
+            .hub
+            .device(device)
+            .map(|v| {
+                v.device
+                    .points
+                    .iter()
+                    .filter(|p| p.access.write)
+                    .map(|p| format!("{device}/{}", p.key))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// Each name once, on one line, without the signs the provider refuses.
+fn terms(names: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    names
+        .into_iter()
+        .map(|name| {
+            house::one_line(&name)
+                .replace(['<', '>'], " ")
+                .trim()
+                .to_owned()
+        })
+        .filter(|name| !name.is_empty() && name.chars().count() <= MAX_TERM_CHARS)
+        .filter(|name| seen.insert(house::norm(name)))
+        .take(MAX_TERMS)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conversation(lines: &[&str]) -> Vec<Message> {
+        // The person speaks first and last.
+        lines
+            .iter()
+            .enumerate()
+            .map(|(i, text)| Message {
+                role: if i % 2 == 0 {
+                    Role::User
+                } else {
+                    Role::Assistant
+                },
+                content: (*text).to_owned(),
+            })
+            .collect()
+    }
+
+    fn last(lines: &[&str]) -> Asked {
+        asked(&conversation(lines))
+    }
+
+    #[test]
+    fn an_order_is_asked_in_words() {
+        for said in [
+            "Allume le salon.",
+            "Tu peux éteindre la cuisine ?",
+            "Est-ce que tu peux fermer les volets ?",
+            "Éteint la lumière.",
+            "Mets la télé sur la une",
+            "Plus fort !",
+            "Je voudrais de la musique",
+            "Quelle température il fait, et allume la lampe",
+        ] {
+            assert!(last(&[said]).act, "{said}");
+        }
+        for said in [
+            "Montre la carte et ses agents.",
+            "Fais voir le salon",
+            "Quelle température il fait dans la cuisine ?",
+            "La lumière du salon est allumée ?",
+            "Le portail est fermé ?",
+            "Oui, bon bah sinon on va continuer, quoi.",
+            "Pourquoi la lampe s'allume toute seule ?",
+        ] {
+            assert!(!last(&[said]).act, "{said}");
+        }
+    }
+
+    #[test]
+    fn an_automation_needs_a_moment_or_a_cause() {
+        for said in [
+            "Chaque soir, ferme les volets",
+            "Préviens-moi si la porte s'ouvre",
+            "Allume la lampe à 18h30",
+            "Quand je rentre, allume l'entrée",
+        ] {
+            assert!(last(&[said]).automate, "{said}");
+        }
+        for said in [
+            "Montre la carte et ses agents.",
+            "Fait une carte montrant les zonages des personnes.",
+        ] {
+            assert!(!last(&[said]).automate, "{said}");
+        }
+    }
+
+    #[test]
+    fn the_conversation_carries_the_request() {
+        assert!(last(&["Il fait sombre", "Tu veux que j'allume le salon ?", "Oui"]).act);
+        assert!(last(&["Allume la lampe", "Laquelle ?", "Celle du salon"]).act);
+        assert!(last(&["Allume le salon", "C'est allumé.", "Et la cuisine aussi"]).act);
+        assert!(
+            !last(&[
+                "Il fait sombre",
+                "Tu veux que j'allume le salon ?",
+                "Non merci"
+            ])
+            .act
+        );
+        assert!(!last(&["Allume le salon", "C'est allumé.", "Oui"]).act);
+        assert!(
+            !last(&[
+                "Allume le salon",
+                "C'est allumé.",
+                "Et quelle température il fait ?"
+            ])
+            .act
+        );
+        assert!(!last(&["Allume le salon", "C'est allumé.", "Il fait bon ici"]).act);
+    }
+
+    #[test]
+    fn the_screen_is_asked_for() {
+        for said in [
+            "Montre la carte Entrées",
+            "Affiche la météo",
+            "Fais voir le jardin",
+        ] {
+            assert!(last(&[said]).show, "{said}");
+        }
+        assert!(!last(&["Allume le salon"]).show);
+    }
+
+    fn action(device: &str, status: &'static str) -> Action {
+        Action {
+            point: moli_core::PointId::from("fake:x/on"),
+            device: device.into(),
+            value: json!(true),
+            status,
+            request: None,
+            reason: None,
+            error: None,
+            before: None,
+        }
+    }
+
+    #[test]
+    fn a_failure_is_never_told_as_done() {
+        let claimed = || "Les détections sont déjà actives.".to_owned();
+        let told = truthful(claimed(), &[action("Serveur", "failed")]);
+        assert!(
+            told.contains("Serveur") && !told.contains("actives"),
+            "{told}"
+        );
+        let admitted = "Je n'ai pas réussi à joindre la lampe.".to_owned();
+        assert_eq!(
+            truthful(admitted.clone(), &[action("Lampe", "failed")]),
+            admitted
+        );
+        // The second try, on the right point, worked.
+        assert_eq!(
+            truthful(
+                claimed(),
+                &[action("Caméra", "failed"), action("Caméra", "done")]
+            ),
+            claimed()
+        );
+        let both = truthful(
+            claimed(),
+            &[action("Lampe", "done"), action("Volet", "failed")],
+        );
+        assert!(both.contains("Lampe") && both.contains("Volet"), "{both}");
+        assert!(!truthful(claimed(), &[action("?", "failed")]).contains("actives"));
+        assert_eq!(truthful(claimed(), &[]), claimed());
+    }
+
+    #[test]
+    fn another_alphabet_is_not_the_house_speaking() {
+        for heard in ["Семакия пишет.", "你都好食", "Ащё! Ащё! Ламезика!", "بويي"]
+        {
+            assert!(foreign_script(heard), "{heard}");
+        }
+        for heard in [
+            "Allume en bas.",
+            "Ja, dit is Tommie, ik antwoord.",
+            "Ça a été éteint à 20 h ?",
+            "",
+            "1 2 3",
+        ] {
+            assert!(!foreign_script(heard), "{heard}");
+        }
+    }
+
+    #[test]
+    fn names_are_given_once_and_their_echo_is_not_speech() {
+        let given = terms(
+            ["Salon", "salon", " ", "Lampe\n<b>", "Cuisine", "Volet Est"]
+                .map(str::to_owned)
+                .to_vec(),
+        );
+        assert_eq!(given[0], "Salon");
+        assert_eq!(given.len(), 4, "{given:?}");
+        assert!(given.iter().all(|t| !t.contains(['<', '>', '\n'])));
+        assert!(echoes("Cuisine, Volet, Est,", &given));
+        assert!(!echoes("Allume la cuisine, le salon, et le volet", &given));
+        assert!(!echoes("Salon", &given));
+    }
+}

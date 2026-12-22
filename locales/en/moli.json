@@ -26,6 +26,7 @@
   "moli.voix.micro_indisponible": "Microphone unavailable.",
   "moli.voix.rien_entendu": "I didn’t hear anything.",
   "moli.voix.pas_compris": "I didn’t catch that, could you type it instead?",
+  "moli.voix.repete": "I didn’t catch that, could you say it again?",
   "moli.voix.valider_ecran": "You need to approve it on screen.",
 
   "moli.erreur.cle": "I’m not connected yet: I’m missing my key.",
