@@ -1759,13 +1759,19 @@ impl Assistant {
         if heard::held_back(name, run) {
             tracing::info!(tool = name, "held back: the words heard do not ask for it");
             run.doubt = true;
-            return heard::not_asked();
+            return self.not_asked(args, layout);
         }
         match name {
             "get_device" => self.get_device(args, layout),
             "find" => json!({"answer": self.find(args, layout)}),
             "problems" => json!({"answer": self.problems(layout)}),
-            "set" => self.set(args, run).await,
+            "set" => {
+                let mut told = self.set(args, run).await;
+                if told["error"] == json!(CommandError::UnknownPoint.to_string()) {
+                    told["lights_here"] = self.lights_beside(args, layout);
+                }
+                told
+            }
             "ambiance" => self.ambiance(args, run).await,
             "mascot_action" => self.mascot_tool(args),
             "show" => show(&self.0.hub, args, layout, run),
@@ -2103,6 +2109,7 @@ impl Assistant {
             error: None,
             before,
         };
+        let unknown = matches!(result, Err(CommandError::UnknownPoint));
         let answer = match result {
             Ok(()) => json!({ "status": "done" }),
             Err(CommandError::NeedsApproval { id, reason }) => {
@@ -2123,15 +2130,20 @@ impl Assistant {
                     .split()
                     .map(|(d, _)| self.writable_points(&d))
                     .unwrap_or_default();
-                json!({
+                let mut told = json!({
                     "status": "failed",
                     "error": e.to_string(),
                     "note": moli_i18n::tr!("assistant.tools.failed_note"),
                     "can_be_set": writable,
-                })
+                });
+                if unknown {
+                    tracing::warn!(point = %action.point, "an order to a point that does not exist");
+                    told["note"] = json!(moli_i18n::tr!("assistant.tools.set.unknown"));
+                }
+                told
             }
         };
-        run.actions.push(action);
+        run.record(action, unknown);
         answer
     }
 
@@ -2345,6 +2357,9 @@ struct Run {
     /// because they did not (`heard::held_back`).
     asked: heard::Asked,
     doubt: bool,
+    /// Orders to points that do not exist, with the step they came in: the
+    /// same order given again to the right point takes them off the answer.
+    missed: Vec<(PointId, usize)>,
     /// Where the words to say while a tool works go, until they are said:
     /// once a turn.
     meanwhile: Option<moli_runtime::voice::Meanwhile>,
@@ -2366,6 +2381,27 @@ fn heard_by_satellite(turn: &Turn) -> bool {
 }
 
 impl Run {
+    /// Keeps an order for the answer. `missed`: it named a point nobody has,
+    /// so it never left; given again to the right one in a later step, only
+    /// the second is shown.
+    fn record(&mut self, action: Action, missed: bool) {
+        let step = self.usage.steps;
+        if missed {
+            self.missed.push((action.point.clone(), step));
+        } else if action.status != "failed"
+            && let Some(at) = self.actions.iter().position(|a| {
+                a.value == action.value
+                    && self
+                        .missed
+                        .iter()
+                        .any(|(p, then)| *p == a.point && *then < step)
+            })
+        {
+            self.actions.remove(at);
+        }
+        self.actions.push(action);
+    }
+
     /// Who asks, when the house knows: what Moli's orders leave waiting
     /// for a person is theirs (`Hub::command_from`).
     fn caller(&self) -> Option<&str> {
@@ -4584,6 +4620,7 @@ mod tests {
         let asked = asked.lock().unwrap();
         assert!(asked[0].contains(r#""name":"show""#));
         assert!(asked[2].contains("not_done"), "{}", asked[2]);
+        assert!(asked[2].contains("lights_here"), "{}", asked[2]);
     }
 
     /// An order without its value is not carried out, and the model is told
@@ -4609,6 +4646,44 @@ mod tests {
         assert_eq!(reply.actions.len(), 1);
         assert_eq!(reply.actions[0].status, "done");
         assert!(asked.lock().unwrap()[1].contains("incomplet"));
+    }
+
+    /// « Yes » to « shall I turn on the light? » named a point nobody has (22
+    /// Dec. 2026): the model is given the lights there, its second try is the
+    /// one that counts, and nothing is shown as failed.
+    #[tokio::test]
+    async fn an_order_to_no_point_is_given_the_lights_there() {
+        let call = |point: &str| {
+            json!({"choices":[{"message":{"content":null,"tool_calls":[{
+                "id":"c","type":"function","function":{"name":"set","arguments":
+                json!({"point":point,"value":true,"say":"C'est allumé.","complete":true}).to_string()}
+            }]}}]})
+            .to_string()
+        };
+        let moli_answering = async |answers: Vec<String>| {
+            let (url, asked) = crate::llm::tests::fake_provider(answers).await;
+            let config = serde_json::from_value(json!({ "base_url": url })).unwrap();
+            let moli = Assistant::new(lamp_hub().await, None, None, None, config).unwrap();
+            (moli, asked)
+        };
+        let (moli, asked) =
+            moli_answering(vec![call("fake:lamp/on_off"), call("fake:lamp/on")]).await;
+        let reply = moli.turn(spoken("Allume la lampe.")).await.unwrap();
+        assert_eq!(reply.actions.len(), 1, "{reply:?}");
+        assert_eq!(reply.actions[0].status, "done");
+        assert_eq!(reply.reply, "C'est allumé.");
+        let told = asked.lock().unwrap()[1].clone();
+        assert!(
+            told.contains("lights_here") && told.contains("fake:lamp/on\\"),
+            "{told}"
+        );
+
+        // Given up: it stays a failure, said and shown.
+        let gave_up = json!({"choices":[{"message":{"content":"C'est allumé."}}]}).to_string();
+        let (moli, _) = moli_answering(vec![call("fake:lamp/on_off"), gave_up]).await;
+        let reply = moli.turn(spoken("Allume la lampe.")).await.unwrap();
+        assert_eq!(reply.actions[0].status, "failed");
+        assert_ne!(reply.reply, "C'est allumé.");
     }
 
     /// Written, an order needs no such words: nothing was misheard.

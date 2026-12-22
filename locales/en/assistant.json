@@ -317,12 +317,13 @@
   "assistant.asks.no": "no|nope|don't|cancel|never mind",
   "assistant.asks.follow": "and|too|also|as well|same|again|instead|rather",
   "assistant.asks.admits": "fail|didn't work|did not work|couldn't|could not|can't|cannot|unable|error|not reach|unreachable|no answer|doesn't exist|does not exist|not found|wasn't",
-  "assistant.asks.not_asked": "Nothing was done: the words heard do not clearly ask for this action, the transcription may be wrong. If the person asked a question, answer it. Otherwise say in a few words what you heard and ask one short question about what they want (\"Do you want me to turn on the living room?\"). Do not act in this turn, do not say it is done.",
+  "assistant.asks.not_asked": "Nothing was done: the words heard do not clearly ask for this action, the transcription may be wrong. If the person asked a question, answer it. Otherwise say in a few words what you heard and ask one short question about what they want, with the exact name of the device (lights_here lists the lights of the room: \"Do you want me to turn on the sideboard lamp?\"). Do not act in this turn, do not say it is done.",
   "assistant.reply.failed": "That didn't work: {devices}.",
   "assistant.reply.partly_failed": "Done for {done}, but it didn't work for {failed}.",
   "assistant.reply.no_such_device": "I couldn't find that device, nothing changed.",
   "assistant.tools.failed_note": "Failed: nothing changed. Say so plainly. Try again only if can_be_set holds exactly what the person asked for.",
   "assistant.prompt.spoken_show": "\n\nThe person asks to see something on the screen: call `show` with that card (a card of the house: kind custom and its id), even if its name was misheard and only one is close, and add a few short words. Showing is never a `set` nor an `automation`. If nothing matches, say so and ask which one.",
   "assistant.prompt.no_screen": "\n\nThe person asks to see something, but speaks to a box with no screen: say you cannot show it here, and give the gist in words if you know it. Call neither `set` nor `automation` for that.",
-  "assistant.tools.set.incomplete": "Incomplete order: nothing was sent, the device is not at fault. Call set again now with every field: point (device id/key), value (true to turn on, false to turn off, a number for a level), say, complete."
+  "assistant.tools.set.incomplete": "Incomplete order: nothing was sent, the device is not at fault. Call set again now with every field: point (device id/key), value (true to turn on, false to turn off, a number for a level), say, complete.",
+  "assistant.tools.set.unknown": "That point does not exist: nothing was sent, and no device is unreachable. If the person meant a light, lights_here lists those of the room: if there is only one, or the conversation points to one, call set again now with its point; otherwise ask which one, by name. For another device, use a point of can_be_set if it does exactly what was asked."
 }

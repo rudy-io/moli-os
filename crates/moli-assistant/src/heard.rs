@@ -6,11 +6,12 @@
 //! person's words ask for it (`acts`), and an order that failed is never told
 //! as done (`truthful`).
 
-use moli_core::DeviceId;
+use moli_core::{DeviceId, PointId, Semantic};
 use serde_json::{Value as Json, json};
 
 use super::{Action, Assistant, Message, Role, Run, house, word_list};
 use crate::house::Layout;
+use crate::house_tools::{Family, family_of};
 
 /// Names given to the transcription at most.
 const MAX_TERMS: usize = 100;
@@ -111,11 +112,6 @@ pub(crate) fn held_back(tool: &str, run: &Run) -> bool {
         }
 }
 
-/// What the model is told instead of the tool's result.
-pub(crate) fn not_asked() -> Json {
-    json!({ "status": "not_done", "note": moli_i18n::tr!("assistant.asks.not_asked") })
-}
-
 /// An order that failed is told as failed: the model said « already on » of an
 /// order the house had refused.
 pub(crate) fn truthful(reply: String, actions: &[Action]) -> String {
@@ -213,6 +209,55 @@ impl Assistant {
                 .map(|v| house::name_of(v).to_owned()),
         );
         terms(names)
+    }
+
+    /// What the model is told instead of the tool's result. With the lights it
+    /// may have meant, its question names one: the « yes » that follows is then
+    /// about a device, not about « the light » of a room.
+    pub(crate) fn not_asked(&self, args: &Json, layout: &Layout) -> Json {
+        json!({
+            "status": "not_done",
+            "note": moli_i18n::tr!("assistant.asks.not_asked"),
+            "lights_here": self.lights_beside(args, layout),
+        })
+    }
+
+    /// The lights in the room of the device an on/off order named, each with
+    /// the point that switches it. « Yes » to « shall I turn on the living
+    /// room light? » went to a shutter, on a point it does not have, and the
+    /// model said the light was unreachable (22 Dec. 2026).
+    pub(crate) fn lights_beside(&self, args: &Json, layout: &Layout) -> Json {
+        const MOST: usize = 12;
+        let named = args["point"]
+            .as_str()
+            .filter(|_| args["value"].is_boolean())
+            .and_then(|p| PointId::from(p.trim()).split().map(|(d, _)| d))
+            .and_then(|d| self.0.hub.device(&d));
+        let Some(named) = named else {
+            return json!([]);
+        };
+        let room = layout.room_of(&named);
+        self.0
+            .hub
+            .snapshot()
+            .devices
+            .iter()
+            .filter(|v| !layout.hides(v.device.id.as_str()))
+            .filter(|v| family_of(v) == Family::Light && layout.room_of(v) == room)
+            .filter_map(|v| {
+                let on = v
+                    .device
+                    .points
+                    .iter()
+                    .find(|p| p.access.write && p.semantic == Semantic::OnOff)?;
+                Some(json!({
+                    "name": house::name_of(v),
+                    "point": format!("{}/{}", v.device.id, on.key),
+                    "online": v.online,
+                }))
+            })
+            .take(MOST)
+            .collect()
     }
 
     /// What can be changed on a device, for a model that named another point.
