@@ -306,6 +306,10 @@ pub(crate) fn cards(layout: &mut Map<String, Value>, devices: &[DeviceView], gue
             out.insert("id".into(), Value::String(id));
             copy_text(card, "title", &mut out);
             copy_icon(card, &mut out);
+            // An agent asked that it be deleted: a person decides (never a guest).
+            if !guest {
+                copy_text(card, "delete_asked", &mut out);
+            }
             out.insert("rows".into(), Value::Array(rows));
             Some(Value::Object(out))
         })
@@ -391,6 +395,112 @@ fn copy_icon(from: &Map<String, Value>, to: &mut Map<String, Value>) {
     {
         to.insert("icon".into(), Value::String(icon.to_owned()));
     }
+}
+
+/// The icon names a card may use, sorted (for an agent composing one).
+pub(crate) fn icon_names() -> Vec<&'static str> {
+    let mut names: Vec<&str> = icons().iter().copied().collect();
+    names.sort_unstable();
+    names
+}
+
+/// Every device, point or camera a card names (its items' `point`,
+/// `device`, `camera` and `state`), as written.
+pub(crate) fn item_refs(card: &Value) -> Vec<String> {
+    card.get("rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_array)
+        .flatten()
+        .flat_map(|item| {
+            ["point", "device", "camera", "state"]
+                .iter()
+                .filter_map(|k| item.get(*k)?.as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// A card with only what the dashboard reads (`id`, `title`, `icon`,
+/// `rows`; an item's `point`, `device`, `camera`, `state`, `name`, `icon`):
+/// what an agent adds besides never swells `home.json`.
+pub(crate) fn known_fields(card: &Value) -> Value {
+    let keep = |from: &Value, keys: &[&str]| -> Map<String, Value> {
+        keys.iter()
+            .filter_map(|k| Some(((*k).to_owned(), from.get(*k)?.clone())))
+            .collect()
+    };
+    let mut out = keep(card, &["id", "title", "icon"]);
+    if let Some(rows) = card.get("rows").and_then(Value::as_array) {
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                Value::Array(
+                    row.as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|item| {
+                            Value::Object(keep(
+                                item,
+                                &["point", "device", "camera", "state", "name", "icon"],
+                            ))
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        out.insert("rows".into(), Value::Array(rows));
+    }
+    Value::Object(out)
+}
+
+/// What is wrong with one card an agent wrote (`save_card`), one line each;
+/// empty: it can be written as it is. The house's rules for `cards` hold,
+/// with nothing left out quietly: every item needs a device of `devices`
+/// (what this agent sees), a `state` a binary to read, a camera a camera,
+/// and a card has at least one item.
+pub(crate) fn card_errors(card: &Value, devices: &[DeviceView]) -> Vec<String> {
+    let layout = serde_json::json!({ "cards": [card] });
+    let mut out = Vec::new();
+    card_warnings(layout.get("cards"), &mut out);
+    let devices_by_id: HashMap<&DeviceId, &DeviceView> =
+        devices.iter().map(|v| (&v.device.id, v)).collect();
+    let id = card.get("id").and_then(Value::as_str).unwrap_or_default();
+    let mut items = 0;
+    for row in card
+        .get("rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        for item in row.as_array().into_iter().flatten() {
+            items += 1;
+            let Some(item) = item.as_object() else {
+                continue;
+            };
+            let Some(shown) = resolve(item, &devices_by_id, false) else {
+                continue;
+            };
+            let what = ["point", "device", "camera"]
+                .iter()
+                .find_map(|k| item.get(*k).and_then(Value::as_str))
+                .unwrap_or_default();
+            if shown.get("missing").is_some() {
+                out.push(format!("card « {id} »: « {what} » is not in the house"));
+            } else if let Some(state) = item.get("state").and_then(Value::as_str)
+                && shown.get("state").is_none()
+            {
+                out.push(format!(
+                    "card « {id} »: `state` « {state} » is not a binary point to read"
+                ));
+            }
+        }
+    }
+    if items == 0 && card.get("rows").is_some_and(Value::is_array) {
+        out.push(format!("card « {id} »: `rows` holds no item"));
+    }
+    out
 }
 
 /// Logs [`warnings`] once per content of the file (every page reads it).
@@ -550,6 +660,37 @@ mod tests {
         };
         cards(&mut layout, devices, guest);
         layout["cards"].clone()
+    }
+
+    #[test]
+    fn a_delete_request_reaches_a_person_never_a_guest() {
+        let mut layout = entrance();
+        layout["cards"][0]["delete_asked"] = json!("Claude");
+        assert_eq!(
+            served(layout.clone(), &house(), false)[0]["delete_asked"],
+            "Claude"
+        );
+        assert!(
+            served(layout, &house(), true)[0]
+                .get("delete_asked")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_agents_card_keeps_only_what_the_dashboard_reads() {
+        let card = json!({ "id": "a", "extra": [1, 2], "rows": [[
+            { "device": "z2m:x", "name": "X", "colour": "red" }]] });
+        assert_eq!(
+            known_fields(&card),
+            json!({ "id": "a", "rows": [[{ "device": "z2m:x", "name": "X" }]] })
+        );
+        assert_eq!(
+            item_refs(
+                &json!({ "rows": [[{ "point": "a:1/x", "state": "b:2/c" }], [{ "camera": "c:3" }]] })
+            ),
+            ["a:1/x", "b:2/c", "c:3"]
+        );
     }
 
     #[test]

@@ -45,7 +45,7 @@ pub enum Scope {
 
 /// Every tool and its scope. A tool missing here fails a test: a new tool
 /// is placed on purpose, never by default.
-const SCOPES: [(&str, Scope); 36] = [
+const SCOPES: [(&str, Scope); 39] = [
     ("system_status", Scope::Read),
     ("list_devices", Scope::Read),
     ("get_device", Scope::Read),
@@ -61,6 +61,7 @@ const SCOPES: [(&str, Scope); 36] = [
     ("list_rooms", Scope::Read),
     ("list_ambiances", Scope::Read),
     ("list_people", Scope::Read),
+    ("list_cards", Scope::Read),
     ("list_catalogue", Scope::Read),
     ("check_profile", Scope::Read),
     ("pantry_overview", Scope::Read),
@@ -78,6 +79,8 @@ const SCOPES: [(&str, Scope); 36] = [
     ("undo_change", Scope::Configure),
     ("undo_session", Scope::Configure),
     ("rename_room", Scope::Configure),
+    ("save_card", Scope::Configure),
+    ("delete_card", Scope::Configure),
     ("save_automation_draft", Scope::Configure),
     ("pantry_save_product", Scope::Configure),
     ("approve_automation", Scope::HomeOnly),
@@ -181,6 +184,7 @@ pub(crate) fn service(
     let people = people.clone();
     let history = options.history.clone();
     let bench = options.bench_path.clone();
+    let home = options.home_path.clone();
     let energy = options.energy.clone();
     let automations = options.automations.clone();
     let pantry = options.pantry.clone();
@@ -199,6 +203,7 @@ pub(crate) fn service(
                 people: people.clone(),
                 history: history.clone(),
                 bench: bench.clone(),
+                home: home.clone(),
                 energy: energy.clone(),
                 automations: automations.clone(),
                 pantry: pantry.clone(),
@@ -220,6 +225,8 @@ pub(crate) struct MoliMcp {
     people: Arc<crate::people::People>,
     history: Option<History>,
     bench: Option<std::path::PathBuf>,
+    /// `home.json`: the house's own cards (`list_cards`, `save_card`).
+    home: Option<std::path::PathBuf>,
     energy: Option<moli_energy::Energy>,
     automations: Option<moli_automation::Automations>,
     pantry: Option<moli_pantry::Pantry>,
@@ -287,6 +294,86 @@ impl MoliMcp {
             .collect();
         instances.insert(crate::whereabouts::INSTANCE.to_owned());
         Some(instances)
+    }
+
+    /// The devices this agent sees (on the connector's route, not the
+    /// people's whereabouts).
+    fn visible_devices(&self) -> Vec<DeviceView> {
+        let hide = self.whereabouts();
+        self.hub
+            .snapshot()
+            .devices
+            .into_iter()
+            .filter(|v| {
+                !hide
+                    .as_ref()
+                    .is_some_and(|h| hidden_in(h, v.device.id.as_str()))
+            })
+            .collect()
+    }
+
+    /// The cards' items this agent does not see (on the connector's route:
+    /// the people's whereabouts, private points) are gone, never named; a
+    /// `state` it does not see is dropped from its item.
+    fn drop_unseen_items(&self, layout: &mut Json) {
+        if !self.connector {
+            return;
+        }
+        let Some(cards) = layout.get_mut("cards").and_then(Json::as_array_mut) else {
+            return;
+        };
+        for card in cards {
+            let Some(rows) = card.get_mut("rows").and_then(Json::as_array_mut) else {
+                continue;
+            };
+            for row in rows {
+                let Some(items) = row.as_array_mut() else {
+                    continue;
+                };
+                items.retain(|item| {
+                    !["point", "device", "camera"].iter().any(|k| {
+                        item.get(*k)
+                            .and_then(Json::as_str)
+                            .is_some_and(|r| self.hidden(r))
+                    })
+                });
+                for item in items.iter_mut() {
+                    let unseen = item
+                        .get("state")
+                        .and_then(Json::as_str)
+                        .is_some_and(|r| self.hidden(r));
+                    if unseen && let Some(item) = item.as_object_mut() {
+                        item.remove("state");
+                    }
+                }
+            }
+        }
+    }
+
+    /// `home.json` as it is (`{}` without a file yet); a refusal when the
+    /// house has none or it cannot be read.
+    async fn read_home(&self) -> Result<Json, CallToolResult> {
+        let Some(path) = &self.home else {
+            return Err(fail("this house has no home.json"));
+        };
+        match tokio::fs::read(path).await {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| fail(&format!("home.json is not valid JSON: {e}"))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+            Err(e) => Err(fail(&format!("home.json: {e}"))),
+        }
+    }
+
+    /// The journal's « who »: the agent, and why when it said so.
+    fn described(actor: Option<&str>, reason: Option<&str>) -> String {
+        let actor = actor
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .unwrap_or("agent");
+        match reason.map(str::trim).filter(|r| !r.is_empty()) {
+            Some(reason) => format!("{actor} ({reason})"),
+            None => actor.to_owned(),
+        }
     }
 
     /// A device or a point the connector does not see.
@@ -731,6 +818,40 @@ struct RenameRoomArgs {
     #[serde(default)]
     actor: Option<String>,
 }
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SaveCardArgs {
+    /// The card, as list_cards shows them: `{ "id": "garage" (lowercase
+    /// letters, digits, dashes), "title"?, "icon"?, "rows": [[item, ...],
+    /// ...] }`; an item is `{ "device": "<id>" }` (drawn as the dashboard
+    /// draws it: a light, a cover...), `{ "point": "<device>/<key>",
+    /// "state"?: "<device>/<key>" (the contact that says whether what an
+    /// impulse moves is open) }` or `{ "camera": "<id>" }`, each with an
+    /// optional short `name` and `icon`. An existing `id` replaces that card.
+    #[schemars(with = "serde_json::Value")]
+    card: Json,
+    /// Who is acting (your agent name). Recorded in the journal.
+    #[serde(default)]
+    actor: Option<String>,
+    /// Why, in one sentence the household will read.
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct CardIdArgs {
+    /// The card's `id` (from list_cards).
+    id: String,
+    /// Who is acting (your agent name). Recorded in the journal.
+    #[serde(default)]
+    actor: Option<String>,
+    /// Why, in one sentence the household will read.
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// The longest `reason` a card's delete request carries to the house.
+const MAX_REASON: usize = 200;
 
 /// The longest profile `check_profile` reads (the catalogue's are a few KiB).
 const MAX_PROFILE: usize = 64 * 1024;
@@ -1194,6 +1315,259 @@ impl MoliMcp {
             }
             Err(e) => Ok(fail(&e.to_string())),
         }
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "The Accueil's cards. `home`: the list of cards the Accueil shows, in its order (null: every card is shown). `core`: the dashboard's own cards (lights, energy...) and whether each is shown. `cards`: the house's own cards (home.json `cards`), as they are drawn, each saying whether it is `on_accueil` and, when an agent asked, `delete_asked`; an item the house no longer has is `missing`. `warnings`: what the dashboard leaves out of the file. `limits` and `icons`: what save_card accepts."
+    )]
+    async fn list_cards(&self) -> Result<CallToolResult, McpError> {
+        let mut layout = match self.read_home().await {
+            Ok(layout) => layout,
+            Err(refused) => return Ok(refused),
+        };
+        self.drop_unseen_items(&mut layout);
+        let list: Option<Vec<String>> = layout.get("home").and_then(Json::as_array).map(|l| {
+            l.iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect()
+        });
+        let shown = |name: &str| list.as_ref().is_none_or(|l| l.iter().any(|n| n == name));
+        let warnings = crate::home_layout::warnings(&layout);
+        let mut served = layout.as_object().cloned().unwrap_or_default();
+        crate::home_layout::cards(&mut served, &self.visible_devices(), false);
+        let cards: Vec<Json> = served
+            .get("cards")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .map(|card| {
+                let mut card = card.clone();
+                let id = card["id"].as_str().unwrap_or_default().to_owned();
+                card["on_accueil"] = json!(shown(&format!("custom:{id}")));
+                card
+            })
+            .collect();
+        let core: Vec<Json> = crate::home_layout::HOME_CARDS
+            .iter()
+            .map(|name| json!({ "name": name, "on_accueil": shown(name) }))
+            .collect();
+        ok(&json!({
+            "home": list,
+            "core": core,
+            "cards": cards,
+            "warnings": warnings,
+            "limits": {
+                "cards": crate::home_layout::MAX_CARDS,
+                "rows": crate::home_layout::MAX_ROWS,
+                "items_per_row": crate::home_layout::MAX_ITEMS,
+                "text": crate::home_layout::MAX_TEXT,
+            },
+            "icons": crate::home_layout::icon_names(),
+        }))
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Write one of the house's cards (home.json `cards`): a new one, or the one of the same `id` replaced (a pending delete request is gone). Refused, with every reason, when the card breaks the house's rules or names a device, point or camera the house does not have. What you write is NEVER on the Accueil: a new card is not, and a card replaced while on the Accueil leaves it. A person puts it there: tell them to ask Moli to show the card (« montre la carte … ») and to press « Ajouter à l'accueil »."
+    )]
+    async fn save_card(
+        &self,
+        Parameters(args): Parameters<SaveCardArgs>,
+        request: Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        if self.demo {
+            return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
+        }
+        let Some(path) = self.home.clone() else {
+            return Ok(fail("this house has no home.json: no card can be written"));
+        };
+        let mut card = args.card;
+        // A delete request is a person's to clear (or a new card's to drop).
+        if let Some(object) = card.as_object_mut() {
+            object.remove("delete_asked");
+        }
+        // What this agent does not see is « not in the house », never named
+        // otherwise (the connector: the people's whereabouts, private points).
+        let mut errors: Vec<String> = crate::home_layout::item_refs(&card)
+            .into_iter()
+            .filter(|r| self.hidden(r))
+            .map(|r| format!("« {r} » is not in the house"))
+            .collect();
+        if errors.is_empty() {
+            errors = crate::home_layout::card_errors(&card, &self.visible_devices());
+        }
+        let card = crate::home_layout::known_fields(&card);
+        if !errors.is_empty() {
+            return Ok(fail(&format!(
+                "card not written, fix: {}",
+                errors.join(" ; ")
+            )));
+        }
+        let id = card["id"].as_str().unwrap_or_default().to_owned();
+        let before = self.read_home().await.ok().and_then(|l| {
+            l.get("cards")?
+                .as_array()?
+                .iter()
+                .find(|c| c.get("id").and_then(Json::as_str) == Some(id.as_str()))
+                .cloned()
+        });
+        let written = card.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            moli_assistant::save_custom_card(
+                &path,
+                &written,
+                crate::home_layout::MAX_CARDS,
+                crate::home_layout::HOME_CARDS,
+            )
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(std::convert::identity);
+        let saved = match saved {
+            Ok(saved) => saved,
+            Err(e) => return Ok(fail(&format!("home.json not written: {e}"))),
+        };
+        let actor = actor_of(&request, args.actor);
+        let answer = match saved {
+            moli_assistant::SavedCard::Full => {
+                return Ok(fail(&format!(
+                    "the house has {} cards already: replace one, or ask for one to be deleted (delete_card)",
+                    crate::home_layout::MAX_CARDS
+                )));
+            }
+            moli_assistant::SavedCard::Added => json!({
+                "ok": true,
+                "id": id,
+                "added": true,
+                "on_accueil": false,
+                "next": "A person puts it on the Accueil: ask Moli to show this card, then « Ajouter à l'accueil ».",
+            }),
+            moli_assistant::SavedCard::Replaced { taken_off } => {
+                let mut answer = json!({
+                    "ok": true,
+                    "id": id,
+                    "added": false,
+                    "on_accueil": false,
+                    "taken_off_the_accueil": taken_off,
+                });
+                if taken_off {
+                    answer["next"] = json!(
+                        "The card left the Accueil: a person puts it back, having seen it (ask Moli to show this card, then « Ajouter à l'accueil »)."
+                    );
+                }
+                answer
+            }
+        };
+        self.hub.layout_changed();
+        self.hub.record_setting(
+            Origin::Mcp,
+            Some(Self::described(actor.as_deref(), args.reason.as_deref())),
+            &format!("home.cards.{id}"),
+            before.map(|b| Value::Text(b.to_string().into())),
+            Value::Text(card.to_string().into()),
+        );
+        ok(&answer)
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Ask that one of the house's cards be deleted. Nothing is deleted here: the card says that you asked, the house is told (once: asking again changes nothing), and a person deletes it or keeps it from the dashboard. Saving the card again (save_card) withdraws the request. `reason`: 200 characters at most."
+    )]
+    async fn delete_card(
+        &self,
+        Parameters(args): Parameters<CardIdArgs>,
+        request: Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        if self.demo {
+            return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
+        }
+        let Some(path) = self.home.clone() else {
+            return Ok(fail("this house has no home.json: it has no card"));
+        };
+        let actor = actor_of(&request, args.actor);
+        let by: String = actor
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .unwrap_or("agent")
+            .chars()
+            .take(crate::home_layout::MAX_TEXT)
+            .collect();
+        let title = self.read_home().await.ok().and_then(|l| {
+            let card = l
+                .get("cards")?
+                .as_array()?
+                .iter()
+                .find(|c| c.get("id").and_then(Json::as_str) == Some(args.id.as_str()))?
+                .clone();
+            Some(
+                card.get("title")
+                    .and_then(Json::as_str)
+                    .unwrap_or(&args.id)
+                    .to_owned(),
+            )
+        });
+        let id = args.id.clone();
+        let who = by.clone();
+        let asked = tokio::task::spawn_blocking(move || {
+            moli_assistant::ask_delete_custom_card(&path, &id, Some(&who))
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(std::convert::identity);
+        match asked {
+            Ok(Some(None)) => {}
+            // Asked already: the house was told once, it is not told again.
+            Ok(Some(Some(asked))) => {
+                return ok(&json!({
+                    "ok": true,
+                    "id": args.id,
+                    "deleted": false,
+                    "already_asked_by": asked,
+                    "next": "A person deletes the card or keeps it from the dashboard.",
+                }));
+            }
+            Ok(None) => return Ok(fail("unknown card (see list_cards)")),
+            Err(e) => return Ok(fail(&format!("home.json not written: {e}"))),
+        }
+        self.hub.layout_changed();
+        let reason: Option<String> = args
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(|r| r.chars().take(MAX_REASON).collect());
+        self.hub.record_setting(
+            Origin::Mcp,
+            Some(Self::described(Some(&by), reason.as_deref())),
+            &format!("home.cards.{}.delete_asked", args.id),
+            None,
+            Value::Text(by.clone().into()),
+        );
+        let carte = title.unwrap_or_else(|| args.id.clone());
+        let mut message = moli_i18n::tr!(
+            "serveur.accueil.suppression_demandee",
+            carte = carte,
+            qui = by
+        );
+        if let Some(reason) = &reason {
+            message = format!("{message} {reason}");
+        }
+        self.hub.notice(moli_core::Notice {
+            to: None,
+            title: Some(moli_i18n::tr!("serveur.accueil.suppression_demandee_titre")),
+            message,
+            from: Some(by),
+            ts: moli_core::now_ms(),
+        });
+        ok(&json!({
+            "ok": true,
+            "id": args.id,
+            "deleted": false,
+            "next": "A person deletes the card or keeps it from the dashboard.",
+        }))
     }
 
     #[tool(

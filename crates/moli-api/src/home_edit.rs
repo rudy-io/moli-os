@@ -95,3 +95,89 @@ async fn change(
 fn refused(status: StatusCode, key: &str) -> Response {
     (status, Json(json!({ "error": moli_i18n::tr(key) }))).into_response()
 }
+
+/// `DELETE /api/home/custom/{id}`: one of the house's cards is deleted, out
+/// of `cards` and off the Accueil. A person only (an agent asks, through
+/// `delete_card`, and a person decides here).
+pub(crate) async fn delete_card(
+    State(hub): State<Hub>,
+    caller: Caller,
+    Extension(HomeFile(path)): Extension<HomeFile>,
+    Path(id): Path<String>,
+) -> Response {
+    let Some(path) = path else {
+        return refused(StatusCode::CONFLICT, "serveur.accueil.sans_fichier");
+    };
+    let gone = {
+        let id = id.clone();
+        tokio::task::spawn_blocking(move || moli_assistant::delete_custom_card(&path, &id))
+            .await
+            .map_err(std::io::Error::other)
+            .and_then(std::convert::identity)
+    };
+    match gone {
+        Ok(Some(card)) => {
+            hub.layout_changed();
+            hub.record_setting(
+                Origin::Ui,
+                Some(caller.describe()),
+                &format!("home.cards.{id}"),
+                Some(Value::Text(card.to_string().into())),
+                Value::Text("—".into()),
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(None) => refused(StatusCode::NOT_FOUND, "serveur.accueil.carte_inconnue"),
+        Err(e) => written_error(&e),
+    }
+}
+
+/// `POST /api/home/custom/{id}/keep`: the card stays, an agent's request to
+/// delete it is gone (journaled when there was one).
+pub(crate) async fn keep_card(
+    State(hub): State<Hub>,
+    caller: Caller,
+    Extension(HomeFile(path)): Extension<HomeFile>,
+    Path(id): Path<String>,
+) -> Response {
+    let Some(path) = path else {
+        return refused(StatusCode::CONFLICT, "serveur.accueil.sans_fichier");
+    };
+    let kept = {
+        let id = id.clone();
+        tokio::task::spawn_blocking(move || {
+            moli_assistant::ask_delete_custom_card(&path, &id, None)
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(std::convert::identity)
+    };
+    match kept {
+        Ok(Some(asked)) => {
+            if let Some(asked) = asked {
+                hub.layout_changed();
+                hub.record_setting(
+                    Origin::Ui,
+                    Some(caller.describe()),
+                    &format!("home.cards.{id}.delete_asked"),
+                    Some(Value::Text(asked.into())),
+                    Value::Text("—".into()),
+                );
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(None) => refused(StatusCode::NOT_FOUND, "serveur.accueil.carte_inconnue"),
+        Err(e) => written_error(&e),
+    }
+}
+
+fn written_error(e: &std::io::Error) -> Response {
+    if e.kind() == ErrorKind::InvalidData {
+        refused(StatusCode::CONFLICT, "serveur.accueil.illisible")
+    } else {
+        refused(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "serveur.accueil.non_ecrit",
+        )
+    }
+}

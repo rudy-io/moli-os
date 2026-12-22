@@ -257,6 +257,16 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
             "/api/home/cards/{name}",
             human_only(post(home_edit::add).delete(home_edit::remove), humans),
         )
+        // One of the house's cards deleted, or kept when an agent asked
+        // that it be deleted (`delete_card`): a person's decision.
+        .route(
+            "/api/home/custom/{id}",
+            human_only(delete(home_edit::delete_card), humans),
+        )
+        .route(
+            "/api/home/custom/{id}/keep",
+            human_only(post(home_edit::keep_card), humans),
+        )
         .merge(weather::routes(options.weather.clone()))
         .merge(pantry::routes(options.pantry.clone(), humans))
         // The family's chores, routines, meals, countdowns and own events.
