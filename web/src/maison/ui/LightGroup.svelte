@@ -1,5 +1,5 @@
 <script>
-  import { device, isOn, pending, reachable, unpowered, value, act, setLook, switchAll } from '../lib/home.svelte.js';
+  import { device, shownOn, pending, reachable, unpowered, value, act, setLook, switchAll } from '../lib/home.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
   import { COLORS, WHITES, kelvinOf, levelFor, percentOf } from '../lib/lamp-looks.js';
   import Icon from './Icon.svelte';
@@ -13,7 +13,7 @@
 
   const known = $derived(lights.filter((id) => device(id)));
   const there = $derived(known.filter((id) => reachable(id) && !unpowered(id)));
-  const lit = $derived(there.filter((id) => isOn(id)));
+  const lit = $derived(there.filter((id) => shownOn(id)));
   const on = $derived(lit.length > 0);
   const busy = $derived(there.some((id) => pending(id)));
   const canDo = (key) => there.filter((id) => device(id).points.some((p) => p.key === key && p.access?.write));
@@ -41,7 +41,7 @@
   const state = $derived(!there.length ? t('maison.ecran.ne_repond_pas') : on ? (level == null ? t('maison.ecran.allume') : t('commun.pourcent', { n: level })) : t('maison.ecran.eteint'));
 
   function dim(percent) {
-    for (const id of dimmable) if (isOn(id)) act(`${id}/brightness`, levelFor(device(id), percent), name);
+    for (const id of dimmable) if (shownOn(id)) act(`${id}/brightness`, levelFor(device(id), percent), name);
   }
 </script>
 
@@ -154,6 +154,7 @@
   }
 
   .busy .bulb {
+    transition: opacity 0.2s 1.2s;
     opacity: 0.6;
   }
 

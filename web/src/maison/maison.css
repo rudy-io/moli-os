@@ -161,6 +161,12 @@
   background: var(--surface-3);
 }
 
+/* Every button answers the finger at once, whatever it commands (lib/press.js). */
+.maison [data-pressed] {
+  opacity: 0.55;
+  transition: none;
+}
+
 .maison .chip {
   display: inline-flex;
   align-items: center;

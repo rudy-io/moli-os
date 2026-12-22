@@ -1,5 +1,5 @@
 <script>
-  import { device, value, act, isOn, nameOf, num, relative, home, since, deviceKind, pending } from '../lib/home.svelte.js';
+  import { device, value, act, shownOn, nameOf, num, relative, home, since, deviceKind, pending } from '../lib/home.svelte.js';
   import { hub } from '../../lib/hub.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
@@ -81,7 +81,7 @@
 
   function flip(item) {
     const [id, key] = splitPoint(item.point);
-    const on = isOn(id, key);
+    const on = shownOn(id, key);
     act(item.point, !on, t(on ? 'maison.accueil.raccourci_eteindre' : 'maison.accueil.raccourci_allumer', { name: label(item) }));
   }
 </script>
@@ -111,7 +111,7 @@
           </button>
         {:else if kind === 'switch'}
           {@const [id, key] = splitPoint(item.point)}
-          {@const on = isOn(id, key)}
+          {@const on = shownOn(id, key)}
           <button class="pad" class:on aria-pressed={on} disabled={!writable(item)} onclick={() => flip(item)}>
             <span class="dot"><Icon name={live(item) ? (item.icon ?? 'power') : 'offline'} size={20} /></span>
             <span class="text"><b>{label(item)}</b></span>

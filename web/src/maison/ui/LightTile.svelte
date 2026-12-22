@@ -1,5 +1,5 @@
 <script>
-  import { device, isOn, pending, reachable, toggle, value, act, nameOf, setLook, note, unpowered, isFixture, powerKey } from '../lib/home.svelte.js';
+  import { device, shownOn, pending, reachable, toggle, value, act, nameOf, setLook, note, unpowered, isFixture, powerKey } from '../lib/home.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
   import Slider from './Slider.svelte';
@@ -18,7 +18,7 @@
   const d = $derived(device(id));
   const switchable = $derived(pointOf(d, point ?? powerKey(d))?.access?.write || also.some((a) => pointOf(device(a), powerKey(device(a)))?.access?.write));
   const ok = $derived(reachable(id) || also.some(reachable));
-  const on = $derived((reachable(id) && isOn(id, point)) || also.some((a) => reachable(a) && isOn(a)));
+  const on = $derived((reachable(id) && shownOn(id, point)) || also.some((a) => reachable(a) && shownOn(a)));
   const busy = $derived(pending(id, point));
   const label = $derived(nameOf(id, name));
   const level = $derived(value(id, 'brightness'));
@@ -33,13 +33,11 @@
         ? t('commun.lampe.coupee')
         : !ok
           ? t('commun.lampe.injoignable')
-          : busy
-            ? '…'
-            : on
-              ? level != null && dimmable
-                ? t('commun.pourcent', { n: Math.round(sentLevel ?? level) })
-                : t('commun.lampe.allumee')
-              : t('commun.lampe.eteinte'),
+          : on
+            ? level != null && dimmable
+              ? t('commun.pourcent', { n: Math.round(sentLevel ?? level) })
+              : t('commun.lampe.allumee')
+            : t('commun.lampe.eteinte'),
   );
 
   function tap() {
@@ -396,7 +394,7 @@
     position: relative;
     border-radius: var(--r-md);
     background: var(--surface-2);
-    transition: background 0.35s var(--ease), box-shadow 0.35s var(--ease);
+    transition: background 0.15s var(--ease), box-shadow 0.15s var(--ease);
     overflow: hidden;
   }
 
@@ -439,7 +437,7 @@
     place-items: center;
     background: var(--surface);
     color: var(--ink-3);
-    transition: all 0.35s var(--ease);
+    transition: background 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
   }
 
   .compact .bulb {
@@ -519,7 +517,8 @@
   }
 
   .busy .bulb {
-    animation: pulse 1s ease-in-out infinite;
+    /* Only when the lamp takes its time to answer. */
+    animation: pulse 1s ease-in-out 1.2s infinite;
   }
 
   @keyframes pulse {
