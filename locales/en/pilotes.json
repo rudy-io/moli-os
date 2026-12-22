@@ -1486,5 +1486,11 @@
   "pilotes.calendar.premiere_lecture": "Calendar “{nom}”: first read under way, its events arrive within the minute",
   "pilotes.calendar.famille_illisible": "Calendar: the family book ({fichier}) cannot be read ({erreur}); its quiet days read before still count",
   "pilotes.calendar.vacances_absentes": "Calendar: the school holidays of zone {zone} are not there yet ({fichier}): open the Family page once to download them",
-  "pilotes.calendar.vacances_illisibles": "Calendar: the school holidays ({fichier}) cannot be read ({erreur})"
+  "pilotes.calendar.vacances_illisibles": "Calendar: the school holidays ({fichier}) cannot be read ({erreur})",
+  "pilotes.z2m.commande": "Command",
+  "pilotes.z2m.ouverture": "Opening",
+  "pilotes.z2m.marche": "Power",
+  "pilotes.z2m.mode": "Mode",
+  "pilotes.z2m.consigne": "Setpoint",
+  "pilotes.z2m.temperature": "Temperature"
 }

@@ -2998,6 +2998,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "moli-core",
+ "moli-i18n",
  "moli-runtime",
  "rumqttc",
  "serde",
