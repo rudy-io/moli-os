@@ -121,5 +121,12 @@
   "famille.evenement.jusquau": "jusqu’au",
   "famille.evenement.dernier_jour": "Dernier jour (facultatif)",
   "famille.evenement.calme": "Jour calme",
-  "famille.evenement.calme_aide": "Compte comme un week-end pour les automatismes de la maison"
+  "famille.evenement.calme_aide": "Compte comme un week-end pour les automatismes de la maison",
+  "famille.proposition.titre": "Événements proposés",
+  "famille.proposition.par": "Proposé par {qui}",
+  "famille.proposition.ajouter": "Ajouter",
+  "famille.proposition.refuser": "Refuser",
+  "famille.proposition.ajouter_nom": "Ajouter « {nom} » au calendrier",
+  "famille.proposition.refuser_nom": "Refuser « {nom} »",
+  "famille.proposition.code": "Entre le code de la maison pour l’ajouter ou le refuser."
 }

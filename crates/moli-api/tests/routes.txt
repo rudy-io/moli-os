@@ -99,6 +99,8 @@ PUT    /api/famille/zone                   foyer   oui   # the household but a g
 POST   /api/famille/evenements             foyer   oui   # the household but a guest (checked after the body)
 PUT    /api/famille/evenements/{id}        foyer   oui   # the household but a guest (checked after the body)
 DELETE /api/famille/evenements/{id}        foyer   oui   # the household but a guest
+POST   /api/famille/propositions/{id}/ajouter  humain  oui   # an agent's event, added by a person (not a guest)
+DELETE /api/famille/propositions/{id}      humain  oui   # an agent's event, refused by a person (not a guest)
 GET    /api/famille/photos/{who}           foyer   oui   # the photo of someone of the calendar without an account
 PUT    /api/famille/photos/{who}           foyer   oui   # the household but a guest (checked after the body)
 DELETE /api/famille/photos/{who}           foyer   oui   # the household but a guest

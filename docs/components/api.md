@@ -412,6 +412,8 @@ Légende « Accès » : **libre** = aucune condition au-delà de la garde `Host`
 | DELETE | `/api/home/cards/{name}` | **humain** | aucune | `{home}` : la carte retirée de l'Accueil (sans liste, une est écrite : l'Accueil d'avant sans elle) ; seule `home` change, écrite comme les autres réglages de `home.json` ; journalisé | `403` ; `409` ; `422` |
 | DELETE | `/api/home/custom/{id}` | **humain** | aucune | `204` : une carte de la maison supprimée, de `cards` et de `home` (un agent le demande par `delete_card`, une personne décide) ; journalisé (`home.cards.<id>`) | `403` ; `404` carte inconnue ; `409` sans `home.json` lisible |
 | POST | `/api/home/custom/{id}/keep` | **humain** | aucune | `204` : la carte reste, la demande de suppression d'un agent (`delete_asked`) est retirée ; journalisé (`home.cards.<id>.delete_asked`) | `403` ; `404` ; `409` |
+| POST | `/api/famille/propositions/{id}/ajouter` | humain (pas un invité) | aucune | l'événement qu'un agent a proposé (`propose_calendar_event`) entre au calendrier de la famille, tel qu'il a été lu ; renvoie le carnet ; journalisé | `403`, `404` déjà décidé |
+| DELETE | `/api/famille/propositions/{id}` | humain (pas un invité) | aucune | la proposition est refusée et disparaît ; renvoie le carnet ; journalisé | `403`, `404` déjà décidé |
 | GET | `/api/calendars` | foyer (pas un invité) | aucune | les 12 mois à venir des pilotes `calendar` : `{today, until, calendars:[{instance, id, name, quiet, read, problem?, events:[{name, first, last}], more}], holidays:[{day, name}]}` (dates `AAAA-MM-JJ`, jours inclus ; 200 événements au plus par calendrier) ; listes vides sans pilote | aucune |
 | GET | `/api/system` | libre | aucune | `{version, timezone, stats, drivers, bricks, surfaces, perf, coverage}` (carte du système, § 2.3) | aucune |
 | GET | `/api/bench` | libre | aucune | `data/bench.json` tel quel (comparaison avec Home Assistant, écrite par un script côté hôte, hors de ce dépôt) | `404` no comparison available yet |
@@ -960,7 +962,7 @@ Canal de 256 messages ; un abonné en retard **perd silencieusement** les messag
 - **`/mcp/readonly`** : les outils de portée `lire` seulement (« Portées des outils »,
   plus bas), dont `list_changes`. Tous les autres
   (`send_command`, `apply_ambiance`, `set_label`, `rename_room`, `undo_change`, `undo_session`,
-  `save_card`, `delete_card`, `save_automation_draft`, `approve_automation`, `decide_request`, les écritures du Cellier)
+  `save_card`, `delete_card`, `propose_calendar_event`, `save_automation_draft`, `approve_automation`, `decide_request`, les écritures du Cellier)
   n'y sont **ni listés ni appelables** : le serveur répond
   `tool not found` (erreur JSON-RPC), quoi que fasse le client. Pour un agent branché pour
   regarder. Mêmes gardes que `/mcp` (foyer, pas de distant, limiteur `mcp`).
@@ -1002,14 +1004,14 @@ doit agir.
 **Annotations** (MCP `ToolAnnotations`, dans `tools/list`) : `readOnlyHint: true` sur les
 outils de portée `lire` (dont `list_changes`), et sur eux seuls (un test le vérifie) ;
 `readOnlyHint: false, destructiveHint: false` sur `set_label`, `rename_room`, `apply_ambiance`,
-`save_card`, `delete_card`, `save_automation_draft`, `undo_change` et `undo_session` (un nom se
-remet, une lumière se rallume, une carte se réécrit et sa suppression attend une personne, un
-brouillon n'agit pas, défaire remet ce qui était) ; `readOnlyHint: false,
+`save_card`, `delete_card`, `propose_calendar_event`, `save_automation_draft`, `undo_change` et
+`undo_session` (un nom se remet, une lumière se rallume, une carte se réécrit et sa suppression attend une personne, comme
+un événement proposé, un brouillon n'agit pas, défaire remet ce qui était) ; `readOnlyHint: false,
 destructiveHint: true, openWorldHint: true` sur `send_command` (il agit sur le monde
 physique). Elles aident le client à décider quand demander confirmation ; **elles ne
 gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1.5).
 
-### 4.2 Les 36 outils
+### 4.2 Les 41 outils
 
 | Outil | Paramètres | Renvoie | Notes |
 |---|---|---|---|
@@ -1024,6 +1026,8 @@ gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1
 | `list_cards` | aucun | `{home, core:[{name, on_accueil}], cards:[…, on_accueil, delete_asked?], warnings, limits:{cards, rows, items_per_row, text}, icons}` | les cartes de l'Accueil (#343) : `home` est la liste de `home.json` (`null` : tout est affiché) ; `cards` les cartes de la maison telles que le tableau de bord les dessine (un élément que la maison n'a plus : `missing`), sur le connecteur distant, un élément qui nomme un appareil de présence ou un point privé est retiré sans être nommé (comme pour un invité) ; `warnings` comme `check-config` |
 | `save_card` | `card` (`{id, title?, icon?, rows:[[{device}\|{point, state?}\|{camera}, name?, icon?]]}`), `actor?`, `reason?` | `{ok:true, id, added, on_accueil:false, taken_off_the_accueil?}` | écrit une carte de `home.json` › `cards` par `layout_edit` (un seul écrivain), avec seulement les champs que lit le tableau de bord : un `id` connu la remplace à sa place, une demande de suppression en cours tombe ; **ce qu'écrit un agent n'est jamais sur l'Accueil** : une carte remplacée alors qu'elle y était en sort (`taken_off_the_accueil`), et un ancien `custom:<id>` resté dans `home` sans sa carte est retiré à l'ajout ; sur le connecteur distant, un appareil de présence ou un point privé est refusé comme absent ; refusée avec toutes les raisons si elle sort des règles de `cards` (12 cartes, 6 lignes de 4, textes de 40 caractères, icônes connues), si un appareil, un point ou une caméra manque, si un `state` n'est pas un binaire lisible ou si elle n'a aucun élément ; sans liste `home`, l'Accueil tel qu'il était est écrit d'abord, et une personne ajoute ou remet la carte (« Ajouter à l'accueil » sous la carte que montre Moli) ; refusée en maison démo ; au journal (`home.cards.<id>`) |
 | `delete_card` | `id`, `actor?`, `reason?` | `{ok:true, id, deleted:false, already_asked_by?}` | ne supprime rien : la carte porte `delete_asked` (le nom de l'agent), la maison est prévenue une seule fois (une demande déjà là ne change rien), `reason` coupé à 200 caractères, la demande au journal (`home.cards.<id>.delete_asked`), et une personne la supprime (`DELETE /api/home/custom/{id}`) ou la garde (`POST /api/home/custom/{id}/keep`) depuis la carte ; `save_card` sur la même carte retire la demande ; carte inconnue : erreur |
+| `list_calendar_events` | `from?` (`AAAA-MM-JJ`, aujourd'hui par défaut), `days?` (31 par défaut, 62 au plus) | `{today, from, to, holidays:[{day, name}], school_holidays:[{name, first, last}], events:[{calendar, name, all_day, start, end, location?, id?, people?, quiet?, note?}], more, quiet_days:[jour], proposals:[{event, by, reason?, at}], problems?}` | les événements du carnet de la famille (`calendar` : `famille`) et des calendriers déclarés, 300 au plus ; `end` est le dernier jour **compris** d'un événement en journées ; `holidays` et `quiet_days` : `null` sans pilote `calendar` ; **sur le connecteur distant, seulement les jours fériés et les vacances scolaires** : les événements, les jours calmes et les propositions disent quand la maison est vide |
+| `propose_calendar_event` | `name`, `day`, `last?`, `start?`, `end?`, `location?`, `note?`, `people?`, `quiet?`, `actor?`, `reason?` | `{ok:true, id, in_calendar:false, event, next}` ou `{…, already_proposed:true}` | **n'ajoute rien au calendrier** (#375) : la proposition est gardée à part (`famille.json` › `proposals`), ne compte ni dans un calendrier ni dans les jours calmes, la maison est prévenue une fois, et une personne l'ajoute (`POST /api/famille/propositions/{id}/ajouter`) ou la refuse (`DELETE /api/famille/propositions/{id}`) depuis la page Calendrier ou Famille ; refusée avec la raison plutôt que coupée (nom de 80 caractères, lieu et note de 160, 20 personnes, heures seulement sur un seul jour, à venir et dans les deux ans), `reason` coupé à 200 caractères ; 20 en attente au plus ; au journal (`famille.propositions.<id>`) sans le nom, le jour ni la raison, qu'un agent distant y lirait |
 | `list_ambiances` | aucun | `{ambiances:[{id, name, icon, colors, white, brightness, effect?}]}` | les ambiances intégrées, nom dans la langue de la maison |
 | `apply_ambiance` | `lights?` (ids, un groupe vaut ses membres) **ou** `room?` ; `ambiance?` **ou** `color?` (`#rrggbb`) **ou** `white?` (1500 à 10000 K) ; `actor?` | le rapport `{done, held:[{device, point, approval, reason}], failed, skipped}` ; avec des lampes retenues, `status:"awaiting_human_approval"` et un `message` | comme `POST /api/ambiance` : 1 à 32 lumières (une pièce : ses lampes seulement ; aucune : `no light in that room`), chaque ordre passe par la garde (origine `mcp`), une prise ou une télé est `skipped` ; `lights` et `room` ensemble refusés |
 | `list_people` | aucun | `{people:[{name, role}]}` | ni identifiant, ni e-mail, ni adresse d'appareil, ni zone, ni mot de passe : rien de l'endroit où sont les gens ni de leur façon d'entrer ; `name` est `null` tant qu'un propriétaire de `[server.access]` porte le nom tiré de son e-mail ; un invité dont le séjour est fini n'y est plus |
@@ -1075,9 +1079,9 @@ garde), `configurer` (noms, pièces, brouillons), et « maison seulement » pour
 
 | Portée | Outils |
 |---|---|
-| `lire` | `system_status`, `list_devices`, `get_device`, `camera_snapshot`, `get_journal`, `history`, `energy`, `list_automations`, `get_automation`, `test_automation`, `history_sql`, `list_rooms`, `list_ambiances`, `list_people`, `list_cards`, `list_catalogue`, `check_profile`, `pantry_overview`, `pantry_purchases` |
+| `lire` | `system_status`, `list_devices`, `get_device`, `camera_snapshot`, `get_journal`, `history`, `energy`, `list_automations`, `get_automation`, `test_automation`, `history_sql`, `list_rooms`, `list_ambiances`, `list_people`, `list_cards`, `list_calendar_events`, `list_catalogue`, `check_profile`, `pantry_overview`, `pantry_purchases` |
 | `piloter` | `send_command`, `apply_ambiance`, `pantry_add_item`, `pantry_remove_item`, `pantry_record_prices`, `pantry_propose_basket`, `pantry_choose_option`, `pantry_set_basket_status`, `pantry_record_purchases` |
-| `configurer` | `set_label`, `rename_room`, `save_card`, `delete_card`, `save_automation_draft`, `pantry_save_product` |
+| `configurer` | `set_label`, `rename_room`, `save_card`, `delete_card`, `propose_calendar_event`, `save_automation_draft`, `pantry_save_product` |
 | maison seulement | `approve_automation`, `decide_request` |
 
 ### 4.3 Règles de `history_sql`

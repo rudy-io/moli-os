@@ -193,6 +193,37 @@ impl Calendar {
     pub fn timezone(&self) -> TimeZone {
         TimeZone::get(&self.config.timezone).unwrap_or(TimeZone::UTC)
     }
+
+    /// The quiet days from `from`, `days` days long (at most
+    /// [`agenda::MAX_DAYS`]): those on which `quiet_day` is or would be true,
+    /// read now from the calendars' files and the family book.
+    pub async fn quiet_days(&self, from: Date, days: i64) -> Vec<Date> {
+        let tz = self.timezone();
+        let school = self.config.school_holidays_quiet;
+        let mut family = FamilyDays::default();
+        family.refresh(&self.data_dir, school, &tz).await;
+        let mut quiet = family.as_loaded(school);
+        for (path, calendar) in self.files.iter().zip(self.calendars()) {
+            if calendar.quiet {
+                let text = upcoming::read_text(path, calendar).await.ok();
+                quiet.push(Loaded {
+                    events: text.map(|t| ics::parse(&t, &tz).events),
+                    ..Loaded::default()
+                });
+            }
+        }
+        let mut out = Vec::new();
+        let mut day = from;
+        for _ in 0..days.clamp(1, agenda::MAX_DAYS) {
+            let what = Day::of(day, self.config.alsace_moselle);
+            if !what.workday() || quiet_event(quiet.iter(), day) == Some(true) {
+                out.push(day);
+            }
+            let Ok(next) = day.tomorrow() else { break };
+            day = next;
+        }
+        out
+    }
 }
 
 impl Driver for Calendar {

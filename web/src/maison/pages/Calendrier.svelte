@@ -7,6 +7,7 @@
   import { calendarPresent } from '../lib/calendars.js';
   import { VIEWS, dayOf, dateOf, addDays, monday, span, step, legend, byDay, holidaysOf, daysOf, waiting, readHiddenCalendars, firstOfMonth, timed, lanes, hoursShown, people, stripes } from '../lib/agenda.js';
   import Icon from '../ui/Icon.svelte';
+  import Proposals from '../ui/Proposals.svelte';
   import { people as household, loadPeople, photoByName } from '../lib/people.svelte.js';
   import { famille, loadFamille, loadHolidays, saveList } from '../lib/famille.svelte.js';
   import { asAgenda, countdowns, schedulesOn, holidayOn, piecesOf, laned, hourOf } from '../lib/famille.js';
@@ -354,6 +355,8 @@
       {/each}
     </ul>
   {/if}
+
+  <Proposals />
 
   {#each missing as c (`${c.instance}:${c.id}`)}
     <a class="notice" href="#/systeme"><Icon name="info" size={18} />{t('calendrier.adresse_a_donner', { nom: c.name })}</a>

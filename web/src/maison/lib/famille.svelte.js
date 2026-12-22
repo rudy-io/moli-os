@@ -42,6 +42,10 @@ export const addEvent = (event) => change('POST', '/api/famille/evenements', eve
 export const saveEvent = (id, event) => change('PUT', `/api/famille/evenements/${encodeURIComponent(id)}`, event);
 export const dropEvent = (id) => change('DELETE', `/api/famille/evenements/${encodeURIComponent(id)}`);
 
+/** An agent's event (`propose_calendar_event`): a person adds or refuses it. */
+export const addProposal = (id) => change('POST', `/api/famille/propositions/${encodeURIComponent(id)}/ajouter`);
+export const refuseProposal = (id) => change('DELETE', `/api/famille/propositions/${encodeURIComponent(id)}`);
+
 /** Adds a line to the pantry's shopping list. */
 export const addToShopping = (text) => call('POST', '/api/cellier/items', { text });
 

@@ -663,6 +663,7 @@ async fn a_person_types_the_code_and_may_only_lower_the_scope() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn a_grant_reaches_the_tools_of_its_scope_and_a_replayed_refresh_revokes_it() {
     let house = house("tools", true).await;
     let addr = house.addr.as_str();
@@ -683,6 +684,7 @@ async fn a_grant_reaches_the_tools_of_its_scope_and_a_replayed_refresh_revokes_i
         "rename_room",
         "save_card",
         "delete_card",
+        "propose_calendar_event",
         "approve_automation",
         "decide_request",
         "camera_snapshot",
@@ -1321,4 +1323,52 @@ async fn the_connector_reads_and_writes_cards_without_the_whereabouts() {
             saved.body
         );
     }
+}
+
+/// The house's events say when it is empty: a remote agent proposes one, but
+/// reads neither the family's, nor what waits, nor the quiet days.
+#[tokio::test]
+async fn the_connector_proposes_an_event_but_reads_only_the_holidays() {
+    let house = house("calendar", true).await;
+    let addr = house.addr.as_str();
+    let session = person(addr).await;
+    let day = jiff::Zoned::now()
+        .date()
+        .checked_add(jiff::Span::new().days(5))
+        .unwrap()
+        .to_string();
+    let added = json_to(
+        addr,
+        "POST",
+        "/api/famille/evenements",
+        &json!({ "name": "Partis au ski", "day": day, "quiet": true }),
+        &session,
+    )
+    .await;
+    assert_eq!(added.status, 200, "{}", added.body);
+    let (access, _, _) = granted(addr, &session, "configurer").await;
+    let call = |name: &str, arguments: Json| {
+        let access = access.clone();
+        let body = json!({ "name": name, "arguments": arguments });
+        async move { mcp(addr, &access, "tools/call", &body).await }
+    };
+    let proposed = call(
+        "propose_calendar_event",
+        json!({ "name": "Dentiste", "day": day, "start": "10:00" }),
+    )
+    .await;
+    assert!(proposed.body.contains("in_calendar"), "{}", proposed.body);
+    let listed = call("list_calendar_events", json!({})).await;
+    assert!(listed.body.contains("school_holidays"), "{}", listed.body);
+    for unseen in ["ski", "Dentiste", "quiet", "proposals", "events\\\""] {
+        assert!(!listed.body.contains(unseen), "{unseen}: {}", listed.body);
+    }
+    // Nor through the journal.
+    let journal = call("get_journal", json!({ "limit": 50 })).await;
+    assert!(
+        journal.body.contains("famille.propositions."),
+        "{}",
+        journal.body
+    );
+    assert!(!journal.body.contains("Dentiste"), "{}", journal.body);
 }

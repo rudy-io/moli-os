@@ -6,6 +6,7 @@
   import { famille, loadFamille, loadHolidays, saveZone, saveList, tickChore, tickStep, takeReward, saveMeal, addToShopping } from '../lib/famille.svelte.js';
   import { people as household, loadPeople, photoByName, hasPhoto, setPhotoByName, removePhotoByName } from '../lib/people.svelte.js';
   import Icon from '../ui/Icon.svelte';
+  import Proposals from '../ui/Proposals.svelte';
 
   /** « Famille »: what the family does together, on the wall. Today: each
    *  child's chores (stars) and the routine of the moment. The week's
@@ -191,6 +192,8 @@
       <Icon name={editing ? 'ok' : 'pencil'} size={20} />{editing ? t('famille.fini') : t('famille.modifier')}
     </button>
   </header>
+
+  <Proposals />
 
   {#if famille.error}<p class="error" role="alert">{famille.error}</p>{/if}
   {#if message}<p class="error" role="alert">{message}</p>{/if}

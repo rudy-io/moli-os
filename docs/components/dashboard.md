@@ -492,6 +492,13 @@ appareils changent. En tête : Moli contre HA (mémoire, processeur, taille, ré
 tendance des livraisons) lu dans `data/perf.jsonl`. Un nouveau pilote ou une nouvelle brique y
 apparaît sans toucher à la page.
 
+## Les événements proposés (`ui/Proposals.svelte`)
+
+En tête des pages Calendrier et Famille : les événements qu'un agent propose
+(`propose_calendar_event`, #375), avec qui le demande et pourquoi. « Ajouter » le met au calendrier
+de la famille, « Refuser » l'efface ; les deux demandent une personne avec le code (sans lui, l'écran
+montre la proposition et dit de l'entrer). Rien à décider : rien ne s'affiche.
+
 ## La carte « Calendrier » (`ui/CalendarCard.svelte`)
 
 Dans Système, pour une maison dont le pilote `calendar` (`calendarPresent`, `lib/calendars.js`)
