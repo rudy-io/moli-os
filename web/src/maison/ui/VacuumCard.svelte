@@ -28,8 +28,14 @@
     fullcharge: 'charge_finie',
     charge_done: 'charge_finie',
     fault: 'panne',
+    // Valetudo and Home Assistant.
+    docked: 'base',
+    returning: 'retour',
+    error: 'panne',
+    moving: 'deplacement',
+    manual_control: 'manuel',
   };
-  const SUCTION = ['quiet', 'gentle', 'normal', 'strong', 'auto', 'max'];
+  const SUCTION = ['quiet', 'gentle', 'normal', 'strong', 'auto', 'max', 'off', 'min', 'low', 'medium', 'high', 'turbo'];
 
   const d = $derived(device(id));
   const state = $derived(value(id, 'state'));
@@ -37,7 +43,7 @@
   const started = $derived(value(id, 'clean') === true);
   const paused = $derived(value(id, 'pause') === true);
   const cleaning = $derived(started && !paused);
-  const atBase = $derived(word === 'charge' || word === 'charge_finie');
+  const atBase = $derived(word === 'charge' || word === 'charge_finie' || word === 'base');
   const fault = $derived(value(id, 'fault') === true);
   const area = $derived(value(id, 'clean_area'));
   const seconds = $derived(value(id, 'clean_time'));
