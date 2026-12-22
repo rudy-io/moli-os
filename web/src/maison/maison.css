@@ -161,8 +161,8 @@
   background: var(--surface-3);
 }
 
-/* Every button answers the finger at once, whatever it commands. */
-.maison :where(button, a, summary, [role='button']):active:not(:disabled) {
+/* Every button answers the finger at once, whatever it commands (lib/press.js). */
+.maison [data-pressed] {
   opacity: 0.55;
   transition: none;
 }

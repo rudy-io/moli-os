@@ -3,6 +3,7 @@
   import { hub } from './lib/hub.svelte.js';
   import Maison from './maison/Maison.svelte';
   import { mayLeave } from './lib/leave.js';
+  import { watchPress } from './lib/press.js';
 
   // Two faces, one shell: « Maison » for the family (default), « Atelier »
   // (a page of it) for tinkering with every device. Routes live in the hash.
@@ -39,6 +40,8 @@
     addEventListener('hashchange', update);
     return () => removeEventListener('hashchange', update);
   });
+
+  onMount(() => watchPress());
 
   // The Atelier is for owners: anyone else lands back on the house.
   const atelier = $derived(route === 'atelier' || route.startsWith('atelier/'));
