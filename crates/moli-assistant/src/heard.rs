@@ -79,9 +79,13 @@ fn act_later(said: &str) -> bool {
 pub(crate) fn asked(messages: &[Message]) -> Asked {
     let mut before = Asked::default();
     let mut questioned = false;
+    // « Shall I turn on the floor lamp or the bedside one? »: its name alone
+    // (« the floor lamp ») is the order.
+    let mut offered = false;
     for message in messages {
         if message.role == Role::Assistant {
             questioned = message.content.trim_end().ends_with('?');
+            offered = questioned && has(&padded(&message.content), "assistant.asks.act");
             continue;
         }
         let said = padded(&message.content);
@@ -93,10 +97,11 @@ pub(crate) fn asked(messages: &[Message]) -> Asked {
             && ((questioned && count <= MAX_ANSWER_WORDS) || has(&said, "assistant.asks.follow"));
         before = Asked {
             show: has(&said, "assistant.asks.show") || (goes_on && before.show),
-            act: act_now(&said) || yes || (goes_on && before.act),
+            act: act_now(&said) || yes || (goes_on && (before.act || offered)),
             automate: act_later(&said) || yes || (goes_on && before.automate),
         };
         questioned = false;
+        offered = false;
     }
     before
 }
@@ -366,6 +371,12 @@ mod tests {
     #[test]
     fn the_conversation_carries_the_request() {
         assert!(last(&["Il fait sombre", "Tu veux que j'allume le salon ?", "Oui"]).act);
+        let which = "Tu veux que j'allume le lampadaire ou la lampe du buffet ?";
+        assert!(last(&["Il fait sombre", which, "Le lampadaire."]).act);
+        for said in ["Non, aucune", "Quelle lampe ?"] {
+            assert!(!last(&["Il fait sombre", which, said]).act, "{said}");
+        }
+        assert!(!last(&["Montre la carte", "Tu veux voir quelle carte ?", "Le salon"]).act);
         assert!(last(&["Allume la lampe", "Laquelle ?", "Celle du salon"]).act);
         assert!(last(&["Allume le salon", "C'est allumé.", "Et la cuisine aussi"]).act);
         assert!(
