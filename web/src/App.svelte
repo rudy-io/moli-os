@@ -8,6 +8,19 @@
   // (a page of it) for tinkering with every device. Routes live in the hash.
   const read = () => location.hash.replace(/^#\/?/, '');
   let route = $state(read());
+  // Where the person is going: the menu shows it at once, the page follows
+  // when that is on the screen (building one takes a wall screen a while).
+  let going = $state(read());
+  function painted(then) {
+    if (document.hidden) return then();
+    let done = false;
+    const once = () => {
+      if (!done) then();
+      done = true;
+    };
+    requestAnimationFrame(() => setTimeout(once));
+    setTimeout(once, 100); // a window that draws nothing
+  }
 
   onMount(() => {
     const update = (e) => {
@@ -18,7 +31,10 @@
         history.replaceState(history.state, '', e.oldURL);
         return;
       }
-      route = next;
+      going = next;
+      painted(() => {
+        if (going === next) route = next;
+      });
     };
     addEventListener('hashchange', update);
     return () => removeEventListener('hashchange', update);
@@ -32,4 +48,4 @@
   });
 </script>
 
-<Maison route={atelier && !allowed ? '' : route} />
+<Maison route={atelier && !allowed ? '' : route} going={atelier && !allowed ? '' : going} />

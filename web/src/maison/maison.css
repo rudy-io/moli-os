@@ -161,6 +161,12 @@
   background: var(--surface-3);
 }
 
+/* Every button answers the finger at once, whatever it commands. */
+.maison :where(button, a, summary, [role='button']):active:not(:disabled) {
+  opacity: 0.55;
+  transition: none;
+}
+
 .maison .chip {
   display: inline-flex;
   align-items: center;

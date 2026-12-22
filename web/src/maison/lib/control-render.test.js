@@ -1791,3 +1791,22 @@ test('the Chauffage page shows each heat source read-only', () => {
   boilerHouse(false);
   assert.match(render(components.Chauffage, { props: {} }).body, /Injoignable|Unreachable/);
 });
+
+test('a lamp shows what was just asked before it answers, and the truth again when the order fails', () => {
+  const lamp = () => show('LightTile', [point('on', { type: 'binary' }, true, 'on_off')], { on: false }, { model: 'Home Assistant light' });
+  assert.match(lamp(), /aria-pressed="false"/);
+  hub.pending['fixture:device/on'] = true;
+  assert.match(lamp(), /aria-pressed="true"/);
+  assert.equal(home.isOn('fixture:device'), false); // the truth is unchanged
+  delete hub.pending['fixture:device/on'];
+  assert.match(lamp(), /aria-pressed="false"/);
+});
+
+test('what is not a light nor a plug never shows an order as done', () => {
+  show('LightTile', [point('on', { type: 'binary' }, true, 'on_off'), point('key', enumeration('Home'))], { on: false }, { model: 'Synthetic television' });
+  const d = hub.devices['fixture:device'];
+  assert.ok(!['light', 'group', 'plug'].includes(home.deviceKind(d)), home.deviceKind(d));
+  hub.pending['fixture:device/on'] = true;
+  assert.equal(home.shownOn('fixture:device'), false);
+  delete hub.pending['fixture:device/on'];
+});

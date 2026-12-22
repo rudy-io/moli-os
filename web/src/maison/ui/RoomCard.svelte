@@ -1,5 +1,5 @@
 <script>
-  import { hub, value, act, toggle, isOn, powerKey, protectedRoom, num, nameOf, deviceKind, lampsOf, doorOpen, leak, motion, lowBattery, unpowered, isFixture, note, reachable, quiet, outletsOf, plantNeeds, coverPosition, lastPress, pressWord, relative, home, isSwitchHelper, helperIcon } from '../lib/home.svelte.js';
+  import { hub, value, act, toggle, isOn, shownOn, powerKey, protectedRoom, num, nameOf, deviceKind, lampsOf, doorOpen, leak, motion, lowBattery, unpowered, isFixture, note, reachable, quiet, outletsOf, plantNeeds, coverPosition, lastPress, pressWord, relative, home, isSwitchHelper, helperIcon } from '../lib/home.svelte.js';
   import { onDestroy } from 'svelte';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
@@ -192,11 +192,11 @@
   // ---- the room's switch: its lights, never its TV or plugs (D12) -----------------------
 
   const writableLights = $derived(room.lights.filter((d) => canWrite(d, powerKey(d))));
-  const writableLit = $derived(writableLights.some((d) => isOn(d.id)));
+  const writableLit = $derived(writableLights.some((d) => shownOn(d.id)));
   function roomPower() {
     const on = !writableLit;
     for (const d of writableLights) {
-      if (isOn(d.id) === on || (on && unpowered(d.id) && !isFixture(d))) continue;
+      if (shownOn(d.id) === on || (on && unpowered(d.id) && !isFixture(d))) continue;
       const key = powerKey(d);
       if (key) act(`${d.id}/${key}`, typeof value(d.id, key) === 'string' ? (on ? 'ON' : 'OFF') : on, t(on ? 'commun.piece.label_allumer' : 'commun.piece.label_eteindre', { name: room.name }));
     }
@@ -317,7 +317,7 @@
     if (!reachable(d.id)) return t('commun.piece.injoignable');
     if (deviceKind(d) === 'speaker') return value(d.id, 'playing') === true ? t('commun.piece.lecture_en_cours') : t('commun.piece.a_l_arret');
     if (deviceKind(d) === 'helper') return t(isOn(d.id, point) ? 'commun.oui' : 'commun.non');
-    if (!isOn(d.id, point)) return t('commun.piece.eteinte');
+    if (!shownOn(d.id, point)) return t('commun.piece.eteinte');
     const draw = point ? null : drawOf(d);
     if (draw != null) return t('commun.piece.allumee_conso', { watts: watts(draw) });
     const b = value(d.id, 'brightness');
@@ -392,7 +392,7 @@
     <div class="pads" class:icons>
       {#each pads as { d, point, link, isCover, isPulse } (`${d.id}/${point}`)}
         {@const coverPct = isCover ? coverPosition(d.id) : null}
-        {@const lit = isPulse ? pulses[d.id] === 'sending' || pulses[d.id] === 'sent' : isCover ? (coverPct ?? 0) > 0 : link ? value(d.id, 'playing') === true : isOn(d.id, point)}
+        {@const lit = isPulse ? pulses[d.id] === 'sending' || pulses[d.id] === 'sent' : isCover ? (coverPct ?? 0) > 0 : link ? value(d.id, 'playing') === true : shownOn(d.id, point)}
         {@const cut = !isPulse && unpowered(d.id) && !isFixture(d)}
         {@const more = isPulse ? false : isCover ? true : !link && !point && !cut && (fine(d) || hasFan(d.id) || (isFixture(d) && d.members?.some(hasFan)))}
         {@const label = nameOf(d.id)}

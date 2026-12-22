@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import AppVersion from '../ui/AppVersion.svelte';
-  import { home, hub, value, device, hidden, isOn, clock, num, relative, lastSeen, roomList, lampsOf, nameOf, doorOpen, dangers, lowBattery, deviceKind, alarmDevices, act, pending, roomOf, protectedRoom } from '../lib/home.svelte.js';
+  import { home, hub, value, device, hidden, shownOn, clock, num, relative, lastSeen, roomList, lampsOf, nameOf, doorOpen, dangers, lowBattery, deviceKind, alarmDevices, act, pending, roomOf, protectedRoom } from '../lib/home.svelte.js';
   import { isPrinter, phase } from '../lib/printers.js';
   import { heatsOnly } from '../lib/radiator.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
@@ -50,7 +50,21 @@
       .filter((r) => r.items.length),
   );
   const chosen = $derived(lights.map((l) => l.id));
-  const litCount = $derived(lights.filter((l) => [l.id, ...(l.also ?? [])].some((i) => isOn(i))).length);
+  // The top of each column first, then a block at a time: a wall screen shows
+  // the page and takes a tap before the last card is built.
+  let drawn = $state(import.meta.env.SSR ? Infinity : 2);
+  onMount(() => {
+    let timer;
+    const more = () => {
+      drawn += 1;
+      if (drawn >= Math.max(...columns.map((c) => c.length))) drawn = Infinity;
+      else timer = setTimeout(more, 16);
+    };
+    timer = setTimeout(more, 50);
+    return () => clearTimeout(timer);
+  });
+
+  const litCount = $derived(lights.filter((l) => [l.id, ...(l.also ?? [])].some((i) => shownOn(i))).length);
 
   // Ambiances, room by room (the last room chosen is remembered here).
   const moodRooms = $derived(roomList().map((r) => ({ name: r.name, lamps: lampsOf(r) })).filter((r) => r.lamps.length));
@@ -100,14 +114,14 @@
   // A shortcut with a `value` writes that value (a scene, a mode) and is
   // lit while the point holds it; without, it switches the point on or off.
   function shortcutOn(s) {
-    return s.value === undefined ? isOn(s.id, s.key) : value(s.id, s.key) === s.value;
+    return s.value === undefined ? shownOn(s.id, s.key) : value(s.id, s.key) === s.value;
   }
   function toggleShortcut(s) {
     if (s.value !== undefined) {
       act(s.point, s.value, t('maison.accueil.raccourci_lancer', { name: s.name }));
       return;
     }
-    const on = isOn(s.id, s.key);
+    const on = shownOn(s.id, s.key);
     act(s.point, !on, t(on ? 'maison.accueil.raccourci_eteindre' : 'maison.accueil.raccourci_allumer', { name: s.name }));
   }
 
@@ -373,7 +387,7 @@
   <div class="grid" class:wide={split} class:three={wide && !split} class:editing>
     {#each columns as col, c (c)}
       <div class="col" class:main={split && c === 0} class:aside={split && c === 1}>
-        {#each col as b (b.id)}
+        {#each col.slice(0, drawn) as b (b.id)}
           <div class="block" class:tiny={b.tiny} class:full={b.wide}>
             {#if editing}
               <div class="edit-bar">
