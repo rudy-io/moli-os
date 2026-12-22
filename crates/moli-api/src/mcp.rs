@@ -312,6 +312,44 @@ impl MoliMcp {
             .collect()
     }
 
+    /// The cards' items this agent does not see (on the connector's route:
+    /// the people's whereabouts, private points) are gone, never named; a
+    /// `state` it does not see is dropped from its item.
+    fn drop_unseen_items(&self, layout: &mut Json) {
+        if !self.connector {
+            return;
+        }
+        let Some(cards) = layout.get_mut("cards").and_then(Json::as_array_mut) else {
+            return;
+        };
+        for card in cards {
+            let Some(rows) = card.get_mut("rows").and_then(Json::as_array_mut) else {
+                continue;
+            };
+            for row in rows {
+                let Some(items) = row.as_array_mut() else {
+                    continue;
+                };
+                items.retain(|item| {
+                    !["point", "device", "camera"].iter().any(|k| {
+                        item.get(*k)
+                            .and_then(Json::as_str)
+                            .is_some_and(|r| self.hidden(r))
+                    })
+                });
+                for item in items.iter_mut() {
+                    let unseen = item
+                        .get("state")
+                        .and_then(Json::as_str)
+                        .is_some_and(|r| self.hidden(r));
+                    if unseen && let Some(item) = item.as_object_mut() {
+                        item.remove("state");
+                    }
+                }
+            }
+        }
+    }
+
     /// `home.json` as it is (`{}` without a file yet); a refusal when the
     /// house has none or it cannot be read.
     async fn read_home(&self) -> Result<Json, CallToolResult> {
@@ -812,6 +850,9 @@ struct CardIdArgs {
     reason: Option<String>,
 }
 
+/// The longest `reason` a card's delete request carries to the house.
+const MAX_REASON: usize = 200;
+
 /// The longest profile `check_profile` reads (the catalogue's are a few KiB).
 const MAX_PROFILE: usize = 64 * 1024;
 
@@ -1281,10 +1322,11 @@ impl MoliMcp {
         description = "The Accueil's cards. `home`: the list of cards the Accueil shows, in its order (null: every card is shown). `core`: the dashboard's own cards (lights, energy...) and whether each is shown. `cards`: the house's own cards (home.json `cards`), as they are drawn, each saying whether it is `on_accueil` and, when an agent asked, `delete_asked`; an item the house no longer has is `missing`. `warnings`: what the dashboard leaves out of the file. `limits` and `icons`: what save_card accepts."
     )]
     async fn list_cards(&self) -> Result<CallToolResult, McpError> {
-        let layout = match self.read_home().await {
+        let mut layout = match self.read_home().await {
             Ok(layout) => layout,
             Err(refused) => return Ok(refused),
         };
+        self.drop_unseen_items(&mut layout);
         let list: Option<Vec<String>> = layout.get("home").and_then(Json::as_array).map(|l| {
             l.iter()
                 .filter_map(Json::as_str)
@@ -1328,7 +1370,7 @@ impl MoliMcp {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Write one of the house's cards (home.json `cards`): a new one, or the one of the same `id` replaced (it keeps its place on the Accueil, and a pending delete request is gone). Refused, with every reason, when the card breaks the house's rules or names a device, point or camera the house does not have. A NEW card is NOT on the Accueil: a person puts it there. Tell them to ask Moli to show the card (« montre la carte … ») and to press « Ajouter à l'accueil »."
+        description = "Write one of the house's cards (home.json `cards`): a new one, or the one of the same `id` replaced (a pending delete request is gone). Refused, with every reason, when the card breaks the house's rules or names a device, point or camera the house does not have. What you write is NEVER on the Accueil: a new card is not, and a card replaced while on the Accueil leaves it. A person puts it there: tell them to ask Moli to show the card (« montre la carte … ») and to press « Ajouter à l'accueil »."
     )]
     async fn save_card(
         &self,
@@ -1346,7 +1388,17 @@ impl MoliMcp {
         if let Some(object) = card.as_object_mut() {
             object.remove("delete_asked");
         }
-        let errors = crate::home_layout::card_errors(&card, &self.visible_devices());
+        // What this agent does not see is « not in the house », never named
+        // otherwise (the connector: the people's whereabouts, private points).
+        let mut errors: Vec<String> = crate::home_layout::item_refs(&card)
+            .into_iter()
+            .filter(|r| self.hidden(r))
+            .map(|r| format!("« {r} » is not in the house"))
+            .collect();
+        if errors.is_empty() {
+            errors = crate::home_layout::card_errors(&card, &self.visible_devices());
+        }
+        let card = crate::home_layout::known_fields(&card);
         if !errors.is_empty() {
             return Ok(fail(&format!(
                 "card not written, fix: {}",
@@ -1392,12 +1444,21 @@ impl MoliMcp {
                 "on_accueil": false,
                 "next": "A person puts it on the Accueil: ask Moli to show this card, then « Ajouter à l'accueil ».",
             }),
-            moli_assistant::SavedCard::Replaced { on_accueil } => json!({
-                "ok": true,
-                "id": id,
-                "added": false,
-                "on_accueil": on_accueil,
-            }),
+            moli_assistant::SavedCard::Replaced { taken_off } => {
+                let mut answer = json!({
+                    "ok": true,
+                    "id": id,
+                    "added": false,
+                    "on_accueil": false,
+                    "taken_off_the_accueil": taken_off,
+                });
+                if taken_off {
+                    answer["next"] = json!(
+                        "The card left the Accueil: a person puts it back, having seen it (ask Moli to show this card, then « Ajouter à l'accueil »)."
+                    );
+                }
+                answer
+            }
         };
         self.hub.layout_changed();
         self.hub.record_setting(
@@ -1412,7 +1473,7 @@ impl MoliMcp {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Ask that one of the house's cards be deleted. Nothing is deleted here: the card says that you asked, the house is told, and a person deletes it or keeps it from the dashboard. Saving the card again (save_card) withdraws the request."
+        description = "Ask that one of the house's cards be deleted. Nothing is deleted here: the card says that you asked, the house is told (once: asking again changes nothing), and a person deletes it or keeps it from the dashboard. Saving the card again (save_card) withdraws the request. `reason`: 200 characters at most."
     )]
     async fn delete_card(
         &self,
@@ -1457,23 +1518,41 @@ impl MoliMcp {
         .map_err(std::io::Error::other)
         .and_then(std::convert::identity);
         match asked {
-            Ok(true) => {}
-            Ok(false) => return Ok(fail("unknown card (see list_cards)")),
+            Ok(Some(None)) => {}
+            // Asked already: the house was told once, it is not told again.
+            Ok(Some(Some(asked))) => {
+                return ok(&json!({
+                    "ok": true,
+                    "id": args.id,
+                    "deleted": false,
+                    "already_asked_by": asked,
+                    "next": "A person deletes the card or keeps it from the dashboard.",
+                }));
+            }
+            Ok(None) => return Ok(fail("unknown card (see list_cards)")),
             Err(e) => return Ok(fail(&format!("home.json not written: {e}"))),
         }
         self.hub.layout_changed();
+        let reason: Option<String> = args
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(|r| r.chars().take(MAX_REASON).collect());
+        self.hub.record_setting(
+            Origin::Mcp,
+            Some(Self::described(Some(&by), reason.as_deref())),
+            &format!("home.cards.{}.delete_asked", args.id),
+            None,
+            Value::Text(by.clone().into()),
+        );
         let carte = title.unwrap_or_else(|| args.id.clone());
         let mut message = moli_i18n::tr!(
             "serveur.accueil.suppression_demandee",
             carte = carte,
             qui = by
         );
-        if let Some(reason) = args
-            .reason
-            .as_deref()
-            .map(str::trim)
-            .filter(|r| !r.is_empty())
-        {
+        if let Some(reason) = &reason {
             message = format!("{message} {reason}");
         }
         self.hub.notice(moli_core::Notice {

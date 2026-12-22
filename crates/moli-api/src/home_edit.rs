@@ -133,27 +133,40 @@ pub(crate) async fn delete_card(
 }
 
 /// `POST /api/home/custom/{id}/keep`: the card stays, an agent's request to
-/// delete it is gone.
+/// delete it is gone (journaled when there was one).
 pub(crate) async fn keep_card(
     State(hub): State<Hub>,
+    caller: Caller,
     Extension(HomeFile(path)): Extension<HomeFile>,
     Path(id): Path<String>,
 ) -> Response {
     let Some(path) = path else {
         return refused(StatusCode::CONFLICT, "serveur.accueil.sans_fichier");
     };
-    let kept = tokio::task::spawn_blocking(move || {
-        moli_assistant::ask_delete_custom_card(&path, &id, None)
-    })
-    .await
-    .map_err(std::io::Error::other)
-    .and_then(std::convert::identity);
+    let kept = {
+        let id = id.clone();
+        tokio::task::spawn_blocking(move || {
+            moli_assistant::ask_delete_custom_card(&path, &id, None)
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(std::convert::identity)
+    };
     match kept {
-        Ok(true) => {
-            hub.layout_changed();
+        Ok(Some(asked)) => {
+            if let Some(asked) = asked {
+                hub.layout_changed();
+                hub.record_setting(
+                    Origin::Ui,
+                    Some(caller.describe()),
+                    &format!("home.cards.{id}.delete_asked"),
+                    Some(Value::Text(asked.into())),
+                    Value::Text("—".into()),
+                );
+            }
             StatusCode::NO_CONTENT.into_response()
         }
-        Ok(false) => refused(StatusCode::NOT_FOUND, "serveur.accueil.carte_inconnue"),
+        Ok(None) => refused(StatusCode::NOT_FOUND, "serveur.accueil.carte_inconnue"),
         Err(e) => written_error(&e),
     }
 }

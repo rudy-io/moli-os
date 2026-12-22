@@ -404,6 +404,57 @@ pub(crate) fn icon_names() -> Vec<&'static str> {
     names
 }
 
+/// Every device, point or camera a card names (its items' `point`,
+/// `device`, `camera` and `state`), as written.
+pub(crate) fn item_refs(card: &Value) -> Vec<String> {
+    card.get("rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_array)
+        .flatten()
+        .flat_map(|item| {
+            ["point", "device", "camera", "state"]
+                .iter()
+                .filter_map(|k| item.get(*k)?.as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// A card with only what the dashboard reads (`id`, `title`, `icon`,
+/// `rows`; an item's `point`, `device`, `camera`, `state`, `name`, `icon`):
+/// what an agent adds besides never swells `home.json`.
+pub(crate) fn known_fields(card: &Value) -> Value {
+    let keep = |from: &Value, keys: &[&str]| -> Map<String, Value> {
+        keys.iter()
+            .filter_map(|k| Some(((*k).to_owned(), from.get(*k)?.clone())))
+            .collect()
+    };
+    let mut out = keep(card, &["id", "title", "icon"]);
+    if let Some(rows) = card.get("rows").and_then(Value::as_array) {
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                Value::Array(
+                    row.as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|item| {
+                            Value::Object(keep(
+                                item,
+                                &["point", "device", "camera", "state", "name", "icon"],
+                            ))
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        out.insert("rows".into(), Value::Array(rows));
+    }
+    Value::Object(out)
+}
+
 /// What is wrong with one card an agent wrote (`save_card`), one line each;
 /// empty: it can be written as it is. The house's rules for `cards` hold,
 /// with nothing left out quietly: every item needs a device of `devices`
@@ -609,6 +660,37 @@ mod tests {
         };
         cards(&mut layout, devices, guest);
         layout["cards"].clone()
+    }
+
+    #[test]
+    fn a_delete_request_reaches_a_person_never_a_guest() {
+        let mut layout = entrance();
+        layout["cards"][0]["delete_asked"] = json!("Claude");
+        assert_eq!(
+            served(layout.clone(), &house(), false)[0]["delete_asked"],
+            "Claude"
+        );
+        assert!(
+            served(layout, &house(), true)[0]
+                .get("delete_asked")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_agents_card_keeps_only_what_the_dashboard_reads() {
+        let card = json!({ "id": "a", "extra": [1, 2], "rows": [[
+            { "device": "z2m:x", "name": "X", "colour": "red" }]] });
+        assert_eq!(
+            known_fields(&card),
+            json!({ "id": "a", "rows": [[{ "device": "z2m:x", "name": "X" }]] })
+        );
+        assert_eq!(
+            item_refs(
+                &json!({ "rows": [[{ "point": "a:1/x", "state": "b:2/c" }], [{ "camera": "c:3" }]] })
+            ),
+            ["a:1/x", "b:2/c", "c:3"]
+        );
     }
 
     #[test]

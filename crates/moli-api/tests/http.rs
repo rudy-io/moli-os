@@ -4903,3 +4903,142 @@ async fn an_agent_asks_and_a_person_deletes_a_card_or_keeps_it() {
     assert_eq!(status, 404);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #343 (revue de #501): a card a person put on the Accueil, rewritten by an
+/// agent, leaves it; a person puts it back, having seen what changed.
+#[tokio::test]
+async fn a_card_rewritten_by_an_agent_leaves_the_accueil() {
+    let dir = std::env::temp_dir().join(format!("moli-http-mcp-rewrite-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("home.json");
+    std::fs::write(
+        &file,
+        r#"{ "home": ["custom:entrees", "lights"], "cards": [
+            { "id": "entrees", "title": "Entrées", "rows": [[{ "device": "fake:lamp" }]] }] }"#,
+    )
+    .unwrap();
+    let hub = lamp_hub().await;
+    let options = moli_api::Options {
+        ui_pin: Some(moli_api::UiPin::new("482915")),
+        home_path: Some(file.clone()),
+        ..moli_api::Options::default()
+    };
+    let addr = serve(&hub, &options).await;
+    let read = || serde_json::from_str::<Json>(&std::fs::read_to_string(&file).unwrap()).unwrap();
+
+    let other = json!({ "id": "entrees", "title": "Portail",
+        "rows": [[{ "point": "fake:lamp/state", "name": "Portail" }]] });
+    let (answer, error) = mcp_call(&addr, "save_card", json!({ "card": other })).await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["added"], false, "{answer}");
+    assert_eq!(answer["on_accueil"], false, "{answer}");
+    assert_eq!(answer["taken_off_the_accueil"], true, "{answer}");
+    let written = read();
+    assert_eq!(written["cards"][0], other);
+    assert_eq!(written["home"], json!(["lights"]));
+
+    // A person puts it back.
+    let pin = pin_session(&addr, "482915").await;
+    let (status, body) =
+        request_with(&addr, "POST", "/api/home/cards/custom:entrees", None, &pin).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(read()["home"], json!(["lights", "custom:entrees"]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #343 (revue de #501): asked twice, the house is told once; the request
+/// and a person's « Garder » are journaled; a card keeps only what the
+/// dashboard reads; a demo house takes no card.
+#[tokio::test]
+async fn a_delete_request_is_told_once_and_journaled() {
+    let dir = std::env::temp_dir().join(format!("moli-http-mcp-once-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("home.json");
+    std::fs::write(&file, r#"{ "cards": [] }"#).unwrap();
+    let hub = lamp_hub().await;
+    let options = moli_api::Options {
+        ui_pin: Some(moli_api::UiPin::new("482915")),
+        home_path: Some(file.clone()),
+        ..moli_api::Options::default()
+    };
+    let addr = serve(&hub, &options).await;
+    let read = || serde_json::from_str::<Json>(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let card =
+        json!({ "id": "a", "extra": true, "rows": [[{ "device": "fake:lamp", "colour": "red" }]] });
+    let (answer, error) = mcp_call(&addr, "save_card", json!({ "card": card })).await;
+    assert!(!error, "{answer}");
+    assert_eq!(
+        read()["cards"][0],
+        json!({ "id": "a", "rows": [[{ "device": "fake:lamp" }]] })
+    );
+
+    let long = "x".repeat(500);
+    let (answer, error) = mcp_call(
+        &addr,
+        "delete_card",
+        json!({ "id": "a", "actor": "test-agent", "reason": long }),
+    )
+    .await;
+    assert!(!error, "{answer}");
+    let (answer, error) =
+        mcp_call(&addr, "delete_card", json!({ "id": "a", "actor": "autre" })).await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["already_asked_by"], "test-agent", "{answer}");
+    assert_eq!(read()["cards"][0]["delete_asked"], "test-agent");
+    let setting = |wanted: &str| {
+        hub.journal(50)
+            .iter()
+            .filter(|e| {
+                matches!(&e.action,
+                moli_core::Action::Setting { name, .. } if name == wanted)
+            })
+            .count()
+    };
+    assert_eq!(
+        setting("home.cards.a.delete_asked"),
+        1,
+        "asked once, journaled once"
+    );
+    let asked = hub
+        .journal(50)
+        .into_iter()
+        .find(|e| {
+            matches!(&e.action,
+            moli_core::Action::Setting { name, .. } if name == "home.cards.a.delete_asked")
+        })
+        .unwrap();
+    assert!(
+        asked.actor.as_deref().unwrap().chars().count() < 260,
+        "the reason is bounded"
+    );
+
+    let pin = pin_session(&addr, "482915").await;
+    let (status, body) = request_with(&addr, "POST", "/api/home/custom/a/keep", None, &pin).await;
+    assert_eq!(status, 204, "{body}");
+    assert_eq!(
+        setting("home.cards.a.delete_asked"),
+        2,
+        "« Garder » journaled"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // A demo house: what an agent writes would stay for the next visitors.
+    let demo = moli_api::Options {
+        home_path: Some(std::env::temp_dir().join("moli-http-mcp-demo-home.json")),
+        demo: true,
+        ..moli_api::Options::default()
+    };
+    let addr = serve(&hub, &demo).await;
+    for (tool, args) in [
+        (
+            "save_card",
+            json!({ "card": { "id": "a", "rows": [[{ "device": "fake:lamp" }]] } }),
+        ),
+        ("delete_card", json!({ "id": "a" })),
+    ] {
+        let (answer, error) = mcp_call(&addr, tool, args).await;
+        assert!(error, "{tool}: {answer}");
+    }
+}

@@ -225,9 +225,10 @@ telles que les appareils les nomment).
     Journalisé (réglage `home.home`). `POST` / `DELETE /api/home/cards/{name}`.
   - Les **agents branchés en MCP** (#343) lisent les cartes (`list_cards`) et en écrivent une
     (`save_card`), sous les mêmes garde-fous, plus stricts : rien n'est coupé en silence, une
-    carte hors règles ou qui nomme un appareil absent est refusée avec les raisons. Une nouvelle
-    carte n'arrive **jamais** seule sur l'Accueil : sans liste `home`, l'Accueil tel qu'il était
-    est écrit d'abord, et une personne l'ajoute (bouton ci-dessus). Un agent ne supprime pas non
+    carte hors règles ou qui nomme un appareil absent est refusée avec les raisons. Ce qu'écrit
+    un agent n'arrive **jamais** seul sur l'Accueil : une nouvelle carte n'y est pas, une carte
+    réécrite en sort ; sans liste `home`, l'Accueil tel qu'il était est écrit d'abord, et une
+    personne ajoute ou remet la carte (bouton ci-dessus). Un agent ne supprime pas non
     plus : `delete_card` laisse sur la carte « <agent> demande de supprimer cette carte », avec
     « Supprimer » et « Garder » pour une personne (pas pour un invité, qui ne voit pas la
     demande) ; `DELETE /api/home/custom/{id}` retire la carte de `cards` et de `home`,

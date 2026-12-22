@@ -206,9 +206,10 @@ pub fn set_home_card(
 /// What [`save_custom_card`] did with one of the house's cards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SavedCard {
-    /// A card of this id was there: replaced where it stood, its place on
-    /// the Accueil (`on_accueil`) unchanged.
-    Replaced { on_accueil: bool },
+    /// A card of this id was there: replaced where it stood. It never stays
+    /// on the Accueil: `taken_off` when it was there and left it (a person
+    /// puts it back, having seen what the agent wrote).
+    Replaced { taken_off: bool },
     /// A new card, at the end of `cards`: never on the Accueil, a person puts
     /// it there.
     Added,
@@ -218,10 +219,11 @@ pub enum SavedCard {
 
 /// Writes one of the house's cards (`cards`, #343) as an agent made it:
 /// replaced where it stood when its `id` is there, else added at the end.
-/// A new card never reaches the Accueil by itself: without a `home` list
-/// (every card shown), one is written first, the Accueil as it was
-/// (`known`: the Accueil's own cards). The card is written as given: the
-/// caller checked it.
+/// What an agent wrote never reaches the Accueil by itself: a new card is
+/// not on it, and a card replaced while on it leaves it. Without a `home`
+/// list (every card shown), one is written first, the Accueil as it was
+/// (`known`: the Accueil's own cards), without this card. The card is
+/// written as given: the caller checked it.
 pub fn save_custom_card(path: &Path, card: &Json, max: usize, known: &[&str]) -> Result<SavedCard> {
     let id = card
         .get("id")
@@ -250,38 +252,58 @@ pub fn save_custom_card(path: &Path, card: &Json, max: usize, known: &[&str]) ->
         {
             *old = card.clone();
         }
-        let on_accueil = root
-            .get("home")
-            .and_then(Json::as_array)
-            .is_none_or(|list| {
-                list.iter()
-                    .any(|n| n.as_str() == Some(&format!("custom:{id}")))
-            });
-        SavedCard::Replaced { on_accueil }
+        SavedCard::Replaced {
+            taken_off: off_the_accueil(root, &ids, &id, known),
+        }
     } else {
         if cards.len() >= max {
             return Ok(SavedCard::Full);
         }
         cards.push(card.clone());
-        if !root.get("home").is_some_and(Json::is_array) {
-            let list: Vec<String> = ids
-                .iter()
-                .map(|i| format!("custom:{i}"))
-                .chain(known.iter().map(|n| (*n).to_owned()))
-                .collect();
-            root.insert("home".into(), json!(list));
-        }
+        off_the_accueil(root, &ids, &id, known);
         SavedCard::Added
     };
     write(path, &document)?;
     Ok(saved)
 }
 
+/// `custom:<id>` out of the Accueil's list, written first when there is none
+/// (the Accueil as it was: the house's cards `ids`, then `known`). A name left
+/// in the list without its card (an edit by hand) goes too: a new card of that
+/// id must not appear by itself. Whether the card was on the Accueil.
+fn off_the_accueil(
+    root: &mut serde_json::Map<String, Json>,
+    ids: &[String],
+    id: &str,
+    known: &[&str],
+) -> bool {
+    let name = format!("custom:{id}");
+    if !root.get("home").is_some_and(Json::is_array) {
+        let list: Vec<String> = ids
+            .iter()
+            .map(|i| format!("custom:{i}"))
+            .chain(known.iter().map(|n| (*n).to_owned()))
+            .collect();
+        root.insert("home".into(), json!(list));
+    }
+    let Some(list) = root.get_mut("home").and_then(Json::as_array_mut) else {
+        return false;
+    };
+    let before = list.len();
+    list.retain(|n| n.as_str() != Some(name.as_str()));
+    list.len() != before
+}
+
 /// An agent asks that one of the house's cards be deleted (`by`: who asks,
 /// kept on the card as `delete_asked` until a person deletes or keeps it),
-/// or a person keeps it (`None`: the request is gone). `Ok(false)`: no card
-/// of this id, nothing written.
-pub fn ask_delete_custom_card(path: &Path, id: &str, by: Option<&str>) -> Result<bool> {
+/// or a person keeps it (`None`: the request is gone). `Ok(None)`: no card of
+/// this id, nothing written; `Ok(Some(asked))`: who had asked before (`None`
+/// when nobody had). A request already there is left as it is.
+pub fn ask_delete_custom_card(
+    path: &Path,
+    id: &str,
+    by: Option<&str>,
+) -> Result<Option<Option<String>>> {
     let _one_at_a_time = EDITING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -296,20 +318,23 @@ pub fn ask_delete_custom_card(path: &Path, id: &str, by: Option<&str>) -> Result
         })
         .and_then(Json::as_object_mut)
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    match by {
-        Some(by) => {
+    let before = card
+        .get("delete_asked")
+        .and_then(Json::as_str)
+        .map(str::to_owned);
+    match (by, &before) {
+        (Some(_), Some(_)) | (None, None) => return Ok(Some(before)),
+        (Some(by), None) => {
             card.insert("delete_asked".into(), json!(by));
         }
-        None => {
-            if card.remove("delete_asked").is_none() {
-                return Ok(true);
-            }
+        (None, Some(_)) => {
+            card.remove("delete_asked");
         }
     }
     write(path, &document)?;
-    Ok(true)
+    Ok(Some(before))
 }
 
 /// Takes one of the house's cards away: out of `cards`, and its name out of
@@ -624,16 +649,50 @@ mod tests {
         assert_eq!(written["cards"][1], card);
         assert_eq!(written["title"], "Chez nous");
 
-        // Replaced where it stood; a person had put it on the Accueil.
+        // A person put it on the Accueil; replaced by an agent, it stays
+        // where it stood in `cards` but leaves the Accueil.
         set_home_card(&path, "custom:garage", true, KNOWN).unwrap();
         let again = json!({ "id": "garage", "title": "Atelier", "rows": [] });
         assert_eq!(
             save_custom_card(&path, &again, 12, KNOWN).unwrap(),
-            SavedCard::Replaced { on_accueil: true }
+            SavedCard::Replaced { taken_off: true }
         );
         let written = json_of(&path);
         assert_eq!(written["cards"][1], again);
         assert_eq!(written["cards"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            written["home"],
+            json!(["custom:portail", "warmth", "lights"])
+        );
+        // Replaced again while off the Accueil: nothing to take off.
+        assert_eq!(
+            save_custom_card(&path, &again, 12, KNOWN).unwrap(),
+            SavedCard::Replaced { taken_off: false }
+        );
+    }
+
+    #[test]
+    fn a_card_replaced_without_a_list_leaves_the_accueil_the_rest_stays() {
+        let path = file(Some(
+            r#"{"cards":[{"id":"a","rows":[]},{"id":"b","rows":[]}]}"#,
+        ));
+        let a = json!({ "id": "a", "title": "Portail", "rows": [] });
+        assert_eq!(
+            save_custom_card(&path, &a, 12, &["lights"]).unwrap(),
+            SavedCard::Replaced { taken_off: true }
+        );
+        assert_eq!(json_of(&path)["home"], json!(["custom:b", "lights"]));
+    }
+
+    #[test]
+    fn a_name_left_in_the_list_does_not_show_a_new_card_of_that_id() {
+        let path = file(Some(r#"{"home":["lights","custom:vieille"],"cards":[]}"#));
+        let card = json!({ "id": "vieille", "rows": [] });
+        assert_eq!(
+            save_custom_card(&path, &card, 12, &["lights"]).unwrap(),
+            SavedCard::Added
+        );
+        assert_eq!(json_of(&path)["home"], json!(["lights"]));
     }
 
     #[test]
@@ -650,7 +709,37 @@ mod tests {
         let a = json!({ "id": "a", "title": "A", "rows": [] });
         assert_eq!(
             save_custom_card(&path, &a, 1, &[]).unwrap(),
-            SavedCard::Replaced { on_accueil: true }
+            SavedCard::Replaced { taken_off: true }
+        );
+    }
+
+    #[test]
+    fn a_delete_request_is_set_once_and_kept_away() {
+        let path = file(Some(r#"{"cards":[{"id":"a","rows":[]}]}"#));
+        assert_eq!(
+            ask_delete_custom_card(&path, "a", Some("Claude")).unwrap(),
+            Some(None)
+        );
+        let once = std::fs::read_to_string(&path).unwrap();
+        // Asked again (by anyone): who asked first stays, nothing written.
+        assert_eq!(
+            ask_delete_custom_card(&path, "a", Some("Autre")).unwrap(),
+            Some(Some("Claude".into()))
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), once);
+        // Kept by a person: the request goes; kept again: nothing to say.
+        assert_eq!(
+            ask_delete_custom_card(&path, "a", None).unwrap(),
+            Some(Some("Claude".into()))
+        );
+        assert_eq!(json_of(&path)["cards"][0], json!({ "id": "a", "rows": [] }));
+        assert_eq!(
+            ask_delete_custom_card(&path, "a", None).unwrap(),
+            Some(None)
+        );
+        assert_eq!(
+            ask_delete_custom_card(&path, "b", Some("Claude")).unwrap(),
+            None
         );
     }
 

@@ -1273,3 +1273,52 @@ async fn grants_go_with_their_person_and_the_connector_sees_no_whereabouts() {
     );
     assert!(to.ends_with("&state=s1"), "{to}");
 }
+
+/// #343 (revue de #501): through the connector, a card never names what the
+/// agent does not see (the people's whereabouts, a private point), and such
+/// an item is refused in a card it writes.
+#[tokio::test]
+async fn the_connector_reads_and_writes_cards_without_the_whereabouts() {
+    let house = house("cards", true).await;
+    let addr = house.addr.as_str();
+    std::fs::write(
+        house.dir.join("home.json"),
+        r#"{ "cards": [{ "id": "qui", "title": "Qui est là", "rows": [[
+            { "device": "personnes:lamp", "name": "Sam" },
+            { "point": "telephones:t/battery" },
+            { "point": "voiture:t/latitude" },
+            { "point": "fake:lamp/state", "state": "personnes:lamp/state" }]] }] }"#,
+    )
+    .unwrap();
+    let session = person(addr).await;
+    let (access, _, _) = granted(addr, &session, "configurer").await;
+    let call = |name: &str, arguments: Json| {
+        let access = access.clone();
+        let body = json!({ "name": name, "arguments": arguments });
+        async move { mcp(addr, &access, "tools/call", &body).await }
+    };
+    let listed = call("list_cards", json!({})).await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    assert!(listed.body.contains("fake:lamp/state"), "{}", listed.body);
+    for unseen in ["personnes:", "telephones:", "latitude", "Sam"] {
+        assert!(!listed.body.contains(unseen), "{unseen}: {}", listed.body);
+    }
+    for item in [
+        json!({ "device": "personnes:lamp" }),
+        json!({ "point": "voiture:t/latitude" }),
+        json!({ "point": "fake:lamp/state", "state": "telephones:t/battery" }),
+    ] {
+        let card = json!({ "id": "essai", "rows": [[item]] });
+        let saved = call("save_card", json!({ "card": card })).await;
+        assert!(
+            saved.body.contains("isError\":true"),
+            "{item}: {}",
+            saved.body
+        );
+        assert!(
+            saved.body.contains("not in the house"),
+            "{item}: {}",
+            saved.body
+        );
+    }
+}
