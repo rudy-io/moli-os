@@ -1,9 +1,10 @@
 <script>
-  import { device, value, act, isOn, nameOf, num, relative, home, since, deviceKind, pending, decideCardDeletion } from '../lib/home.svelte.js';
+  import { device, value, act, isOn, nameOf, num, relative, home, since, deviceKind, pending } from '../lib/home.svelte.js';
   import { hub } from '../../lib/hub.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
   import LightTile from './LightTile.svelte';
+  import { decideCardDeletion } from '../lib/home.svelte.js';
   import CoverTile from './CoverTile.svelte';
   import ImpulseTile from './ImpulseTile.svelte';
   import CameraTile from './CameraTile.svelte';

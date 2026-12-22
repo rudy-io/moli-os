@@ -4,7 +4,7 @@ import test from 'node:test';
 import { atHome, pick, readLocal, wifiName } from '../src/address.ts';
 
 const AWAY = 'https://maison.example.org';
-const LOCAL = { base: 'http://192.168.1.20:8790', wifi: 'Maison' };
+const LOCAL = { base: 'http://192.0.2.20:8790', wifi: 'Maison' };
 const yes = async () => true;
 const on = (name) => async () => name;
 
