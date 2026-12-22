@@ -2043,8 +2043,19 @@ impl Assistant {
     }
 
     async fn set(&self, args: &Json, run: &mut Run) -> Json {
-        let (Some(point), Some(value)) = (args["point"].as_str(), args.get("value")) else {
-            return json!({ "error": "point and value are required" });
+        let (Some(point), Some(value)) = (
+            args["point"].as_str().filter(|p| !p.trim().is_empty()),
+            args.get("value").filter(|v| !v.is_null()),
+        ) else {
+            // Small models drop a field now and then (22 Dec. 2026: « allume le
+            // lampadaire » came without its value, twice): said field by field,
+            // the next try is whole.
+            tracing::warn!(%args, "an order came incomplete");
+            return json!({
+                "status": "not_done",
+                "note": moli_i18n::tr!("assistant.tools.set.incomplete"),
+                "received": args,
+            });
         };
         let point = house::resolve_point(point, &self.0.hub.snapshot().devices);
         let device = point
@@ -2809,6 +2820,30 @@ fn show(hub: &Hub, args: &Json, layout: &Layout, run: &mut Run) -> Json {
     }
 }
 
+/// The `set` tool: one order, every field of it.
+fn set_tool() -> Json {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "set",
+            // The provider holds the model to every field, where it can.
+            "strict": true,
+            "description": moli_i18n::tr!("assistant.tools.set.description"),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "point": { "type": "string", "description": moli_i18n::tr!("assistant.tools.set.point") },
+                    "value": { "anyOf": [{ "type": "boolean" }, { "type": "number" }, { "type": "string" }] },
+                    "say": { "type": "string", "description": moli_i18n::tr!("assistant.tools.set.say") }
+                    ,"complete": {"type":"boolean", "description":moli_i18n::tr!("assistant.tools.set.complete")}
+                },
+                "required": ["point", "value", "say", "complete"],
+                "additionalProperties": false
+            }
+        }
+    })
+}
+
 /// The `ambiance` tool: its choices are Moli's ambiances.
 fn ambiance_tool() -> Json {
     let ids: Vec<&str> = moli_ambiance::AMBIANCES.iter().map(|a| a.id).collect();
@@ -2968,23 +3003,7 @@ fn tools() -> Json {
                 }
             }
         },
-        {
-            "type": "function",
-            "function": {
-                "name": "set",
-                "description": moli_i18n::tr!("assistant.tools.set.description"),
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "point": { "type": "string", "description": moli_i18n::tr!("assistant.tools.set.point") },
-                        "value": { "anyOf": [{ "type": "boolean" }, { "type": "number" }, { "type": "string" }] },
-                        "say": { "type": "string", "description": moli_i18n::tr!("assistant.tools.set.say") }
-                        ,"complete": {"type":"boolean", "description":moli_i18n::tr!("assistant.tools.set.complete")}
-                    },
-                    "required": ["point", "value", "say", "complete"]
-                }
-            }
-        },
+        set_tool(),
         ambiance_tool(),
         {
             "type": "function",
@@ -4565,6 +4584,31 @@ mod tests {
         let asked = asked.lock().unwrap();
         assert!(asked[0].contains(r#""name":"show""#));
         assert!(asked[2].contains("not_done"), "{}", asked[2]);
+    }
+
+    /// An order without its value is not carried out, and the model is told
+    /// what is missing: its second try is whole.
+    #[tokio::test]
+    async fn an_incomplete_order_is_asked_again() {
+        let call = |args: Json| {
+            json!({"choices":[{"message":{"content":null,"tool_calls":[{
+                "id":"c","type":"function","function":{"name":"set","arguments":args.to_string()}
+            }]}}]})
+            .to_string()
+        };
+        let (url, asked) = crate::llm::tests::fake_provider(vec![
+            call(json!({"point":"fake:lamp/on","say":"C'est allumé.","complete":true})),
+            call(
+                json!({"point":"fake:lamp/on","value":true,"say":"C'est allumé.","complete":true}),
+            ),
+        ])
+        .await;
+        let config = serde_json::from_value(json!({ "base_url": url })).unwrap();
+        let moli = Assistant::new(lamp_hub().await, None, None, None, config).unwrap();
+        let reply = moli.turn(spoken("Allume la lampe.")).await.unwrap();
+        assert_eq!(reply.actions.len(), 1);
+        assert_eq!(reply.actions[0].status, "done");
+        assert!(asked.lock().unwrap()[1].contains("incomplet"));
     }
 
     /// Written, an order needs no such words: nothing was misheard.

@@ -363,6 +363,12 @@ n'existe pas, et a répondu que c'était « déjà actif ». Depuis :
   modèle maison, qui a ses propres garde-fous.
 - **« Montre », « affiche », « fais voir »** : l'outil `show` est offert à la voix aussi. Sur un boîtier
   vocal, sans écran, Moli dit qu'il ne peut pas l'afficher.
+- **Un ordre incomplet n'est pas une panne** : après quelques échanges, un petit modèle oublie parfois la
+  valeur (« allume le lampadaire » sans `value`). `set` est un outil `strict`, et s'il manque un champ, le
+  modèle est renvoyé vers un ordre complet au lieu de dire l'appareil injoignable.
+- **Les mesures avant les réglages** : un appareil montre 8 points au modèle. S'il en a plus, viennent
+  d'abord ses commandes courantes et ses mesures, puis ses réglages (`house::rank`) : un thermomètre aux
+  dix réglages d'écran cachait sa température.
 - **Un ordre raté est dit raté** : si la réponse du modèle ne l'admet pas, Moli la remplace.
 - **Un autre alphabet, ou les noms relus tels quels**, comptent comme rien d'entendu : le tableau de bord
   invite à répéter (`unclear` dans la réponse de `/api/assistant/listen`), sans interroger le modèle.

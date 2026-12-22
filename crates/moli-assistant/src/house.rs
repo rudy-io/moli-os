@@ -571,10 +571,16 @@ fn points_of(view: &DeviceView, reader: Reader) -> Vec<String> {
     } else {
         MAX_POINTS
     };
-    writable
+    let mut points: Vec<&moli_core::PointSpec> = writable
         .chain(readings)
         .filter(|p| !private(&p.key))
         .filter(|p| reader == Reader::Builder || !pot_climate(view, p))
+        .collect();
+    if reader == Reader::Chat && points.len() > max {
+        points.sort_by_key(|p| rank(p));
+    }
+    points
+        .into_iter()
         .take(max)
         .map(|p| {
             let value = view
@@ -617,6 +623,34 @@ fn points_of(view: &DeviceView, reader: Reader) -> Vec<String> {
             text
         })
         .collect()
+}
+
+/// What the conversation needs first of a device with more points than it is
+/// shown. A thermometer with ten settings of its screen hid its temperature:
+/// asked for it, the model said « not available » or made one up (22 Dec. 2026).
+fn rank(p: &moli_core::PointSpec) -> u8 {
+    use moli_core::Semantic as S;
+    if setting(&p.key, p.semantic) || noise(&p.key) {
+        return 4;
+    }
+    if p.access.write {
+        let everyday = CONTROLS.contains(&&*p.key)
+            || matches!(
+                p.semantic,
+                S::OnOff
+                    | S::Brightness
+                    | S::ColorTemp
+                    | S::Color
+                    | S::Position
+                    | S::Lock
+                    | S::Control
+            );
+        return if everyday { 0 } else { 2 };
+    }
+    match p.semantic {
+        S::Other | S::Battery | S::BatteryLow | S::Voltage | S::Current | S::Tamper => 3,
+        _ => 1,
+    }
 }
 
 fn show(value: &Value) -> String {
@@ -1254,6 +1288,32 @@ mod tests {
         view.state
             .insert(key.into(), moli_core::Sample { value, ts: 1 });
         view
+    }
+
+    /// A thermometer's settings never push its temperature out.
+    #[test]
+    fn a_sensors_measure_comes_before_its_settings() {
+        let mut points: Vec<_> = (0..9)
+            .map(|i| spec(&format!("comfort_{i}"), Kind::Binary, true, None))
+            .collect();
+        let number = || Kind::Numeric {
+            min: None,
+            max: None,
+            step: None,
+        };
+        let mut temperature = spec("temperature", number(), false, None);
+        temperature.semantic = moli_core::Semantic::Temperature;
+        points.push(temperature);
+        let mut thermometer = named("z2m:th", "Capteur", "Salon", points);
+        thermometer.state.insert(
+            "temperature".into(),
+            moli_core::Sample {
+                value: Value::Float(21.5),
+                ts: 1,
+            },
+        );
+        let said = inventory(&[thermometer], &layout(), &[], Reader::Chat);
+        assert!(said.contains("Capteur · temperature=21.5"), "{said}");
     }
 
     /// A phone's position and its Wi-Fi stay at home, whoever reads the

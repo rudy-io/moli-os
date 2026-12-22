@@ -323,5 +323,6 @@
   "assistant.reply.no_such_device": "I couldn't find that device, nothing changed.",
   "assistant.tools.failed_note": "Failed: nothing changed. Say so plainly. Try again only if can_be_set holds exactly what the person asked for.",
   "assistant.prompt.spoken_show": "\n\nThe person asks to see something on the screen: call `show` with that card (a card of the house: kind custom and its id), even if its name was misheard and only one is close, and add a few short words. Showing is never a `set` nor an `automation`. If nothing matches, say so and ask which one.",
-  "assistant.prompt.no_screen": "\n\nThe person asks to see something, but speaks to a box with no screen: say you cannot show it here, and give the gist in words if you know it. Call neither `set` nor `automation` for that."
+  "assistant.prompt.no_screen": "\n\nThe person asks to see something, but speaks to a box with no screen: say you cannot show it here, and give the gist in words if you know it. Call neither `set` nor `automation` for that.",
+  "assistant.tools.set.incomplete": "Incomplete order: nothing was sent, the device is not at fault. Call set again now with every field: point (device id/key), value (true to turn on, false to turn off, a number for a level), say, complete."
 }

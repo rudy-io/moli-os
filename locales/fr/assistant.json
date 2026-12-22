@@ -323,5 +323,6 @@
   "assistant.reply.no_such_device": "Je n'ai pas trouvé cet appareil, rien n'a changé.",
   "assistant.tools.failed_note": "Échec : rien n'a changé. Dis-le clairement. Ne réessaie que si can_be_set contient exactement ce que la personne a demandé.",
   "assistant.prompt.spoken_show": "\n\nLa personne demande à voir quelque chose à l'écran : appelle `show` avec la carte demandée (une carte de la maison : kind custom et son id), même si son nom a été mal transcrit et qu'un seul ressemble, et ajoute quelques mots courts. Montrer n'est jamais un `set` ni une `automation`. Si rien ne correspond, dis-le et demande laquelle.",
-  "assistant.prompt.no_screen": "\n\nLa personne demande à voir quelque chose, mais elle parle à un boîtier sans écran : dis que tu ne peux pas l'afficher ici, et donne l'essentiel en mots si tu le connais. N'appelle ni `set` ni `automation` pour ça."
+  "assistant.prompt.no_screen": "\n\nLa personne demande à voir quelque chose, mais elle parle à un boîtier sans écran : dis que tu ne peux pas l'afficher ici, et donne l'essentiel en mots si tu le connais. N'appelle ni `set` ni `automation` pour ça.",
+  "assistant.tools.set.incomplete": "Ordre incomplet : rien n'a été envoyé, l'appareil n'est pas en cause. Rappelle set tout de suite avec tous les champs : point (id de l'appareil/clé), value (true pour allumer, false pour éteindre, un nombre pour un niveau), say, complete."
 }
