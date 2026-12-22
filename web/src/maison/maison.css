@@ -162,9 +162,10 @@
 }
 
 /* Every button answers the finger at once, whatever it commands (lib/press.js). */
+/* !important: a tile's own `all: unset` would put it back to 1. */
 .maison [data-pressed] {
-  opacity: 0.55;
-  transition: none;
+  opacity: 0.55 !important;
+  transition: none !important;
 }
 
 .maison .chip {
