@@ -1606,6 +1606,7 @@ const KINDS: &[&str] = &[
     "zigbee",
     "zwave",
     "rfxcom2mqtt",
+    "valetudo",
     "hue",
     "overkiz",
     "dirigera",
@@ -1891,6 +1892,10 @@ fn build_driver(
         )),
         #[cfg(feature = "rfxcom2mqtt")]
         "rfxcom2mqtt" => Arc::new(moli_rfxcom2mqtt::Rfxcom2Mqtt::new(
+            config.options.clone().try_into().with_context(context)?,
+        )),
+        #[cfg(feature = "valetudo")]
+        "valetudo" => Arc::new(moli_valetudo::Valetudo::new(
             config.options.clone().try_into().with_context(context)?,
         )),
         #[cfg(feature = "hue")]

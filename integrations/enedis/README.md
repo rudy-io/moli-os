@@ -19,6 +19,11 @@
   sur ses heures que s'il n'en a encore aucune : un jour donné en partie par la courbe n'est pas
   complété. Vu en novembre 2026 : la courbe en 404 même sur un seul jour, collecte horaire active,
   consentement valide ; la consommation quotidienne répondait.
+- Courbe servie mais trouée (jours manquants avant la veille) : la même relève lit aussi la
+  consommation quotidienne, qui remplit ces jours entiers, et l'avertissement les nomme. Tant que
+  les trous restent dans la fenêtre de 7 jours, chaque relève coûte deux requêtes. Vu en
+  décembre 2026 : des jours manquants, puis plus de courbe après une date, la consommation
+  quotidienne complète.
 - Un jeton refusé (401, 403) arrête le pilote jusqu'à l'intervention d'un humain.
 - `fixtures/` : la forme d'une vraie réponse, avec un compteur, une date et des valeurs fictifs.
 - Vérifié sur un compteur réel (pas de 15 minutes, novembre 2026). Le passage à l'heure d'été ou
