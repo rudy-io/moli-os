@@ -19,9 +19,13 @@ const target = process.env.MOLI_URL ?? 'http://127.0.0.1:8790';
 const testCache = process.env.NODE_TEST_CONTEXT && fileURLToPath(new URL(`node_modules/.vite-test/${process.pid}`, import.meta.url));
 if (testCache) process.once('exit', () => rmSync(testCache, { recursive: true, force: true }));
 
+// Svelte 5.62 deprecates `class:` and `{@const}`, which still work: some 500
+// lines that would bury the warnings worth reading. Every other code is shown.
+const quiet = new Set(['class_directive_deprecated', 'const_tag_deprecated']);
+
 export default defineConfig({
   ...(testCache && { cacheDir: testCache }),
-  plugins: [svelte()],
+  plugins: [svelte({ onwarn: (warning, show) => quiet.has(warning.code) || show(warning) })],
   build: { target: 'es2022', cssCodeSplit: false, reportCompressedSize: true },
   // The catalogues (locales/, at the repository's root) are shared with the server.
   server: { proxy: { '/api': { target, changeOrigin: true }, '/mcp': target }, fs: { allow: ['..'] } },
