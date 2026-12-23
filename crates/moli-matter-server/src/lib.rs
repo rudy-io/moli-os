@@ -134,6 +134,8 @@ struct Session {
     /// The colour state per node: a `color` / `color_temp` reading needs the
     /// mode and the values of both.
     colors: HashMap<u64, map::Color>,
+    /// What each node's endpoints are (contact or leak, bridged).
+    layouts: HashMap<u64, map::Layout>,
     next: u64,
 }
 
@@ -249,18 +251,24 @@ fn on_event(ctx: &DriverCtx, config: &Config, session: &mut Session, event: &str
         "node_removed" => {
             if let Some(node) = data.as_u64() {
                 session.colors.remove(&node);
+                session.layouts.remove(&node);
                 ctx.remove_device(&ctx.device_id(&node.to_string()));
             }
         }
         "attribute_updated" => {
             if let (Some(node), Some(path)) = (data[0].as_u64(), data[1].as_str()) {
                 let device = ctx.device_id(&node.to_string());
-                let color = session.colors.entry(node).or_default();
+                // Only a node Moli published has a state to update.
+                let (Some(color), Some(layout)) =
+                    (session.colors.get_mut(&node), session.layouts.get(&node))
+                else {
+                    return;
+                };
                 if color.update(path, &data[2]) {
                     for (key, value) in color.states() {
                         ctx.set_state(&device, key, value);
                     }
-                } else if let Some((key, value)) = map::decode(path, &data[2]) {
+                } else if let Some((key, value)) = map::decode(layout, path, &data[2]) {
                     ctx.set_state(&device, &key, value);
                 }
             }
@@ -289,6 +297,9 @@ fn apply_node(
         session
             .colors
             .insert(number, map::Color::from_attributes(attributes));
+        session
+            .layouts
+            .insert(number, map::Layout::from_attributes(attributes));
     }
     let id = device.id.clone();
     ctx.upsert_device(device);

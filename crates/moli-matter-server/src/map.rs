@@ -3,6 +3,8 @@
 //! in mireds with the lamp's real range. One table for the plain attributes;
 //! the colour (two attributes, x and y) is the one special case.
 
+use std::collections::{HashMap, HashSet};
+
 use moli_core::color::{srgb_to_xy, xy_to_srgb};
 use moli_core::{Access, Device, DeviceId, InstanceId, Kind, PointSpec, Semantic, Unit, Value};
 use moli_i18n::tr;
@@ -10,6 +12,7 @@ use serde_json::{Value as Json, json};
 
 type Read = fn(&Json) -> Option<Value>;
 
+#[derive(Debug)]
 struct Row {
     cluster: u32,
     attribute: u32,
@@ -74,7 +77,7 @@ const fn row(
     }
 }
 
-static ROWS: [Row; 8] = [
+static ROWS: [Row; 7] = [
     row(6, 0, "state", "etat", None, None, Semantic::OnOff, boolean),
     row(
         8,
@@ -136,17 +139,92 @@ static ROWS: [Row; 8] = [
         Semantic::Occupancy,
         occupied,
     ),
-    row(
-        69,
-        0,
-        "contact",
-        "contact",
-        None,
-        None,
-        Semantic::Contact,
-        boolean,
-    ),
 ];
+
+/// Cluster 69 (BooleanState) means what the endpoint's device type says.
+const BOOLEAN_STATE: u32 = 69;
+static CONTACT: Row = row(
+    BOOLEAN_STATE,
+    0,
+    "contact",
+    "contact",
+    None,
+    None,
+    Semantic::Contact,
+    boolean,
+);
+static LEAK: Row = row(
+    BOOLEAN_STATE,
+    0,
+    "leak",
+    "fuite",
+    None,
+    None,
+    Semantic::WaterLeak,
+    boolean,
+);
+
+/// Descriptor (cluster 29) attribute 0: the endpoint's device types.
+const DEVICE_TYPES: (u32, u32) = (29, 0);
+const DEVICE_CONTACT_SENSOR: u64 = 0x0015;
+const DEVICE_WATER_LEAK_DETECTOR: u64 = 0x0043;
+/// BridgedDeviceBasicInformation: the endpoint is a device behind a bridge.
+const BRIDGED_INFORMATION: u32 = 57;
+
+/// What a node's endpoints are, read from its attributes: a boolean state is
+/// a contact or a leak by the endpoint's device type (anything else is left
+/// out, never guessed), and an endpoint behind a bridge is not the node's own.
+#[derive(Clone, Debug, Default)]
+pub struct Layout {
+    bridged: HashSet<u32>,
+    booleans: HashMap<u32, &'static Row>,
+}
+
+impl Layout {
+    pub fn from_attributes(attributes: &serde_json::Map<String, Json>) -> Self {
+        let mut layout = Self::default();
+        for (path, raw) in attributes {
+            let Some((endpoint, cluster, attribute)) = split(path) else {
+                continue;
+            };
+            if cluster == BRIDGED_INFORMATION && endpoint != 0 {
+                layout.bridged.insert(endpoint);
+            }
+            if (cluster, attribute) == DEVICE_TYPES {
+                // `{"0": type, "1": revision}` (python-matter-server) or named.
+                let types = raw.as_array().into_iter().flatten().filter_map(|t| {
+                    t.get("0")
+                        .or_else(|| t.get("deviceType"))
+                        .and_then(Json::as_u64)
+                });
+                for device_type in types {
+                    match device_type {
+                        DEVICE_CONTACT_SENSOR => {
+                            layout.booleans.insert(endpoint, &CONTACT);
+                        }
+                        DEVICE_WATER_LEAK_DETECTOR => {
+                            layout.booleans.insert(endpoint, &LEAK);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        layout
+    }
+
+    /// The row an attribute is modelled by, if any.
+    fn row(&self, endpoint: u32, cluster: u32, attribute: u32) -> Option<&'static Row> {
+        if self.bridged.contains(&endpoint) {
+            return None;
+        }
+        if cluster == BOOLEAN_STATE {
+            return self.booleans.get(&endpoint).copied().filter(|_| attribute == 0);
+        }
+        ROWS.iter()
+            .find(|r| r.cluster == cluster && r.attribute == attribute)
+    }
+}
 
 /// The point key of an attribute on an endpoint: endpoint 1 plain, others
 /// prefixed so two endpoints never collide.
@@ -168,6 +246,7 @@ fn label(name: &str) -> String {
         "humidite" => tr!("pilotes.matter_server.humidite"),
         "eclairement" => tr!("pilotes.matter_server.eclairement"),
         "presence" => tr!("pilotes.matter_server.presence"),
+        "fuite" => tr!("pilotes.matter_server.fuite"),
         _ => tr!("pilotes.matter_server.contact"),
     }
 }
@@ -180,11 +259,9 @@ fn split(path: &str) -> Option<(u32, u32, u32)> {
 
 /// One attribute update → (point key, value). `None` for what Moli does not
 /// model, or a null (an unset attribute). The colour is not here: see [`Color`].
-pub fn decode(path: &str, raw: &Json) -> Option<(String, Value)> {
+pub fn decode(layout: &Layout, path: &str, raw: &Json) -> Option<(String, Value)> {
     let (endpoint, cluster, attribute) = split(path)?;
-    let row = ROWS
-        .iter()
-        .find(|r| r.cluster == cluster && r.attribute == attribute)?;
+    let row = layout.row(endpoint, cluster, attribute)?;
     Some((key(endpoint, row.key), (row.read)(raw)?))
 }
 
@@ -321,11 +398,9 @@ pub fn node(
         .filter_map(|(path, raw)| Some((split(path)?, raw)))
         .collect();
     paths.sort_by_key(|(p, _)| *p);
+    let layout = Layout::from_attributes(attributes);
     for ((endpoint, cluster, attribute), raw) in paths {
-        let Some(row) = ROWS
-            .iter()
-            .find(|r| r.cluster == cluster && r.attribute == attribute)
-        else {
+        let Some(row) = layout.row(endpoint, cluster, attribute) else {
             continue;
         };
         let key = key(endpoint, row.key);
@@ -551,29 +626,29 @@ mod tests {
     fn updates_are_decoded() {
         let some = |k: &str, v| Some((k.to_owned(), v));
         assert_eq!(
-            decode("1/6/0", &json!(false)),
+            decode(&Layout::default(), "1/6/0", &json!(false)),
             some("state", Value::Bool(false))
         );
         assert_eq!(
-            decode("1/8/0", &json!(254)),
+            decode(&Layout::default(), "1/8/0", &json!(254)),
             some("brightness", Value::Float(100.0))
         );
         assert_eq!(
-            decode("2/1026/0", &json!(2150)),
+            decode(&Layout::default(), "2/1026/0", &json!(2150)),
             some("e2_temperature", Value::Float(21.5))
         );
         assert_eq!(
-            decode("1/1030/0", &json!(1)),
+            decode(&Layout::default(), "1/1030/0", &json!(1)),
             some("occupancy", Value::Bool(true))
         );
-        assert_eq!(decode("1/768/7", &Json::Null), None);
+        assert_eq!(decode(&Layout::default(), "1/768/7", &Json::Null), None);
         assert_eq!(
-            decode("1/768/3", &json!(1)),
+            decode(&Layout::default(), "1/768/3", &json!(1)),
             None,
             "colour has its own path"
         );
-        assert_eq!(decode("0/40/3", &json!("x")), None);
-        assert_eq!(decode("bad", &json!(1)), None);
+        assert_eq!(decode(&Layout::default(), "0/40/3", &json!("x")), None);
+        assert_eq!(decode(&Layout::default(), "bad", &json!(1)), None);
     }
 
     #[test]
@@ -679,5 +754,76 @@ mod tests {
         assert_eq!(lux(&json!(1)), Some(Value::Float(1.0)));
         assert_eq!(lux(&json!(30_001)), Some(Value::Float(1000.0)));
         assert_eq!(lux(&json!(0)), Some(Value::Float(0.0)));
+    }
+
+    fn sensor(device_type: u64, endpoint: u32, extra: &[(&str, Json)]) -> Json {
+        let mut attributes = serde_json::Map::new();
+        attributes.insert(
+            format!("{endpoint}/29/0"),
+            json!([{"0": device_type, "1": 1}]),
+        );
+        attributes.insert(format!("{endpoint}/69/0"), json!(true));
+        for (path, value) in extra {
+            attributes.insert((*path).to_owned(), value.clone());
+        }
+        json!({"node_id": 7, "available": true, "attributes": attributes})
+    }
+
+    fn keys_of(node: &Json) -> Option<(Vec<String>, Vec<(String, Value)>, Vec<Semantic>)> {
+        let (device, states, _) = super::node(&instance(), node, false, CT)?;
+        let keys = device.points.iter().map(|p| p.key.to_string()).collect();
+        let semantics = device.points.iter().map(|p| p.semantic).collect();
+        Some((keys, states, semantics))
+    }
+
+    #[test]
+    fn a_boolean_state_is_a_contact_or_a_leak_by_device_type() {
+        let (keys, states, semantics) = keys_of(&sensor(0x0015, 1, &[])).unwrap();
+        assert_eq!(keys, ["contact"]);
+        assert_eq!(semantics, [Semantic::Contact]);
+        assert_eq!(states, [("contact".to_owned(), Value::Bool(true))]);
+        let (keys, states, semantics) = keys_of(&sensor(0x0043, 1, &[])).unwrap();
+        assert_eq!(keys, ["leak"]);
+        assert_eq!(semantics, [Semantic::WaterLeak]);
+        assert_eq!(states, [("leak".to_owned(), Value::Bool(true))]);
+    }
+
+    #[test]
+    fn a_boolean_state_of_another_device_type_is_left_out() {
+        // 0x0302: a temperature sensor, say; no descriptor at all is the same.
+        assert!(keys_of(&sensor(0x0302, 1, &[])).is_none());
+        let mut node = sensor(0x0015, 1, &[]);
+        node["attributes"].as_object_mut().unwrap().remove("1/29/0");
+        assert!(keys_of(&node).is_none());
+    }
+
+    #[test]
+    fn a_leak_update_is_decoded_by_the_layout() {
+        let node = sensor(0x0043, 2, &[]);
+        let layout = Layout::from_attributes(node["attributes"].as_object().unwrap());
+        assert_eq!(
+            decode(&layout, "2/69/0", &json!(false)),
+            Some(("e2_leak".to_owned(), Value::Bool(false)))
+        );
+        assert_eq!(decode(&Layout::default(), "2/69/0", &json!(false)), None);
+    }
+
+    #[test]
+    fn bridged_endpoints_are_not_the_nodes_own() {
+        // A bridge: its own sensor on endpoint 1, a device behind it on 3.
+        let node = sensor(
+            0x0015,
+            1,
+            &[
+                ("3/57/3", json!("Behind")),
+                ("3/6/0", json!(true)),
+                ("3/1026/0", json!(2150)),
+            ],
+        );
+        let (keys, ..) = keys_of(&node).unwrap();
+        assert_eq!(keys, ["contact"], "nothing from endpoint 3");
+        let layout = Layout::from_attributes(node["attributes"].as_object().unwrap());
+        assert_eq!(decode(&layout, "3/6/0", &json!(false)), None);
+        assert!(decode(&layout, "1/69/0", &json!(false)).is_some());
     }
 }

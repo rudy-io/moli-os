@@ -1494,6 +1494,7 @@
   "pilotes.matter_server.humidite": "Humidity",
   "pilotes.matter_server.eclairement": "Illuminance",
   "pilotes.matter_server.presence": "Occupancy",
+  "pilotes.matter_server.fuite": "Water leak",
   "pilotes.matter_server.contact": "Contact",
   "pilotes.matter_server.couleur": "Color"
 }
