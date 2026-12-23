@@ -384,7 +384,7 @@ mod tests {
         let writer = tokio::spawn(async move {
             for (i, chunk) in big.chunks(60_000).enumerate() {
                 let last = (i + 1) * 60_000 >= 2 * 1024 * 1024;
-                let opcode = if i == 0 { 0x1 } else { 0x0 };
+                let opcode = u8::from(i == 0);
                 if peer.write_all(&frame(last, opcode, chunk)).await.is_err() {
                     break;
                 }
@@ -399,7 +399,7 @@ mod tests {
         let writer = tokio::spawn(async move {
             for (i, chunk) in big.chunks(60_000).enumerate() {
                 let last = (i + 1) * 60_000 >= 2 * 1024 * 1024;
-                let opcode = if i == 0 { 0x1 } else { 0x0 };
+                let opcode = u8::from(i == 0);
                 peer.write_all(&frame(last, opcode, chunk)).await.unwrap();
             }
         });
