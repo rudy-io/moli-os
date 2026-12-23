@@ -655,7 +655,7 @@ déjà un contrôleur ne reçoit aucune charge de plus. Les commandes passent pa
 
 ```toml
 [[driver]]
-id = "matter"
+id = "matter-server"
 kind = "matter-server"
 
 [driver.options]
@@ -671,9 +671,12 @@ host = "127.0.0.1"   # défaut ; le serveur écoute sur le port 5580 (défaut)
 
 - **Points** : une table cluster/attribut (`src/map.rs`) : état (6/0), luminosité (8/0),
   température de couleur (768/7), couleur (768/3 et 768/4 réunis en `#rrggbb`), température, humidité,
-  éclairement, présence, contact. Mêmes conventions que Hue : **luminosité en pourcentage** (le niveau
+  éclairement, présence, contact et fuite d'eau. Le cluster 69 (`BooleanState`) est un contact ou une fuite d'eau
+  selon le type d'appareil de l'endpoint (`Descriptor` 29/0 : 0x0015 contact, 0x0043 fuite d'eau) ; tout autre type est ignoré. Mêmes conventions que Hue : **luminosité en pourcentage** (le niveau
   Matter 0-254 est converti, comme l'API officielle de Govee 1-100), couleur en `#rrggbb`, température de
   couleur en mireds. Autre endpoint que le 1 : préfixe `e<n>_`.
+- **Ponts** : un endpoint derrière un pont (cluster 57, `BridgedDeviceBasicInformation`) est **ignoré** : ses points ne se mêlent pas à ceux du nœud-pont. Les appareils pontés ne sont pas encore des appareils Moli (limite connue).
+- **Connexion** : le WebSocket du Matter server n'a ni mot de passe ni TLS : le garder sur la même machine ou derrière un tunnel (`host = "127.0.0.1"` par défaut). Un `server_info` est envoyé toutes les 30 s de silence ; sans aucun message pendant 95 s, le pilote se reconnecte. Le premier message (`start_listening`, tous les nœuds) peut atteindre 16 Mio.
 - **Identité** : numéro de nœud. Nom : `NodeLabel`, sinon produit + numéro. Pas de pièce dans Matter :
   étiquettes de Moli.
 - **Température de couleur** : bornée à la plage du modèle (`models`, sinon `color_temp_k`), pour le point et la commande : des lampes Wi-Fi annoncent 15-6535 K alors que la plage réelle est 2700-6500 K, et hors plage elles s'éteignent presque.

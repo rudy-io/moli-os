@@ -219,7 +219,11 @@ impl Layout {
             return None;
         }
         if cluster == BOOLEAN_STATE {
-            return self.booleans.get(&endpoint).copied().filter(|_| attribute == 0);
+            return self
+                .booleans
+                .get(&endpoint)
+                .copied()
+                .filter(|_| attribute == 0);
         }
         ROWS.iter()
             .find(|r| r.cluster == cluster && r.attribute == attribute)
@@ -769,7 +773,9 @@ mod tests {
         json!({"node_id": 7, "available": true, "attributes": attributes})
     }
 
-    fn keys_of(node: &Json) -> Option<(Vec<String>, Vec<(String, Value)>, Vec<Semantic>)> {
+    type Seen = (Vec<String>, Vec<(String, Value)>, Vec<Semantic>);
+
+    fn keys_of(node: &Json) -> Option<Seen> {
         let (device, states, _) = super::node(&instance(), node, false, CT)?;
         let keys = device.points.iter().map(|p| p.key.to_string()).collect();
         let semantics = device.points.iter().map(|p| p.semantic).collect();

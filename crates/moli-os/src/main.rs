@@ -1879,9 +1879,12 @@ fn build_driver(
             config.options.clone().try_into().with_context(context)?,
         )),
         #[cfg(feature = "matter-server")]
-        "matter-server" => Arc::new(moli_matter_server::MatterServer::new(
-            config.options.clone().try_into().with_context(context)?,
-        )),
+        "matter-server" => {
+            let options: moli_matter_server::Config =
+                config.options.clone().try_into().with_context(context)?;
+            options.check().with_context(context)?;
+            Arc::new(moli_matter_server::MatterServer::new(options))
+        }
         "zigbee" => Arc::new(moli_zigbee::Zigbee::new(
             config.options.clone().try_into().with_context(context)?,
             data_dir,

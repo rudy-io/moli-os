@@ -15,7 +15,7 @@
 mod map;
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail, ensure};
 use moli_core::DeviceId;
@@ -72,7 +72,9 @@ impl Config {
         [(1_000_000 + cold / 2) / cold, 1_000_000 / warm]
     }
 
-    fn check(&self) -> anyhow::Result<()> {
+    /// Refuses a bad colour range: `moli-os check-config` calls it, so the
+    /// mistake shows before the driver starts.
+    pub fn check(&self) -> anyhow::Result<()> {
         for (what, [warm, cold]) in std::iter::once(("color_temp_k", self.color_temp_k)).chain(
             self.models
                 .iter()
@@ -115,9 +117,22 @@ impl Driver for MatterServer {
     }
 }
 
-/// A quiet server is pinged (a dead link fails the write; the pong itself is
-/// swallowed by the websocket, so silence alone proves nothing).
+/// A quiet server is asked for its `server_info`: the websocket swallows pongs,
+/// so only an answer message proves the link is alive.
 const QUIET: Duration = Duration::from_secs(30);
+
+/// No message at all for this long (three missed answers): the link is half
+/// dead, the driver ends and restarts with a new connection.
+const SILENCE: Duration = Duration::from_secs(95);
+
+/// `start_listening` answers with every node and all its attributes: far more
+/// than the websocket's default 1 MiB for a house of Matter devices.
+const MAX_MESSAGE: usize = 16 * 1024 * 1024;
+
+/// Whether `heard` is older than [`SILENCE`] at `now`.
+fn silent(heard: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(heard) > SILENCE
+}
 
 /// Oldest schema this driver understands (the messages used here are stable
 /// since 11).
@@ -143,19 +158,32 @@ async fn run(config: &Config, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     config.check()?;
     let mut ws = WebSocket::connect_plain(&config.host, config.port, "/ws", &[])
         .await
-        .context("matter server")?;
+        .context("matter server")?
+        .with_max_message(MAX_MESSAGE);
     ws.send_text(&json!({"message_id": "start", "command": "start_listening"}).to_string())
         .await?;
     let mut session = Session::default();
+    let mut heard = Instant::now();
     loop {
+        ensure!(
+            !silent(heard, Instant::now()),
+            "matter server silent for {}s, reconnecting",
+            SILENCE.as_secs()
+        );
         tokio::select! {
             command = ctx.next_command() => match command {
                 Some(command) => send(config, &mut ws, &mut session, command).await?,
                 None => return Ok(()),
             },
             text = ws.recv_text(QUIET) => match text {
-                Ok(text) => on_message(ctx, config, &mut session, &text)?,
-                Err(e) if e.to_string().contains("in time") => ws.ping().await?,
+                Ok(text) => {
+                    heard = Instant::now();
+                    on_message(ctx, config, &mut session, &text)?;
+                }
+                Err(e) if e.to_string().contains("in time") => {
+                    ws.send_text(&json!({"message_id": "ping", "command": "server_info"}).to_string())
+                        .await?;
+                }
                 Err(e) => return Err(e),
             },
         }
@@ -344,6 +372,16 @@ mod tests {
                 .check()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_link_is_dead_after_the_silence_not_before() {
+        let now = Instant::now();
+        let then = |s: u64| now.checked_sub(Duration::from_secs(s)).unwrap();
+        assert!(!silent(then(60), now), "two missed answers: still waiting");
+        assert!(!silent(then(95), now));
+        assert!(silent(then(96), now));
+        assert!(!silent(now, then(5)), "a clock step back is not silence");
     }
 
     #[test]
