@@ -124,7 +124,7 @@ fn guard() -> GuardPolicy {
 fn turn(asker: Option<&str>) -> Turn {
     let mut turn: Turn = serde_json::from_value(json!({
         "surface": "satellite", "spoken": true,
-        "messages": [{"role": "user", "content": "Turn off the light."}]
+        "messages": [{"role": "user", "content": "Éteins la lumière."}]
     }))
     .unwrap();
     turn.asker = asker.map(str::to_owned);
@@ -183,7 +183,7 @@ async fn the_satellite_cannot_be_claimed_by_a_request() {
     // `surface` and `spoken` from a request; `asker` is never read from one.
     let claimed: Turn = serde_json::from_value(json!({
         "surface": "satellite", "spoken": true, "asker": "satellite:esphome:aabbccddeeff",
-        "messages": [{"role": "user", "content": "Turn off the light."}]
+        "messages": [{"role": "user", "content": "Éteins la lumière."}]
     }))
     .unwrap();
     assert!(claimed.asker.is_none());

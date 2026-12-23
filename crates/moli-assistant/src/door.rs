@@ -28,7 +28,12 @@ impl Assistant {
         let started = Instant::now();
         let (said, seconds) = match &wav {
             Some(wav) => (
-                self.listen(wav, "audio/wav").await?.text.trim().to_owned(),
+                // A visitor's words: none of the house's names go with them.
+                self.transcribe(wav, "audio/wav", &[])
+                    .await?
+                    .text
+                    .trim()
+                    .to_owned(),
                 voice::seconds_of(wav, "audio/wav"),
             ),
             None => (String::new(), 0.0),

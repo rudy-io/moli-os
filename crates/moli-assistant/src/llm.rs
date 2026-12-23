@@ -268,13 +268,36 @@ impl Endpoint {
         .await
     }
 
-    /// Speech to text (`/audio/transcriptions`), in the house's language.
+    /// Speech to text (`/audio/transcriptions`), in the house's language, with
+    /// the names it may hear. A provider that refuses them (HTTP 400) is asked
+    /// again without: a name less well written beats no dictation.
     pub(crate) async fn transcribe(
         &self,
         key: Option<&str>,
         model: &str,
         audio: &[u8],
         mime: &str,
+        vocabulary: &[String],
+    ) -> anyhow::Result<String> {
+        match self
+            .transcribe_once(key, model, audio, mime, vocabulary)
+            .await
+        {
+            Err(e) if !vocabulary.is_empty() && e.to_string().contains("HTTP 400") => {
+                tracing::warn!(error = %e, "transcription asked again without the house's names");
+                self.transcribe_once(key, model, audio, mime, &[]).await
+            }
+            heard => heard,
+        }
+    }
+
+    async fn transcribe_once(
+        &self,
+        key: Option<&str>,
+        model: &str,
+        audio: &[u8],
+        mime: &str,
+        vocabulary: &[String],
     ) -> anyhow::Result<String> {
         let boundary = format!("moli{:x}", moli_core::now_ms());
         let ext = match mime {
@@ -288,11 +311,20 @@ impl Endpoint {
         let house = moli_i18n::language();
         let language = house.split(['-', '_']).next().unwrap_or(&house);
         let mut body = Vec::with_capacity(audio.len() + 512);
-        for (name, value) in [
-            ("model", model),
-            ("language", language),
-            ("response_format", "json"),
-        ] {
+        let mut fields = vec![("model", model), ("response_format", "json")];
+        let hint = hint(vocabulary);
+        // OpenAI's current model takes lists; the others one language and a
+        // sentence of context.
+        if model.starts_with("gpt-transcribe") {
+            fields.push(("languages[]", language));
+            fields.extend(vocabulary.iter().map(|w| ("keywords[]", w.as_str())));
+        } else {
+            fields.push(("language", language));
+            if !hint.is_empty() {
+                fields.push(("prompt", &hint));
+            }
+        }
+        for (name, value) in fields {
             body.extend_from_slice(
                 format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
                     .as_bytes(),
@@ -321,6 +353,22 @@ impl Endpoint {
             .trim()
             .to_owned())
     }
+}
+
+/// The names as a prompt: Whisper reads 224 tokens of it at most.
+fn hint(vocabulary: &[String]) -> String {
+    const MAX: usize = 500;
+    let mut out = String::new();
+    for word in vocabulary {
+        if out.len() + word.len() > MAX {
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 /// The body of a speech request; `format` as the provider names it.
@@ -515,7 +563,7 @@ pub(crate) mod tests {
         let (url, task) = fake_http(200, br#"{"text":" Bonsoir "}"#).await;
         let text = Endpoint::parse(&url)
             .unwrap()
-            .transcribe(None, "m", b"RIFFxxxx", "audio/wav")
+            .transcribe(None, "m", b"RIFFxxxx", "audio/wav", &["Volet Est".into()])
             .await
             .unwrap();
         assert_eq!(text, "Bonsoir");
@@ -524,6 +572,36 @@ pub(crate) mod tests {
             request.contains("name=\"language\"\r\n\r\nfr\r\n"),
             "{request}"
         );
+        assert!(
+            request.contains("name=\"prompt\"\r\n\r\nVolet Est\r\n"),
+            "{request}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_current_model_is_given_names_as_keywords() {
+        let (url, task) = fake_http(200, br#"{"text":"Bonsoir"}"#).await;
+        Endpoint::parse(&url)
+            .unwrap()
+            .transcribe(
+                None,
+                "gpt-transcribe",
+                b"RIFFxxxx",
+                "audio/wav",
+                &["Salon".into(), "Volet Est".into()],
+            )
+            .await
+            .unwrap();
+        let request = task.await.unwrap();
+        for field in [
+            "name=\"languages[]\"\r\n\r\nfr\r\n",
+            "name=\"keywords[]\"\r\n\r\nSalon\r\n",
+            "name=\"keywords[]\"\r\n\r\nVolet Est\r\n",
+        ] {
+            assert!(request.contains(field), "{request}");
+        }
+        assert!(!request.contains("name=\"language\""), "{request}");
+        assert!(!request.contains("name=\"prompt\""), "{request}");
     }
 
     #[tokio::test]
