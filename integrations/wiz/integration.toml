@@ -1,0 +1,35 @@
+[integration]
+id = "wiz"
+name = "WiZ (lumières et prises Wi-Fi, protocole local)"
+brands = ["WiZ"]
+# The modules read so far.
+models = ["ESP24_SHRGBC_01", "ESP25_SHRGB_01"]
+# UDP datagrams to each device, and a broadcast for discovery.
+transport = "native"
+driver = "wiz"
+crate = "moli-wiz"
+
+# Real answers of two colour bulbs (firmware 1.39.4 and 1.38.0), anonymised:
+# MAC, home and room replaced, group and rhythm identifiers removed. Replayed
+# through the driver by moli-wiz's tests.
+[[fixture]]
+file = "fixtures/shrgbc.json"
+
+[[fixture]]
+file = "fixtures/shrgb.json"
+
+[discovery]
+# The driver broadcasts getPilot itself.
+mdns = []
+ssdp = []
+ports = [38899]
+
+[needs]
+secrets = []
+vars = []
+# All optional: hosts (fixed addresses), discovery, poll_secs.
+options = []
+
+[origin]
+reused = "aucun code repris. Protocole : messages observés sur des ampoules réelles ; pywizlight (MIT) et l'intégration wiz de Home Assistant (Apache-2.0) lus pour comprendre (noms des méthodes, familles de modules, plages de blanc des anciens micrologiciels), sans rien copier. Structure du pilote (recherche, suivi d'adresse, file de travail) reprise de moli-lifx, du même dépôt"
+author = "agent"

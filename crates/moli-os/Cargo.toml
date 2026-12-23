@@ -58,6 +58,7 @@ moli-tapo = { workspace = true, optional = true }
 moli-lifx = { workspace = true, optional = true }
 moli-govee = { workspace = true, optional = true }
 moli-wled = { workspace = true, optional = true }
+moli-wiz = { workspace = true, optional = true }
 moli-valetudo = { workspace = true, optional = true }
 moli-shelly = { workspace = true, optional = true }
 moli-izypower = { workspace = true, optional = true }
@@ -153,6 +154,7 @@ toutes-les-briques = [
     "vicare",
     "victron",
     "voltalis",
+    "wiz",
     "wled",
     "zendure",
     "z2m",
@@ -204,6 +206,7 @@ tesla = ["dep:moli-tesla"]
 vicare = ["dep:moli-vicare"]
 victron = ["dep:moli-victron"]
 voltalis = ["dep:moli-voltalis"]
+wiz = ["dep:moli-wiz"]
 wled = ["dep:moli-wled"]
 valetudo = ["dep:moli-valetudo"]
 ecojoko = ["dep:moli-ecojoko"]
