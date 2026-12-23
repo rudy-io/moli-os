@@ -118,7 +118,8 @@ pub(crate) fn held_back(tool: &str, run: &Run) -> bool {
 }
 
 /// An order that failed is told as failed: the model said « already on » of an
-/// order the house had refused.
+/// order the house had refused. One that may have been carried out is told as
+/// such, neither done nor failed.
 pub(crate) fn truthful(reply: String, actions: &[Action]) -> String {
     let names = |status: &str| {
         let mut names: Vec<&str> = Vec::new();
@@ -131,38 +132,55 @@ pub(crate) fn truthful(reply: String, actions: &[Action]) -> String {
     };
     let done = names("done");
     // Tried again on the right point of the same device: it worked.
-    let failed: Vec<&str> = names("failed")
-        .into_iter()
-        .filter(|name| !done.contains(name))
-        .collect();
-    let unknown = actions
-        .iter()
-        .any(|a| a.status == "failed" && a.device == "?");
-    if failed.is_empty() && !(unknown && done.is_empty()) {
-        return reply;
-    }
+    let left = |status: &str| -> Vec<&str> {
+        names(status)
+            .into_iter()
+            .filter(|name| !done.contains(name))
+            .collect()
+    };
+    let (failed, unsure) = (left("failed"), left("unsure"));
+    let nowhere = done.is_empty()
+        && actions
+            .iter()
+            .any(|a| a.status == "failed" && a.device == "?");
     let lower = reply.to_lowercase();
-    if word_list("assistant.asks.admits")
-        .iter()
-        .any(|w| lower.contains(w.as_str()))
-    {
+    let says = |key: &str| word_list(key).iter().any(|w| lower.contains(w.as_str()));
+    let hides_failure = (nowhere || !failed.is_empty()) && !says("assistant.asks.admits");
+    let hides_doubt = !unsure.is_empty() && !says("assistant.asks.doubts");
+    if !hides_failure && !hides_doubt {
         return reply;
     }
-    let told = if failed.is_empty() {
-        moli_i18n::tr!("assistant.reply.no_such_device")
-    } else if done.is_empty() {
-        moli_i18n::tr!("assistant.reply.failed", devices = failed.join(", "))
-    } else {
-        moli_i18n::tr!(
+    // The reply says what is not so (« it's on »): it is not kept beside.
+    let mut told = Vec::new();
+    if !failed.is_empty() && !done.is_empty() {
+        told.push(moli_i18n::tr!(
             "assistant.reply.partly_failed",
             done = done.join(", "),
             failed = failed.join(", ")
-        )
-    };
-    if actions.iter().any(|a| a.status == "held") {
-        return format!("{told} {reply}");
+        ));
+    } else if !failed.is_empty() {
+        told.push(moli_i18n::tr!(
+            "assistant.reply.failed",
+            devices = failed.join(", ")
+        ));
+    } else if nowhere {
+        told.push(moli_i18n::tr!("assistant.reply.no_such_device"));
+    } else if !done.is_empty() {
+        told.push(moli_i18n::tr!(
+            "assistant.reply.done_for",
+            devices = done.join(", ")
+        ));
     }
-    told
+    if !unsure.is_empty() {
+        told.push(moli_i18n::tr!(
+            "assistant.reply.unsure",
+            devices = unsure.join(", ")
+        ));
+    }
+    if actions.iter().any(|a| a.status == "held") {
+        told.push(reply);
+    }
+    told.join(" ")
 }
 
 /// Most of what was heard is in another alphabet: the transcription took the
@@ -188,8 +206,9 @@ pub(crate) fn echoes(text: &str, vocabulary: &[String]) -> bool {
 }
 
 impl Assistant {
-    /// The names the household says: its assistant, rooms, cards, people, and
-    /// devices (those one can act on first).
+    /// The names the household says: its assistant, rooms, cards and devices
+    /// (those one can act on first). Its people only with `transcribe_people`:
+    /// this leaves the house with the recording.
     pub(crate) async fn vocabulary(&self) -> Vec<String> {
         let layout = Layout::load(self.0.layout_path.as_deref()).await;
         let mut names = vec![moli_i18n::assistant()];
@@ -198,7 +217,9 @@ impl Assistant {
             names.extend(room.aliases.iter().cloned());
         }
         names.extend(layout.cards().into_iter().map(|(_, title)| title));
-        if let Some(people) = self.directory() {
+        if self.0.config.transcribe_people
+            && let Some(people) = self.directory()
+        {
             names.extend(people.names());
         }
         let snapshot = self.0.hub.snapshot();
@@ -263,6 +284,39 @@ impl Assistant {
             })
             .take(MOST)
             .collect()
+    }
+
+    /// Beside an order that failed, what the model may have meant: the points
+    /// of the device it named (never a hidden one), and the lights of the room
+    /// when the point does not exist.
+    pub(crate) fn what_instead(
+        &self,
+        told: &mut Json,
+        args: &Json,
+        layout: &Layout,
+        run: &mut Run,
+    ) {
+        let Some(action) = run.actions.last() else {
+            return;
+        };
+        told["can_be_set"] = action
+            .point
+            .split()
+            .map(|(d, _)| d)
+            .filter(|d| !layout.hides(d.as_str()))
+            .map(|d| self.writable_points(&d))
+            .unwrap_or_default()
+            .into();
+        if let Some(missed) = run.missed.last_mut().filter(|m| m.point == action.point) {
+            let lights = self.lights_beside(args, layout);
+            missed.offered = lights
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|l| l["point"].as_str().map(str::to_owned))
+                .collect();
+            told["lights_here"] = lights;
+        }
     }
 
     /// What can be changed on a device, for a model that named another point.
@@ -331,6 +385,8 @@ mod tests {
             "Est-ce que tu peux fermer les volets ?",
             "Éteint la lumière.",
             "Mets la télé sur la une",
+            "Desactive l'alarme",
+            "Demarre l'aspirateur",
             "Plus fort !",
             "Je voudrais de la musique",
             "Quelle température il fait, et allume la lampe",
@@ -452,6 +508,20 @@ mod tests {
         assert!(both.contains("Lampe") && both.contains("Volet"), "{both}");
         assert!(!truthful(claimed(), &[action("?", "failed")]).contains("actives"));
         assert_eq!(truthful(claimed(), &[]), claimed());
+        // It may have gone through: neither done nor failed.
+        let mixed = truthful(
+            claimed(),
+            &[action("Lampe", "done"), action("Portail", "unsure")],
+        );
+        assert!(
+            mixed.contains("Lampe") && mixed.contains("Portail") && mixed.contains("vérifie"),
+            "{mixed}"
+        );
+        let doubted = "Je n'ai pas eu de retour du portail, vérifie.".to_owned();
+        assert_eq!(
+            truthful(doubted.clone(), &[action("Portail", "unsure")]),
+            doubted
+        );
     }
 
     #[test]

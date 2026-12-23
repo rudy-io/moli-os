@@ -458,6 +458,7 @@ base_topic = "zigbee2mqtt"
 # [assistant]
 # model = "gpt-4.1-mini"
 # transcribe_model = "gpt-transcribe"           # écoute cloud ; "" = Whisper local seulement
+# transcribe_people = false       # true : les prénoms du foyer partent aussi avec l'enregistrement, pour être mieux reconnus
 # speech_model = "gpt-4o-mini-tts"              # voix cloud ; "" = Piper local seulement
 # speech_voice = "coral"            # une voix OpenAI ; essai : POST /api/assistant/speak {"text","voice"}
 # speech_style = "Ton enjoué et souriant, plein d'énergie, comme un ami content de rendre service. Intonation vivante, débit vif, français naturel de France."

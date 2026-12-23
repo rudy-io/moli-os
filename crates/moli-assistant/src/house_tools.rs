@@ -539,6 +539,7 @@ impl Assistant {
         }
         let total = orders.len();
         let (mut done, mut held, mut failed) = (0, 0, 0);
+        let mut unsure = 0;
         for (point, value, already) in orders {
             if already {
                 done += 1;
@@ -550,6 +551,7 @@ impl Assistant {
             match result["status"].as_str() {
                 Some("done") => done += 1,
                 Some("awaiting_approval") => held += 1,
+                Some("unsure") => unsure += 1,
                 _ => failed += 1,
             }
         }
@@ -563,6 +565,13 @@ impl Assistant {
             said.push_str(&moli_i18n::tr!(
                 "assistant.house.all_failed",
                 count = failed
+            ));
+        }
+        if unsure > 0 {
+            said.push(' ');
+            said.push_str(&moli_i18n::tr!(
+                "assistant.house.all_unsure",
+                count = unsure
             ));
         }
         said
@@ -615,6 +624,9 @@ impl Assistant {
             ),
             Some("awaiting_approval") => {
                 moli_i18n::tr!("assistant.house.held", device = name_of(&v))
+            }
+            Some("unsure") => {
+                moli_i18n::tr!("assistant.reply.unsure", devices = name_of(&v))
             }
             _ => moli_i18n::tr!("assistant.house.failed", device = name_of(&v)),
         }

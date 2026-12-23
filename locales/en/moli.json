@@ -100,6 +100,8 @@
   "moli.action.plus_en_attente": "No longer pending",
   "moli.action.echec": "It didn’t work",
   "moli.action.rate": "Failed",
+  "moli.action.sans_retour": "No answer",
+  "moli.action.verifie": "It may be done: check before trying again",
 
   "moli.historique.indisponible": "History unavailable.",
   "moli.historique.ecartes": "Left out (unknown point, badly written or beyond 8): {points}",

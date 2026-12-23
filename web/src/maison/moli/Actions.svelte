@@ -29,6 +29,8 @@
           <Icon name="close" size={15} /><span>{label}</span><b>{t('moli.action.refuse')}</b>
         {:else if state === 'settled'}
           <Icon name="info" size={15} /><span>{label}</span><b>{t('moli.action.plus_en_attente')}</b>
+        {:else if state === 'unsure'}
+          <Icon name="info" size={15} /><span>{label}<small>{t('moli.action.verifie')}</small></span><b>{t('moli.action.sans_retour')}</b>
         {:else}
           <Icon name="alert" size={15} /><span>{label}<small>{a.error ?? t('moli.action.echec')}</small></span><b>{t('moli.action.rate')}</b>
         {/if}

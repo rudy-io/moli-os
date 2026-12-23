@@ -1614,6 +1614,7 @@ fn order_words(result: &Json, device: &str) -> String {
     match result["status"].as_str() {
         Some("done") => moli_i18n::tr!("assistant.house.done", device = device),
         Some("awaiting_approval") => moli_i18n::tr!("assistant.house.held", device = device),
+        Some("unsure") => moli_i18n::tr!("assistant.reply.unsure", devices = device),
         // The Hub's reason is English and stays in the action, which the screen shows.
         Some(_) => moli_i18n::tr!("assistant.house.failed", device = device),
         // Not even an order (a call cut short, no point): nothing to explain.
@@ -2002,7 +2003,7 @@ url = \"{agent}\"
     }
 
     #[derive(Debug, Default)]
-    struct FakeDirectory {
+    pub(crate) struct FakeDirectory {
         people: std::sync::Mutex<Vec<(String, String)>>,
         busy: std::sync::Mutex<Vec<String>>,
     }

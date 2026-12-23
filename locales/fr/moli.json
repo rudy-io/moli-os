@@ -100,6 +100,8 @@
   "moli.action.plus_en_attente": "Plus en attente",
   "moli.action.echec": "Échec",
   "moli.action.rate": "Raté",
+  "moli.action.sans_retour": "Sans retour",
+  "moli.action.verifie": "C’est peut-être fait : vérifie avant de recommencer",
 
   "moli.historique.indisponible": "Historique indisponible.",
   "moli.historique.ecartes": "Écartés (point inconnu, mal écrit ou au-delà de 8) : {points}",

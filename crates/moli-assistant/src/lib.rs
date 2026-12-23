@@ -116,6 +116,10 @@ pub struct Config {
     /// Speech to text; empty to disable voice.
     #[serde(default = "default_transcribe")]
     pub transcribe_model: String,
+    /// The household's first names go with the recording, so that they are
+    /// heard right. Off: no name of a person leaves with the audio.
+    #[serde(default)]
+    pub transcribe_people: bool,
     /// Text to speech in the cloud; empty = the local voice only.
     #[serde(default = "default_speech_model")]
     pub speech_model: String,
@@ -191,6 +195,7 @@ impl Default for Config {
             builder_model: default_builder(),
             receipts_model: String::new(),
             transcribe_model: default_transcribe(),
+            transcribe_people: false,
             speech_model: default_speech_model(),
             speech_voice: default_speech_voice(),
             speech_style: default_speech_style(),
@@ -510,7 +515,8 @@ pub struct Action {
     pub point: PointId,
     pub device: String,
     pub value: Json,
-    /// `done`, `held` (a human approves request `request`) or `failed`.
+    /// `done`, `held` (a human approves request `request`), `unsure` (sent,
+    /// without an answer: it may have been carried out) or `failed`.
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request: Option<u64>,
@@ -1767,8 +1773,8 @@ impl Assistant {
             "problems" => json!({"answer": self.problems(layout)}),
             "set" => {
                 let mut told = self.set(args, run).await;
-                if told["error"] == json!(CommandError::UnknownPoint.to_string()) {
-                    told["lights_here"] = self.lights_beside(args, layout);
+                if told["status"] == "failed" {
+                    self.what_instead(&mut told, args, layout, run);
                 }
                 told
             }
@@ -2122,25 +2128,27 @@ impl Assistant {
                     "note": moli_i18n::tr!("assistant.tools.held_note"),
                 })
             }
+            // It left and nothing came back: said as failed, the person would
+            // give it again, and a gate would close on its way open.
+            Err(e @ (CommandError::OutcomeUnknown | CommandError::Timeout)) => {
+                action.status = "unsure";
+                action.error = Some(e.to_string());
+                json!({
+                    "status": "unsure",
+                    "error": e.to_string(),
+                    "note": moli_i18n::tr!("assistant.tools.unsure_note"),
+                })
+            }
             Err(e) => {
                 action.status = "failed";
                 action.error = Some(e.to_string());
-                let writable = action
-                    .point
-                    .split()
-                    .map(|(d, _)| self.writable_points(&d))
-                    .unwrap_or_default();
-                let mut told = json!({
-                    "status": "failed",
-                    "error": e.to_string(),
-                    "note": moli_i18n::tr!("assistant.tools.failed_note"),
-                    "can_be_set": writable,
-                });
-                if unknown {
+                let note = if unknown {
                     tracing::warn!(point = %action.point, "an order to a point that does not exist");
-                    told["note"] = json!(moli_i18n::tr!("assistant.tools.set.unknown"));
-                }
-                told
+                    moli_i18n::tr!("assistant.tools.set.unknown")
+                } else {
+                    moli_i18n::tr!("assistant.tools.failed_note")
+                };
+                json!({ "status": "failed", "error": e.to_string(), "note": note })
             }
         };
         run.record(action, unknown);
@@ -2359,7 +2367,7 @@ struct Run {
     doubt: bool,
     /// Orders to points that do not exist, with the step they came in: the
     /// same order given again to the right point takes them off the answer.
-    missed: Vec<(PointId, usize)>,
+    missed: Vec<Missed>,
     /// Where the words to say while a tool works go, until they are said:
     /// once a turn.
     meanwhile: Option<moli_runtime::voice::Meanwhile>,
@@ -2380,21 +2388,43 @@ fn heard_by_satellite(turn: &Turn) -> bool {
             .is_some_and(|asker| asker.starts_with("satellite:"))
 }
 
+/// An order to a point nobody has.
+#[derive(Debug)]
+struct Missed {
+    point: PointId,
+    step: usize,
+    /// The points the model was offered in its place.
+    offered: Vec<String>,
+}
+
+impl Missed {
+    /// Whether an order to `point` is this one, given again.
+    fn leads_to(&self, point: &PointId) -> bool {
+        let device = |p: &PointId| p.split().map(|(d, _)| d);
+        self.offered.iter().any(|p| p == point.as_str())
+            || (device(point).is_some() && device(point) == device(&self.point))
+    }
+}
+
 impl Run {
     /// Keeps an order for the answer. `missed`: it named a point nobody has,
-    /// so it never left; given again to the right one in a later step, only
-    /// the second is shown.
+    /// so it never left; given again in a later step to the same device, or
+    /// to a light offered in its place, only the second is shown.
     fn record(&mut self, action: Action, missed: bool) {
         let step = self.usage.steps;
         if missed {
-            self.missed.push((action.point.clone(), step));
+            self.missed.push(Missed {
+                point: action.point.clone(),
+                step,
+                offered: Vec::new(),
+            });
         } else if action.status != "failed"
             && let Some(at) = self.actions.iter().position(|a| {
                 a.value == action.value
                     && self
                         .missed
                         .iter()
-                        .any(|(p, then)| *p == a.point && *then < step)
+                        .any(|m| m.point == a.point && m.step < step && m.leads_to(&action.point))
             })
         {
             self.actions.remove(at);
@@ -3467,8 +3497,11 @@ mod tests {
     }
 
     /// A lamp that does what it is told (or that nobody reaches: `offline`).
+    #[derive(Default)]
     pub(crate) struct Lamp {
         pub(crate) offline: bool,
+        /// It takes an order and never says what came of it.
+        pub(crate) mute: bool,
     }
 
     impl moli_runtime::Driver for Lamp {
@@ -3509,6 +3542,10 @@ mod tests {
                 }
                 ctx.ready();
                 while let Some(cmd) = ctx.next_command().await {
+                    if self.mute {
+                        cmd.reply_outcome_unknown();
+                        continue;
+                    }
                     ctx.set_state(&cmd.device.id, &cmd.key, cmd.value.clone());
                     cmd.reply(Ok(()));
                 }
@@ -3531,6 +3568,14 @@ mod tests {
         offline: bool,
         guard: moli_runtime::guard::GuardPolicy,
     ) -> moli_runtime::Hub {
+        let lamp = Lamp {
+            offline,
+            ..Lamp::default()
+        };
+        hub_of(lamp, guard).await
+    }
+
+    async fn hub_of(lamp: Lamp, guard: moli_runtime::guard::GuardPolicy) -> moli_runtime::Hub {
         let hub = moli_runtime::Hub::new(moli_runtime::HubOptions {
             guard,
             ..moli_runtime::HubOptions::default()
@@ -3539,7 +3584,7 @@ mod tests {
         moli_runtime::spawn_driver(
             &hub,
             InstanceId::from("fake"),
-            Arc::new(Lamp { offline }),
+            Arc::new(lamp),
             tokio_util::sync::CancellationToken::new(),
         );
         for _ in 0..200 {
@@ -4684,6 +4729,93 @@ mod tests {
         let reply = moli.turn(spoken("Allume la lampe.")).await.unwrap();
         assert_eq!(reply.actions[0].status, "failed");
         assert_ne!(reply.reply, "C'est allumé.");
+    }
+
+    /// The order left and nothing came back: it may have been carried out.
+    /// Said as failed, the person would give it again, and a gate would close.
+    #[tokio::test]
+    async fn an_order_without_an_answer_is_neither_done_nor_failed() {
+        let order = json!({"choices":[{"message":{"content":null,"tool_calls":[{
+            "id":"c","type":"function","function":{"name":"set","arguments":
+            json!({"point":"fake:lamp/on","value":true,"say":"C'est allumé.","complete":true}).to_string()}
+        }]}}]})
+        .to_string();
+        for claimed in ["C'est allumé.", "Ça n'a pas marché."] {
+            let said = json!({"choices":[{"message":{"content":claimed}}]}).to_string();
+            let (url, asked) = crate::llm::tests::fake_provider(vec![order.clone(), said]).await;
+            let config = serde_json::from_value(json!({ "base_url": url })).unwrap();
+            let lamp = Lamp {
+                mute: true,
+                ..Lamp::default()
+            };
+            let hub = hub_of(lamp, moli_runtime::guard::GuardPolicy::default()).await;
+            let moli = Assistant::new(hub, None, None, None, config).unwrap();
+            let reply = moli.turn(spoken("Allume la lampe.")).await.unwrap();
+            assert_eq!(reply.actions.len(), 1);
+            assert_eq!(reply.actions[0].status, "unsure");
+            assert!(reply.reply.contains("vérifie"), "{}", reply.reply);
+            assert!(!reply.reply.contains(claimed), "{}", reply.reply);
+            assert!(asked.lock().unwrap()[1].contains("unsure"));
+        }
+    }
+
+    /// What a failed order offers instead never names a hidden device.
+    #[tokio::test]
+    async fn a_hidden_device_is_not_offered_after_a_failure() {
+        for (layout, offered) in [("{}", 1), (r#"{"hidden":["fake:lamp"]}"#, 0)] {
+            let (moli, path) =
+                crate::house_model::tests::with_layout(lamp_hub().await, layout, vec![]).await;
+            let layout = Layout::load(Some(&path)).await;
+            let args = json!({ "point": "fake:lamp/nope", "value": true });
+            let told = moli.tool("set", &args, &layout, &mut Run::default()).await;
+            assert_eq!(told["status"], "failed");
+            for key in ["can_be_set", "lights_here"] {
+                assert_eq!(told[key].as_array().unwrap().len(), offered, "{told}");
+            }
+        }
+    }
+
+    /// Only the same device, or a light offered in its place, makes up for an
+    /// order that went nowhere: another one done does not hide it.
+    #[test]
+    fn a_missed_order_is_forgotten_only_for_its_second_try() {
+        let action = |point: &str, status| Action {
+            point: PointId::from(point),
+            device: point.into(),
+            value: json!(true),
+            status,
+            request: None,
+            reason: None,
+            error: None,
+            before: None,
+        };
+        for (then, left) in [("f:a/on", 1), ("f:b/on", 1), ("f:c/on", 2)] {
+            let mut run = Run::default();
+            run.record(action("f:a/on_off", "failed"), true);
+            run.missed[0].offered = vec!["f:b/on".into()];
+            run.usage.steps += 1;
+            run.record(action(then, "done"), false);
+            assert_eq!(run.actions.len(), left, "{then}");
+        }
+    }
+
+    /// The names go to the transcription's provider: the people's only when
+    /// the household says so.
+    #[tokio::test]
+    async fn first_names_leave_with_the_recording_only_when_allowed() {
+        use crate::Directory as _;
+        for allowed in [false, true] {
+            let mut config: Config = serde_json::from_value(json!({})).unwrap();
+            assert!(!config.transcribe_people);
+            config.transcribe_people = allowed;
+            let moli = Assistant::new(lamp_hub().await, None, None, None, config).unwrap();
+            let people = Arc::new(crate::house_model::tests::FakeDirectory::default());
+            people.add("Léa").await.unwrap();
+            moli.set_directory(people);
+            let names = moli.vocabulary().await;
+            assert!(names.contains(&"lamp".to_owned()), "{names:?}");
+            assert_eq!(names.contains(&"Léa".to_owned()), allowed, "{names:?}");
+        }
     }
 
     /// Written, an order needs no such words: nothing was misheard.

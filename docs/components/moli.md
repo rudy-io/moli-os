@@ -16,6 +16,7 @@ model = "gpt-4.1-mini"                 # la conversation
 builder_model = "gpt-4.1"              # dessiner des automatismes (rare, donc un modèle plus fort)
 # receipts_model = "gpt-4.1"           # lire les tickets de caisse du Cellier (un modèle qui voit les images) ; "" = model
 transcribe_model = "gpt-transcribe"           # voix → texte ; "" = pas de voix
+# transcribe_people = false            # true : les prénoms du foyer partent aussi avec l'enregistrement
 # base_url = "https://api.openai.com/v1"      # http://… pour un modèle local (pas de clé exigée)
 ```
 
@@ -351,11 +352,12 @@ modèle, sans outil pour montrer une carte, a dessiné un automatisme puis tent�
 n'existe pas, et a répondu que c'était « déjà actif ». Depuis :
 
 - **Les noms de la maison accompagnent l'enregistrement** : le nom de l'assistant, les pièces et leurs
-  alias, les titres des cartes, les prénoms du foyer, les appareils visibles (ceux qu'on commande
-  d'abord), 100 au plus. `gpt-transcribe` les reçoit en `keywords[]`, les autres modèles en `prompt`.
+  alias, les titres des cartes, les appareils visibles (ceux qu'on commande d'abord), 100 au plus. Les
+  prénoms du foyer ne partent que si on l'écrit (`transcribe_people = true`, `false` par défaut). `gpt-transcribe` les reçoit en `keywords[]`, les autres modèles en `prompt`.
   Un fournisseur qui les refuse (HTTP 400) est redemandé sans eux. À la sonnette, ils ne partent pas.
 - **`gpt-transcribe` est le modèle par défaut** : OpenAI arrête `gpt-4o-mini-transcribe` le 26 février
-  2027. Un `transcribe_model` écrit dans `moli.toml` est gardé tel quel.
+  2027. Un `transcribe_model` écrit dans `moli.toml` est gardé tel quel. Un serveur local compatible
+  OpenAI qui ne connaît pas ce nom refuse la demande : l'écoute retombe sur le Whisper local (`local_listen`).
 - **Un ordre dicté doit être demandé** : `set`, `ambiance` et `automation` ne partent d'un tour parlé que
   si les mots de la personne le demandent (`assistant.asks.*`, par langue), ou s'ils répondent à une
   question de Moli (« oui »), ou prolongent un ordre (« et la cuisine aussi »). Sinon rien n'est fait :
@@ -363,6 +365,8 @@ n'existe pas, et a répondu que c'était « déjà actif ». Depuis :
   modèle maison, qui a ses propres garde-fous.
 - **« Montre », « affiche », « fais voir »** : l'outil `show` est offert à la voix aussi. Sur un boîtier
   vocal, sans écran, Moli dit qu'il ne peut pas l'afficher.
+- **Un ordre sans retour n'est ni fait ni raté** (`unsure` : délai dépassé, ou pilote qui ne sait pas) : il est
+  peut-être passé, et le redonner refermerait un portail. Moli dit qu'il n'a pas eu de retour et de vérifier.
 - **Un ordre incomplet n'est pas une panne** : après quelques échanges, un petit modèle oublie parfois la
   valeur (« allume le lampadaire » sans `value`). `set` est un outil `strict`, et s'il manque un champ, le
   modèle est renvoyé vers un ordre complet au lieu de dire l'appareil injoignable.
