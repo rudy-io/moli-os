@@ -35,9 +35,8 @@
 
   onMount(() => {
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // A plain copy: the drawing reads it thousands of times a frame.
     lastMap = map;
-    wm = new WindMap(land, air, map ? $state.snapshot(map) : null, { still, quiet });
+    wm = new WindMap(land, air, map ?? null, { still, quiet });
     wm.start();
     const visibility = () => (document.hidden ? wm.stop() : wm.start());
     document.addEventListener('visibilitychange', visibility);
@@ -50,7 +49,7 @@
   $effect(() => {
     if (wm && map && map !== lastMap) {
       lastMap = map;
-      wm.setData($state.snapshot(map));
+      wm.setData(map);
     }
   });
   $effect(() => {
@@ -60,7 +59,7 @@
     const land = map?.land;
     if (!wm || !land) return;
     const key = `${land.z}/${land.x0}/${land.y0}/${land.x1}/${land.y1}`;
-    if (!lands.has(key)) lands.set(key, loadLand($state.snapshot(land)));
+    if (!lands.has(key)) lands.set(key, loadLand(land));
     lands
       .get(key)
       .then((decoded) => wm.setLand(decoded))

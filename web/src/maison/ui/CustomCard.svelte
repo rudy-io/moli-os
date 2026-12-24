@@ -1,9 +1,10 @@
 <script>
-  import { device, value, act, isOn, nameOf, num, relative, home, since, deviceKind, pending } from '../lib/home.svelte.js';
+  import { device, value, act, shownOn, nameOf, num, relative, home, since, deviceKind, pending } from '../lib/home.svelte.js';
   import { hub } from '../../lib/hub.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
   import LightTile from './LightTile.svelte';
+  import { decideCardDeletion } from '../lib/home.svelte.js';
   import CoverTile from './CoverTile.svelte';
   import ImpulseTile from './ImpulseTile.svelte';
   import CameraTile from './CameraTile.svelte';
@@ -79,9 +80,17 @@
     act(item.point, 'cycle', t('commun.action', { label: label(item), action: t('commun.volet.impulsion') }));
   }
 
+  // An agent asked that the card be deleted (`delete_card`): a person decides.
+  let deciding = $state(false);
+  async function decide(keep) {
+    deciding = true;
+    await decideCardDeletion(card.id, keep);
+    deciding = false;
+  }
+
   function flip(item) {
     const [id, key] = splitPoint(item.point);
-    const on = isOn(id, key);
+    const on = shownOn(id, key);
     act(item.point, !on, t(on ? 'maison.accueil.raccourci_eteindre' : 'maison.accueil.raccourci_allumer', { name: label(item) }));
   }
 </script>
@@ -89,6 +98,13 @@
 <section class="card custom" aria-label={card.title ?? t('maison.carte.carte')}>
   {#if card.title}
     <div class="card-head"><h2><Icon name={card.icon ?? 'home'} size={18} />{card.title}</h2></div>
+  {/if}
+  {#if card.delete_asked && hub.session?.human}
+    <div class="asked" role="status">
+      <span>{t('maison.carte.suppression_demandee', { qui: card.delete_asked })}</span>
+      <button disabled={deciding} onclick={() => decide(false)}>{t('maison.carte.supprimer')}</button>
+      <button disabled={deciding} onclick={() => decide(true)}>{t('maison.carte.garder')}</button>
+    </div>
   {/if}
   {#each card.rows as row, r (r)}
     <div class="row">
@@ -111,7 +127,7 @@
           </button>
         {:else if kind === 'switch'}
           {@const [id, key] = splitPoint(item.point)}
-          {@const on = isOn(id, key)}
+          {@const on = shownOn(id, key)}
           <button class="pad" class:on aria-pressed={on} disabled={!writable(item)} onclick={() => flip(item)}>
             <span class="dot"><Icon name={live(item) ? (item.icon ?? 'power') : 'offline'} size={20} /></span>
             <span class="text"><b>{label(item)}</b></span>
@@ -137,6 +153,38 @@
 
   .custom .card-head {
     margin-bottom: 6px;
+  }
+
+  .asked {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: var(--r-md);
+    background: var(--warm-soft);
+    color: var(--warm-ink);
+    font-weight: 650;
+  }
+
+  .asked span {
+    flex: 1 1 180px;
+  }
+
+  .asked button {
+    min-height: 40px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--r-md);
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .asked button:focus-visible {
+    outline: 3px solid var(--cool);
+    outline-offset: 3px;
   }
 
   .row {

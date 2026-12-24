@@ -217,5 +217,7 @@
   "serveur.accueil.sans_fichier": "This house has no home.json file.",
   "serveur.accueil.illisible": "home.json cannot be read: fix it first.",
   "serveur.accueil.carte_inconnue": "This card does not exist on the Accueil.",
-  "serveur.accueil.non_ecrit": "home.json could not be saved."
+  "serveur.accueil.non_ecrit": "home.json could not be saved.",
+  "serveur.accueil.suppression_demandee_titre": "Card deletion asked",
+  "serveur.accueil.suppression_demandee": "{qui} asks to delete the card “{carte}”. A person deletes it or keeps it from the card."
 }

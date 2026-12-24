@@ -1,0 +1,5 @@
+{
+  "getPilot": {"method": "getPilot", "id": 1, "env": "pro", "result": {"mac": "020000000002", "rssi": -66, "state": false, "sceneId": 0, "r": 255, "g": 0, "b": 0, "c": 0, "w": 0, "dimming": 84}},
+  "getSystemConfig": {"method": "getSystemConfig", "id": 1, "env": "pro", "result": {"mac": "020000000002", "homeId": 1, "roomId": 1, "rgn": "eu", "moduleName": "ESP25_SHRGB_01", "fwVersion": "1.38.0", "groupId": 0, "ping": 0, "accUdpPropRate": 100}},
+  "getModelConfig": {"method": "getModelConfig", "id": 1, "env": "pro", "result": {"devTotal": 1, "headTotal": 1, "swHead": 0, "ps": 2, "hasGradient": 1, "nightLightOff": 0, "minDimLevel": 10, "devices": 1, "devType": 0, "lightType": 1, "pwmFreq": 1000, "pwmRes": 13, "pwmRange": [0, 100], "pwmRanges": [0, 1000, 0, 1000, 0, 1000, 0, 1000, 0, 1000], "wcr": 80, "nowc": 1, "cctRange": [2200, 2700, 6500, 6500], "renderFactor": [255, 110, 140, 255, 0, 0, 40, 135, 255, 255], "wizc1": {"mode": [0, 0, 0, 0, 0, 0, 0]}, "wizc2": {"mode": [0, 0, 0, 0, 0, 0, 0]}, "drvIface": 4}}
+}

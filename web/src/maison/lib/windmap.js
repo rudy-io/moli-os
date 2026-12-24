@@ -101,6 +101,18 @@ const WIND_BANDS = [
   [Infinity, 'rgba(255,120,92,0.65)'],
 ];
 
+// The layers already drawn, kept from one map to the next: leaving a page and
+// coming back shows them at once instead of computing every pixel again. They
+// go away with what they were drawn from (the land, the weather).
+const KEPT = 3;
+const drawn = new WeakMap();
+function recall(source, key, match = () => true) {
+  return drawn.get(source)?.find((d) => d.key === key && match(d)) ?? null;
+}
+function keep(source, layer) {
+  drawn.set(source, [layer, ...(drawn.get(source) ?? [])].slice(0, KEPT));
+}
+
 export class WindMap {
   /** `land` and `air`: two stacked canvases of the same box. */
   constructor(land, air, data, { still = false, quiet = false } = {}) {
@@ -110,6 +122,9 @@ export class WindMap {
     this.still = still;
     // Quiet (behind words): a lighter veil of clouds.
     this.quiet = quiet;
+    // How far the hour moves before the clouds are drawn again: behind words,
+    // a quarter of an hour; in the detail, where they are played, smoothly.
+    this.step = quiet ? 0.25 : 0.02;
     this.active = 0;
     this.view = { x0: 0, y0: 0, x1: 1, y1: 1 };
     this.hour = 0;
@@ -220,36 +235,52 @@ export class WindMap {
     const scale = 2;
     const bw = Math.max(2, Math.round((this.w * this.dpr) / scale));
     const bh = Math.max(2, Math.round((this.h * this.dpr) / scale));
+    const key = this.layerKey(bw, bh);
+    const known = this.land && recall(this.land, key);
+    if (known) {
+      this.base = known.canvas;
+      return;
+    }
     const base = new OffscreenCanvas(bw, bh);
     const ctx = base.getContext('2d');
+    if (!this.land) {
+      // The land is on its way: the sea until then.
+      ctx.fillStyle = `rgb(${SEA.join(',')})`;
+      ctx.fillRect(0, 0, bw, bh);
+      this.base = base;
+      return;
+    }
     const img = ctx.createImageData(bw, bh);
     const px = img.data;
     // One base pixel, in area fractions: the step of the hill shading.
     const sx = (this.view.x1 - this.view.x0) / bw;
-    const sy = (this.view.y1 - this.view.y0) / bh;
     // Metres a base pixel spans: slopes read the same at any zoom.
     const metres = ((this.data.km?.[0] ?? 400) * 1000 * sx) || 1000;
-    for (let y = 0; y < bh; y++) {
+    // The heights once per pixel, with a border: the slopes read the
+    // neighbours instead of asking the land four more times.
+    const gw = bw + 2;
+    const heights = new Float64Array(gw * (bh + 2));
+    for (let y = -1; y <= bh; y++) {
       const fy = this.fy((y / bh) * this.h);
+      for (let x = -1; x <= bw; x++) heights[(y + 1) * gw + x + 1] = this.elevation(this.fx((x / bw) * this.w), fy);
+    }
+    for (let y = 0; y < bh; y++) {
       for (let x = 0; x < bw; x++) {
-        const fx = this.fx((x / bw) * this.w);
-        let rgb = SEA;
-        if (this.land) {
-          const e = this.elevation(fx, fy);
-          const t = smooth(-1, 6, e);
-          // The sea: lighter near the shore, darker in the deep.
-          const depth = smooth(0, -900, e);
-          const sea = SEA.map((c, k) => mix(c, SEA_DEEP[k], depth));
-          const dzx = (this.elevation(fx + sx, fy) - this.elevation(fx - sx, fy)) / (2 * metres);
-          const dzy = (this.elevation(fx, fy + sy) - this.elevation(fx, fy - sy)) / (2 * metres);
-          // Light from the north-west.
-          const shade = clamp(1 + (-dzx - dzy) * 2.2, 0.55, 1.5);
-          const ground = landColour(Math.max(0, e)).map((c) => c * shade);
-          rgb = sea.map((c, k) => mix(c, ground[k], t));
-          // The coast, a fine light line.
-          const coast = 1 - Math.abs(t - 0.5) * 2;
-          rgb = rgb.map((c) => c + coast * coast * 46);
-        }
+        const i = (y + 1) * gw + x + 1;
+        const e = heights[i];
+        const t = smooth(-1, 6, e);
+        // The sea: lighter near the shore, darker in the deep.
+        const depth = smooth(0, -900, e);
+        const sea = SEA.map((c, k) => mix(c, SEA_DEEP[k], depth));
+        const dzx = (heights[i + 1] - heights[i - 1]) / (2 * metres);
+        const dzy = (heights[i + gw] - heights[i - gw]) / (2 * metres);
+        // Light from the north-west.
+        const shade = clamp(1 + (-dzx - dzy) * 2.2, 0.55, 1.5);
+        const ground = landColour(Math.max(0, e)).map((c) => c * shade);
+        let rgb = sea.map((c, k) => mix(c, ground[k], t));
+        // The coast, a fine light line.
+        const coast = 1 - Math.abs(t - 0.5) * 2;
+        rgb = rgb.map((c) => c + coast * coast * 46);
         const o = (y * bw + x) * 4;
         px[o] = rgb[0];
         px[o + 1] = rgb[1];
@@ -259,20 +290,47 @@ export class WindMap {
     }
     ctx.putImageData(img, 0, 0);
     this.base = base;
+    keep(this.land, { key, canvas: base });
   }
 
-  /** Land, then clouds and rain at the shown hour (third resolution). */
+  /** What a layer depends on besides its source: its size and its window. */
+  layerKey(w, h) {
+    const { x0, y0, x1, y1 } = this.view;
+    const { west, east, north, south } = this.data.area ?? {};
+    return [w, h, x0, y0, x1, y1, west, east, north, south].join('/');
+  }
+
+  /** Land, then clouds and rain at the shown hour. */
   draw() {
     if (!this.w || !this.data?.weather?.hours?.length) return;
     if (!this.base) this.drawBase();
-    if (this.drawnHour != null && Math.abs(this.drawnHour - this.hour) < 0.02) return;
+    if (this.drawnHour != null && Math.abs(this.drawnHour - this.hour) < this.step) return;
     this.drawnHour = this.hour;
     // As many streams as there is wind: none in a calm, all of them in a gale.
     this.active = Math.round(this.particles.length * smooth(6, 45, this.meanSpeed()));
+    const sky = this.drawSky();
+    const ctx = this.landCanvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    const W = this.landCanvas.width;
+    const H = this.landCanvas.height;
+    ctx.drawImage(this.base, 0, 0, W, H);
+    ctx.drawImage(sky, 0, 0, W, H);
+    if (this.still) this.drawStill();
+  }
+
+  /** Clouds and rain at the shown hour (third resolution). */
+  drawSky() {
     const veil = this.quiet ? 0.66 : 0.78;
     const scale = 3;
     const ow = Math.max(2, Math.round((this.w * this.dpr) / scale));
     const oh = Math.max(2, Math.round((this.h * this.dpr) / scale));
+    const key = `${this.layerKey(ow, oh)}/${veil}`;
+    const known = recall(this.data, key, (d) => Math.abs(d.hour - this.hour) < this.step);
+    if (known) {
+      this.drawnHour = known.hour;
+      return known.canvas;
+    }
     const sky = new OffscreenCanvas(ow, oh);
     const sctx = sky.getContext('2d');
     const img = sctx.createImageData(ow, oh);
@@ -316,14 +374,8 @@ export class WindMap {
       }
     }
     sctx.putImageData(img, 0, 0);
-    const ctx = this.landCanvas.getContext('2d');
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    const W = this.landCanvas.width;
-    const H = this.landCanvas.height;
-    ctx.drawImage(this.base, 0, 0, W, H);
-    ctx.drawImage(sky, 0, 0, W, H);
-    if (this.still) this.drawStill();
+    keep(this.data, { key, hour: this.hour, canvas: sky });
+    return sky;
   }
 
   meanWind() {

@@ -1,6 +1,6 @@
 <script>
   import { setPointLabel } from '../../lib/hub.svelte.js';
-  import { device, isOn, pending, reachable, act, nameOf, outletsOf, unpowered, note } from '../lib/home.svelte.js';
+  import { device, shownOn, pending, reachable, act, nameOf, outletsOf, unpowered, note } from '../lib/home.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
   import { canWrite } from '../lib/capabilities.js';
   import Icon from './Icon.svelte';
@@ -21,7 +21,7 @@
   const outlets = $derived(outletsOf(id));
   const live = $derived(reachable(id));
   const cut = $derived(!!d && unpowered(id));
-  const lit = $derived(outlets.filter((o) => isOn(id, o.key)).length);
+  const lit = $derived(outlets.filter((o) => shownOn(id, o.key)).length);
   const writable = $derived(outlets.filter((o) => canWrite(d, o.key)));
   const allOn = $derived(lit === outlets.length);
 
@@ -38,12 +38,12 @@
   );
 
   const usb = (o) => /\busb\b/i.test(o.name);
-  const said = (o) => t(isOn(id, o.key) ? 'commun.piece.allumee' : 'commun.piece.eteinte');
+  const said = (o) => t(shownOn(id, o.key) ? 'commun.piece.allumee' : 'commun.piece.eteinte');
 
   function one(o) {
     if (!live || !canWrite(d, o.key)) return;
     if (cut) return note(t('commun.lampe.coupee_note', { label }));
-    act(`${id}/${o.key}`, !isOn(id, o.key), `${label} · ${o.name}`);
+    act(`${id}/${o.key}`, !shownOn(id, o.key), `${label} · ${o.name}`);
   }
 
   let naming = $state(false);
@@ -71,7 +71,7 @@
     if (!live || !writable.length) return;
     if (cut) return note(t('commun.lampe.coupee_note', { label }));
     const on = !allOn;
-    for (const o of writable) if (isOn(id, o.key) !== on) act(`${id}/${o.key}`, on, `${label} · ${o.name}`);
+    for (const o of writable) if (shownOn(id, o.key) !== on) act(`${id}/${o.key}`, on, `${label} · ${o.name}`);
   }
 </script>
 
@@ -105,7 +105,7 @@
 
   <div class="strip" role="group" aria-label={label} style:--n={outlets.length}>
     {#each outlets as o (o.key)}
-      {@const on = isOn(id, o.key)}
+      {@const on = shownOn(id, o.key)}
       <button
         class="outlet"
         class:on
@@ -440,7 +440,7 @@
   }
 
   .outlet.busy .face {
-    animation: pulse 1s ease-in-out infinite;
+    animation: pulse 1s ease-in-out 1.2s infinite;
   }
 
   @keyframes pulse {

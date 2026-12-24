@@ -58,7 +58,8 @@ pub struct Lights {
     all: Vec<Light>,
     /// Addresses given in the configuration.
     hosts: Vec<Ipv4Addr>,
-    /// Lights may be met anywhere (discovery), not only at `hosts`.
+    /// Lights may be met anywhere on the home network (discovery), not only
+    /// at `hosts`.
     anywhere: bool,
     max: usize,
     /// A light was left out: the instance is full.
@@ -107,7 +108,10 @@ impl Lights {
     /// A light answered a `scan` from `from`. The address is the one the
     /// datagram came from, never the one it claims.
     pub fn heard(&mut self, from: Ipv4Addr, found: &Found) -> Vec<Event> {
-        if !self.anywhere && !self.hosts.contains(&from) {
+        // The source of a datagram is easy to forge: a silent light must not
+        // be followed out of the house, unless a person wrote the address.
+        let home = from.is_private() || from.is_link_local();
+        if !(self.hosts.contains(&from) || (self.anywhere && home)) {
             return Vec::new();
         }
         let known = self.all.iter().position(|l| l.native == found.device);
@@ -413,6 +417,17 @@ mod tests {
         assert!(lights.missing());
         met(&mut lights, TWO, B, Instant::now());
         assert!(!lights.missing());
+    }
+
+    #[test]
+    fn a_silent_light_is_not_followed_out_of_the_house() {
+        let public = Ipv4Addr::new(203, 0, 113, 7);
+        let mut met_nowhere = lights();
+        assert!(met_nowhere.heard(public, &found("AA")).is_empty());
+        assert!(met_nowhere.is_empty());
+        // A person wrote it: theirs to decide.
+        let mut written = Lights::new(vec![public], true, 2, 3, Duration::from_secs(15));
+        assert!(!written.heard(public, &found("AA")).is_empty());
     }
 
     #[test]
