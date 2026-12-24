@@ -94,7 +94,7 @@ impl Acc {
 
     #[allow(clippy::cast_precision_loss)]
     fn hour(&self, hour: u64) -> Option<Hour> {
-        (self.known_ms > 0).then(|| Hour {
+        (self.known_ms > 0).then_some(Hour {
             hour,
             avg: self.weighted / self.known_ms as f64,
             min: self.min,

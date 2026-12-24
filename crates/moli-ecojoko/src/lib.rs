@@ -746,8 +746,9 @@ async fn run(driver: &Ecojoko, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             _ = tick.tick() => {
                 // Only try to sign in once the backoff from the last failure
                 // has elapsed.
-                let opened_now = if session.is_none() && Instant::now() >= next_signin {
-                    match open(username.as_str(), password.as_str()).await {
+                let opened_now = session.is_none()
+                    && Instant::now() >= next_signin
+                    && match open(username.as_str(), password.as_str()).await {
                         Ok(opened) => {
                             session = Some(opened);
                             conn_fails = 0;
@@ -763,10 +764,7 @@ async fn run(driver: &Ecojoko, ctx: &mut DriverCtx) -> anyhow::Result<()> {
                             tracing::warn!(instance = %ctx.instance(), error = %error, "Ecojoko");
                             false
                         }
-                    }
-                } else {
-                    false
-                };
+                    };
                 refresh(ctx, &id, &mut session, &mut failures, &mut published).await;
                 // Signed in this tick, yet a read was refused straight away
                 // (refresh cleared the session): the account authenticates but
