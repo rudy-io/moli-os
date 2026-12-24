@@ -1626,6 +1626,7 @@ const KINDS: &[&str] = &[
     "lifx",
     "govee",
     "wled",
+    "wiz",
     "matter",
     "voltalis",
     "ecojoko",
@@ -1944,6 +1945,8 @@ fn build_driver(
         "govee" => configured_driver(config, moli_govee::Govee::new)?,
         #[cfg(feature = "wled")]
         "wled" => configured_driver(config, moli_wled::Wled::new)?,
+        #[cfg(feature = "wiz")]
+        "wiz" => configured_driver(config, moli_wiz::Wiz::new)?,
         #[cfg(feature = "voltalis")]
         "voltalis" => Arc::new(moli_voltalis::Voltalis::new(
             config.options.clone().try_into().with_context(context)?,

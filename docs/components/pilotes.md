@@ -76,7 +76,7 @@ Le hub l'appelle quand une surface demande une image : rien n'est récupéré po
 ```toml
 [[driver]]
 id = "enceinte"         # non vide, sans ':' ni '/', unique ; réservés : core, assistant, automations
-kind = "sonos"          # z2m, zwave, rfxcom2mqtt, valetudo, hue, dirigera, tuya, reolink, sonos, philips, frigate, bambu, tapo, lifx, govee, wled, shelly, igd, synology, proxmox, helpers, calendar, profile
+kind = "sonos"          # z2m, zwave, rfxcom2mqtt, valetudo, hue, dirigera, tuya, reolink, sonos, philips, frigate, bambu, tapo, lifx, govee, wled, wiz, shelly, igd, synology, proxmox, helpers, calendar, profile
 # enabled = false       # désactive l'instance sans la supprimer
 
 [driver.options]        # s'applique au [[driver]] qui précède ; clés inconnues refusées
@@ -1852,6 +1852,30 @@ host = "192.168.1.x"
 - **Pas encore** : préréglages, palettes, vitesse et intensité des effets, canal blanc, un appareil par segment, découverte mDNS.
 - **Tests** : lecture des deux captures réelles anonymisées (`integrations/wled/fixtures/`), effets, ordres, segments ; et le pilote entier à travers le hub face à un faux contrôleur sur `127.0.0.1` : état publié d'après la réponse, changement fait ailleurs, `503`, ancienne version, contrôleur muet puis revenu, autre contrôleur refusé.
 
+## `wiz` : lumières et prises WiZ (`crates/moli-wiz`)
+
+- **Couvre** : marche/arrêt, luminosité, température de blanc et couleur selon le module ; les prises n'ont que la marche. Une instance = tous les appareils trouvés (100 au plus).
+- **Protocole** : 100 % local, JSON sur UDP 38899, sans compte ni secret. Un `getPilot` par appareil et par relevé (5 s), `setPilot` pour les ordres, `getSystemConfig` puis `getModelConfig` (ou `getUserConfig`) à la rencontre, reposés à chaque recherche tant qu'ils manquent.
+- **Configuration** :
+
+```toml
+[[driver]]
+id = "wiz"
+kind = "wiz"
+# [driver.options]
+# hosts = ["192.168.1.x"]     # appareils à adresse fixe, ou hors de portée de la diffusion
+# discovery = true            # chercher aussi en diffusion sur le réseau local
+# poll_secs = 5               # 1 à 3600
+```
+
+- **Secrets** : aucun. Le protocole n'a pas d'authentification : tout appareil du réseau peut piloter les lumières.
+- **Identité** : la MAC. Mêmes règles que `lifx` : une réponse ne compte que venue de l'adresse interrogée, avec le numéro de la question et, quand elle en donne une, la bonne MAC ; un appareil n'est suivi ailleurs que s'il est muet à son adresse ; une recherche garde un appareil par adresse et 256 adresses au plus.
+- **Points** : `on` ✎, `brightness` ✎ (1-100 %, sous 10 % ramené à 10), `color_temp` ✎ (plage annoncée), `color` ✎ (`#rrggbb`, à pleine intensité : la luminosité est à part), `rssi` (toutes les 5 min au plus). `color_temp` est vide tant que la lumière montre une couleur.
+- **Ordres** : renvoyés jusqu'à l'accusé, 4 s au plus et jamais après l'échéance du hub ; publiés seulement après lui. Un refus de l'appareil est définitif, un silence laisse le hub renvoyer un ordre de marche. Pas de relevé pendant 0,7 s après un ordre : l'appareil fond.
+- **Pièges** : l'erreur `-32602` à un `setPilot` vient sans doute d'une appli WiZ qui n'autorise que les commandes locales vérifiées : le message d'erreur dit quoi vérifier. **Hors ligne après 3 relevés manqués**, puis nouvel essai tous les 6 relevés. WiZ ne donne pas localement le nom choisi dans son appli : `native_name` = « WiZ <4 derniers chiffres de la MAC> ».
+- **Pas encore** : scènes et effets de WiZ, ventilateurs, puissance des prises, changements poussés (`syncPilot`) : un changement fait ailleurs se voit au relevé suivant.
+- **Tests** : captures réelles anonymisées (`integrations/wiz/fixtures/`) ; et le pilote entier à travers le hub face à de faux appareils sur `127.0.0.1` : ordres, accusé perdu, refus, changement fait ailleurs, muet puis revenu, déménagement, fausses réponses, plafond.
+
 ## `igd` : box internet (`crates/moli-igd`)
 
 - **Couvre** : toute passerelle UPnP IGD (Livebox, Freebox…) : connexion, IP publique, durée, débit de ligne. **Lecture seule.**
@@ -2675,6 +2699,7 @@ ni pièce native). Il ne déplace jamais rien. Sans argument : plan à blanc ; `
 | `govee` | `moli-govee` | UDP 4001/4002/4003 (API locale Govee), multidiffusion | oui : marche, luminosité, couleur, température | pas encore (aucune lumière Govee disponible) |
 | `valetudo` | `moli-valetudo` | MQTT local (Valetudo, convention Homie) | oui : démarrer, pause, arrêt, retour à la base, sonner, aspiration | Xiaomi Mi Robot Vacuum 1re génération (Valetudo 2025.10.1) : lecture et tous les ordres |
 | `wled` | `moli-wled` | API JSON de WLED, HTTP 80 | oui : marche, luminosité, couleur, effet | WLED 16.0.1 sur ESP8266 : lecture et ordres |
+| `wiz` | `moli-wiz` | JSON local, UDP 38899, diffusion | oui : marche, luminosité, température, couleur (selon le module) | ampoules couleur ESP24_SHRGBC_01 (lecture et ordres) et ESP25_SHRGB_01 (lecture seulement) |
 | `shelly` | `moli-shelly` | WebSocket local 80 (JSON-RPC Gen2), notifications poussées, digest SHA-256 | oui : sorties (`on`) | Pro 4PM, Pro 3EM (une phase câblée) : lecture identique à HA au Wh près ; ordre sur une sortie : pas encore |
 | `igd` | `moli-igd` | UPnP IGD (SSDP + SOAP) | non | Livebox |
 | `freebox` | `moli-freebox` | API Freebox OS : HTTP 80 (`api_version`) puis HTTPS 443, autorités de Free | non | Freebox Server v7 (Delta) |
