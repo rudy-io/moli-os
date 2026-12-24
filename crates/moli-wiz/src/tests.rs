@@ -353,12 +353,22 @@ fn drive(hosts: &[SocketAddrV4], search: Duration, max: usize) -> Driven {
 }
 
 fn drive_with(options: HubOptions, hosts: &[SocketAddrV4], search: Duration, max: usize) -> Driven {
+    drive_polling(options, hosts, search, max, Duration::from_millis(200))
+}
+
+fn drive_polling(
+    options: HubOptions,
+    hosts: &[SocketAddrV4],
+    search: Duration,
+    max: usize,
+    poll: Duration,
+) -> Driven {
     let hub = Hub::new(options).unwrap();
     let cancel = CancellationToken::new();
     let wiz = Wiz {
         hosts: hosts.to_vec(),
         broadcast: None,
-        poll: Duration::from_millis(200),
+        poll,
         search_missing: search,
         search_again: search,
         max,
@@ -716,6 +726,22 @@ async fn a_silent_lamp_goes_offline_refuses_orders_and_comes_back() {
     lamp.change(|f| f.silent = false);
     driven.met(FIRST).await;
     assert!(lamp.orders().is_empty());
+}
+
+#[tokio::test]
+async fn a_search_that_hears_an_offline_lamp_brings_it_back() {
+    let lamp = Running::start(Fake::new(ONE)).await;
+    let poll = Duration::from_millis(1500);
+    let driven = drive_polling(HubOptions::default(), &[lamp.at], OFTEN, 100, poll);
+    driven.met(FIRST).await;
+    lamp.change(|f| f.silent = true);
+    driven
+        .until("offline", |d| d.online(FIRST) == Some(false))
+        .await;
+    lamp.change(|f| f.silent = false);
+    // Its next turn among the polls is at least 3 polls (4.5 s) away.
+    let back = tokio::time::timeout(Duration::from_millis(3800), driven.met(FIRST)).await;
+    assert!(back.is_ok(), "only a poll would bring it back");
 }
 
 #[tokio::test]
