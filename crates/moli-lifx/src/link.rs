@@ -119,8 +119,8 @@ impl Link {
     }
 
     /// Who answers `GetService` at `hosts`, and to a broadcast to `broadcast`
-    /// if given: every (serial, address) heard. Without a broadcast, only
-    /// the answers from `hosts` count.
+    /// if given: every (serial, address) heard, of those a search may learn
+    /// (see `believable`).
     pub async fn search(
         &mut self,
         hosts: &[SocketAddrV4],
@@ -153,7 +153,7 @@ impl Link {
                 if m.source != self.source
                     || m.sequence != sequence
                     || m.kind != proto::STATE_SERVICE
-                    || (broadcast.is_none() && !hosts.contains(&from))
+                    || !believable(from, hosts, broadcast.is_some())
                 {
                     continue;
                 }
@@ -167,5 +167,37 @@ impl Link {
             }
         }
         found
+    }
+}
+
+/// Whether a search may learn a device at `from`: any address of `hosts`,
+/// which a person wrote, else, with a broadcast, one of the home network
+/// only. The source of a datagram is easy to forge, and a silent lamp must
+/// not be followed out of the house.
+fn believable(from: SocketAddrV4, hosts: &[SocketAddrV4], broadcast: bool) -> bool {
+    let ip = from.ip();
+    hosts.contains(&from) || (broadcast && (ip.is_private() || ip.is_link_local()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_learns_only_addresses_of_the_home() {
+        let at = |ip: [u8; 4]| SocketAddrV4::new(Ipv4Addr::from(ip), proto::PORT);
+        let public = at([203, 0, 113, 7]);
+        for home in [
+            [192, 168, 77, 10],
+            [10, 0, 0, 4],
+            [172, 16, 3, 2],
+            [169, 254, 1, 1],
+        ] {
+            assert!(believable(at(home), &[], true), "{home:?}");
+            assert!(!believable(at(home), &[], false), "{home:?}");
+        }
+        assert!(!believable(public, &[], true));
+        // A person wrote it: theirs to decide.
+        assert!(believable(public, &[public], false));
     }
 }

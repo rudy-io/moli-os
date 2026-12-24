@@ -171,6 +171,10 @@ impl Bulbs {
             if let Some(bulb) = self.by_id.values().find(|b| b.mac == mac) {
                 if !addresses.contains(&bulb.at) {
                     self.queue(Job::Move(bulb.id.clone(), pick(wiz, &addresses)));
+                } else if !bulb.online {
+                    // Switched on again at the wall: orders are refused
+                    // until a reading says it is back.
+                    self.queue(Job::Read(bulb.id.clone()));
                 }
                 continue;
             }
