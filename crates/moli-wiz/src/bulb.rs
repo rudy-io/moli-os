@@ -291,19 +291,25 @@ impl Bulb {
             out.push(("brightness", Value::Int(i64::from(percent))));
         }
         if self.caps.kelvin.is_some() {
-            // Null while it shows a colour, as the other lights do.
+            // Null while it shows a colour, as the other lights do, or a
+            // scene that says neither white nor colour (Ocean, Party…).
             match (reading.kelvin, reading.color) {
                 (Some(kelvin), _) => {
                     out.push(("color_temp", Value::Int(i64::from(kelvin))));
                 }
                 (None, Some(_)) => out.push(("color_temp", Value::Null)),
+                (None, None) if reading.scene => out.push(("color_temp", Value::Null)),
                 (None, None) => {}
             }
         }
-        if self.caps.color
-            && let Some(color) = reading.color
-        {
-            out.push(("color", Value::from(color.hex().as_str())));
+        if self.caps.color {
+            match reading.color {
+                Some(color) => out.push(("color", Value::from(color.hex().as_str()))),
+                None if reading.scene && reading.kelvin.is_none() => {
+                    out.push(("color", Value::Null));
+                }
+                None => {}
+            }
         }
         if let Some(dbm) = reading.rssi
             && Instant::now() >= self.signal_at

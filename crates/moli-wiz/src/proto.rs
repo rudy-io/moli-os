@@ -102,6 +102,8 @@ pub struct Pilot {
     pub kelvin: Option<u16>,
     /// When it shows a colour.
     pub color: Option<Rgb>,
+    /// When it plays one of WiZ's own scenes.
+    pub scene: bool,
     /// Wi-Fi signal, dBm.
     pub rssi: Option<i64>,
 }
@@ -122,6 +124,7 @@ impl Pilot {
                 (Some(r), Some(g), Some(b)) => Rgb::full(r, g, b),
                 _ => None,
             },
+            scene: number("sceneId").is_some_and(|id| id > 0),
             rssi: result
                 .get("rssi")
                 .and_then(Value::as_i64)
@@ -345,6 +348,7 @@ mod tests {
                 dimming: Some(100),
                 kelvin: Some(4000),
                 color: None,
+                scene: false,
                 rssi: Some(-49),
             }
         );
