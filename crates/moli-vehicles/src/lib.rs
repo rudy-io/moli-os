@@ -815,7 +815,7 @@ impl State<'_> {
             .map_or((None, None), |(m, c)| (Some(m), Some(c)));
         let mil = pid_mil.unwrap_or(false) || !book.dtc.is_empty();
         ctx.set_state(&dev, "mil", Value::Bool(mil));
-        let count = pid_count.map_or_else(|| book.dtc.len(), |c| c as usize);
+        let count = pid_count.map_or(book.dtc.len(), |c| c as usize);
         ctx.set_state(
             &dev,
             "dtc_count",

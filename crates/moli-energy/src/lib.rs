@@ -822,7 +822,7 @@ fn price_rows(
             profile.1 += r.kwh * price;
         }
     }
-    let ratio = |(kwh, cost): (f64, f64)| (kwh > 0.0).then(|| cost / kwh);
+    let ratio = |(kwh, cost): (f64, f64)| (kwh > 0.0).then_some(cost / kwh);
     let priced: Vec<HourRow> = valid
         .iter()
         .map(|(m, r)| {
