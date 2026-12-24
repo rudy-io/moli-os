@@ -532,6 +532,46 @@ async fn a_change_made_elsewhere_is_seen() {
     assert_eq!(driven.value(FIRST, "brightness"), Some(Value::Int(30)));
 }
 
+/// Answers of a real lamp (ESP24_SHRGBC_01, firmware 1.39.4), which leaves
+/// `mac` and `rssi` out while a scene plays.
+#[tokio::test]
+async fn a_scene_does_not_keep_the_last_white_or_colour() {
+    let (lamp, driven) = one(Fake::new(ONE)).await;
+    driven.met(FIRST).await;
+    lamp.change(|f| f.set(&json!({ "r": 0, "g": 0, "b": 255 })));
+    driven
+        .until("blue", |d| {
+            d.value(FIRST, "color") == Some(Value::from("#0000ff"))
+        })
+        .await;
+    // Ocean: neither a white nor a colour.
+    lamp.change(|f| {
+        f.pilot = json!({ "state": true, "sceneId": 1, "speed": 100, "dimming": 100 });
+    });
+    driven
+        .until("no colour", |d| {
+            d.value(FIRST, "color") == Some(Value::Null)
+        })
+        .await;
+    assert_eq!(driven.value(FIRST, "color_temp"), Some(Value::Null));
+    // Warm White: a scene that says its white.
+    lamp.change(|f| {
+        f.pilot = json!({ "state": true, "sceneId": 11, "temp": 2700, "dimming": 100 });
+    });
+    driven
+        .until("warm white", |d| {
+            d.value(FIRST, "color_temp") == Some(Value::Int(2700))
+        })
+        .await;
+    // Cozy, after it: the 2700 K do not stay.
+    lamp.change(|f| f.pilot = json!({ "state": true, "sceneId": 6, "dimming": 100 }));
+    driven
+        .until("no white", |d| {
+            d.value(FIRST, "color_temp") == Some(Value::Null)
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn a_lost_acknowledgement_is_asked_again() {
     let (lamp, driven) = one(Fake::new(ONE)).await;
