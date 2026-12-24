@@ -423,7 +423,7 @@ fn round(v: f64, digits: i32) -> f64 {
 /// file's bytes are not its time).
 #[must_use]
 pub fn remaining(duration: f64, progress: f64, estimated: Option<f64>) -> Option<f64> {
-    let by_file = (progress >= 0.02).then(|| duration / progress - duration);
+    let by_file = (progress >= 0.02).then_some(duration / progress - duration);
     let by_slicer = estimated.map(|e| (e - duration).max(0.0));
     let seconds = match (by_file, by_slicer) {
         (Some(f), Some(s)) => f64::midpoint(f, s),
