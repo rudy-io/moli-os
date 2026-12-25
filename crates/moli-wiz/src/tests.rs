@@ -363,16 +363,24 @@ fn drive_polling(
     max: usize,
     poll: Duration,
 ) -> Driven {
-    let hub = Hub::new(options).unwrap();
-    let cancel = CancellationToken::new();
-    let wiz = Wiz {
+    drive_wiz(options, wiz(hosts, search, max, poll))
+}
+
+fn wiz(hosts: &[SocketAddrV4], search: Duration, max: usize, poll: Duration) -> Wiz {
+    Wiz {
         hosts: hosts.to_vec(),
         broadcast: None,
         poll,
         search_missing: search,
         search_again: search,
+        search_soon: search,
         max,
-    };
+    }
+}
+
+fn drive_wiz(options: HubOptions, wiz: Wiz) -> Driven {
+    let hub = Hub::new(options).unwrap();
+    let cancel = CancellationToken::new();
     spawn_driver(&hub, InstanceId::from("wiz"), Arc::new(wiz), cancel.clone());
     Driven { hub, cancel }
 }
@@ -782,6 +790,27 @@ async fn a_search_that_hears_an_offline_lamp_brings_it_back() {
     // Its next turn among the polls is at least 3 polls (4.5 s) away.
     let back = tokio::time::timeout(Duration::from_millis(3800), driven.met(FIRST)).await;
     assert!(back.is_ok(), "only a poll would bring it back");
+}
+
+#[tokio::test]
+async fn a_lamp_the_first_search_missed_is_met_soon_after() {
+    let heard = Running::start(Fake::new(ONE)).await;
+    let mut deaf = Fake::new(TWO);
+    deaf.silent = true;
+    let missed = Running::start(deaf).await;
+    let mut wiz = wiz(
+        &[heard.at, missed.at],
+        RARELY,
+        100,
+        Duration::from_millis(200),
+    );
+    wiz.search_soon = Duration::from_millis(100);
+    let driven = drive_wiz(HubOptions::default(), wiz);
+    driven.met(FIRST).await;
+    assert_eq!(driven.online(SECOND), None);
+    missed.change(|f| f.silent = false);
+    // The usual search is a minute away.
+    driven.met(SECOND).await;
 }
 
 #[tokio::test]
