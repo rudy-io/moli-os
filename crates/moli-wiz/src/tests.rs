@@ -363,16 +363,24 @@ fn drive_polling(
     max: usize,
     poll: Duration,
 ) -> Driven {
-    let hub = Hub::new(options).unwrap();
-    let cancel = CancellationToken::new();
-    let wiz = Wiz {
+    drive_wiz(options, wiz(hosts, search, max, poll))
+}
+
+fn wiz(hosts: &[SocketAddrV4], search: Duration, max: usize, poll: Duration) -> Wiz {
+    Wiz {
         hosts: hosts.to_vec(),
         broadcast: None,
         poll,
         search_missing: search,
         search_again: search,
+        search_soon: search,
         max,
-    };
+    }
+}
+
+fn drive_wiz(options: HubOptions, wiz: Wiz) -> Driven {
+    let hub = Hub::new(options).unwrap();
+    let cancel = CancellationToken::new();
     spawn_driver(&hub, InstanceId::from("wiz"), Arc::new(wiz), cancel.clone());
     Driven { hub, cancel }
 }
@@ -530,6 +538,46 @@ async fn a_change_made_elsewhere_is_seen() {
         .await;
     assert_eq!(driven.value(FIRST, "color_temp"), Some(Value::Null));
     assert_eq!(driven.value(FIRST, "brightness"), Some(Value::Int(30)));
+}
+
+/// Answers of a real lamp (ESP24_SHRGBC_01, firmware 1.39.4), which leaves
+/// `mac` and `rssi` out while a scene plays.
+#[tokio::test]
+async fn a_scene_does_not_keep_the_last_white_or_colour() {
+    let (lamp, driven) = one(Fake::new(ONE)).await;
+    driven.met(FIRST).await;
+    lamp.change(|f| f.set(&json!({ "r": 0, "g": 0, "b": 255 })));
+    driven
+        .until("blue", |d| {
+            d.value(FIRST, "color") == Some(Value::from("#0000ff"))
+        })
+        .await;
+    // Ocean: neither a white nor a colour.
+    lamp.change(|f| {
+        f.pilot = json!({ "state": true, "sceneId": 1, "speed": 100, "dimming": 100 });
+    });
+    driven
+        .until("no colour", |d| {
+            d.value(FIRST, "color") == Some(Value::Null)
+        })
+        .await;
+    assert_eq!(driven.value(FIRST, "color_temp"), Some(Value::Null));
+    // Warm White: a scene that says its white.
+    lamp.change(|f| {
+        f.pilot = json!({ "state": true, "sceneId": 11, "temp": 2700, "dimming": 100 });
+    });
+    driven
+        .until("warm white", |d| {
+            d.value(FIRST, "color_temp") == Some(Value::Int(2700))
+        })
+        .await;
+    // Cozy, after it: the 2700 K do not stay.
+    lamp.change(|f| f.pilot = json!({ "state": true, "sceneId": 6, "dimming": 100 }));
+    driven
+        .until("no white", |d| {
+            d.value(FIRST, "color_temp") == Some(Value::Null)
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -742,6 +790,27 @@ async fn a_search_that_hears_an_offline_lamp_brings_it_back() {
     // Its next turn among the polls is at least 3 polls (4.5 s) away.
     let back = tokio::time::timeout(Duration::from_millis(3800), driven.met(FIRST)).await;
     assert!(back.is_ok(), "only a poll would bring it back");
+}
+
+#[tokio::test]
+async fn a_lamp_the_first_search_missed_is_met_soon_after() {
+    let heard = Running::start(Fake::new(ONE)).await;
+    let mut deaf = Fake::new(TWO);
+    deaf.silent = true;
+    let missed = Running::start(deaf).await;
+    let mut wiz = wiz(
+        &[heard.at, missed.at],
+        RARELY,
+        100,
+        Duration::from_millis(200),
+    );
+    wiz.search_soon = Duration::from_millis(100);
+    let driven = drive_wiz(HubOptions::default(), wiz);
+    driven.met(FIRST).await;
+    assert_eq!(driven.online(SECOND), None);
+    missed.change(|f| f.silent = false);
+    // The usual search is a minute away.
+    driven.met(SECOND).await;
 }
 
 #[tokio::test]

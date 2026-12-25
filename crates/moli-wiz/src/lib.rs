@@ -43,6 +43,10 @@ const OFFLINE_EVERY: u32 = 6;
 const SEARCH_MISSING: Duration = Duration::from_secs(60);
 /// …and otherwise, for new devices and new addresses.
 const SEARCH_AGAIN: Duration = Duration::from_secs(300);
+/// After a start, the second search comes this soon, and each of the next
+/// ones after twice as long, up to the times above: a lamp in good health
+/// can miss every other broadcast on Wi-Fi.
+const SEARCH_SOON: Duration = Duration::from_secs(3);
 /// Devices one instance runs at most.
 const MAX_DEVICES: usize = 100;
 /// New devices waiting to be met at most (the others at a next search).
@@ -80,6 +84,7 @@ pub struct Wiz {
     poll: Duration,
     search_missing: Duration,
     search_again: Duration,
+    search_soon: Duration,
     max: usize,
 }
 
@@ -114,6 +119,7 @@ impl Wiz {
             poll: Duration::from_secs(poll_secs),
             search_missing: SEARCH_MISSING,
             search_again: SEARCH_AGAIN,
+            search_soon: SEARCH_SOON,
             max: MAX_DEVICES,
         })
     }
@@ -420,13 +426,16 @@ async fn run(wiz: &Wiz, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     bulbs.search(wiz, &mut link).await;
     let mut tick = tokio::time::interval(wiz.poll);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let after = |bulbs: &Bulbs| {
-        Instant::now()
-            + if bulbs.missing(wiz, &known) {
-                wiz.search_missing
-            } else {
-                wiz.search_again
-            }
+    let mut soon = wiz.search_soon;
+    let mut after = |bulbs: &Bulbs| {
+        let usual = if bulbs.missing(wiz, &known) {
+            wiz.search_missing
+        } else {
+            wiz.search_again
+        };
+        let wait = usual.min(soon);
+        soon = soon.saturating_mul(2);
+        Instant::now() + wait
     };
     let mut next_search = after(&bulbs);
     let mut announced = false;
