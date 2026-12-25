@@ -23,6 +23,7 @@ pub mod media;
 pub mod pairing;
 mod private_state;
 mod private_state_handle;
+mod search;
 mod secrets;
 mod state_cache;
 mod stats;
@@ -39,6 +40,7 @@ pub use hub::{
     Opener, Snapshot, opener,
 };
 pub use private_state_handle::PrivateState;
+pub use search::{SEARCH_SOON, search_wait};
 pub use secrets::{
     DurableLease, DurableSecrets, MasterKey, forget_secret, get_secret, insert_secret_if_absent,
     secret_names, set_secret,

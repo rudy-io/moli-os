@@ -16,7 +16,8 @@ Pilote natif `crates/moli-govee`. Une instance = toutes les lumières Govee qu'e
   lumière ne répond pas et ce pilote ne peut rien pour elle.
 - **Trouver les lumières** : `scan` en multidiffusion (sauf `discovery = false`) et aux adresses
   de `hosts`. Nouvelle recherche chaque minute tant qu'une lumière manque (aucune connue, connue
-  avant, hors ligne, adresse de `hosts` muette), sinon toutes les 5 min.
+  avant, hors ligne, adresse de `hosts` muette), sinon toutes les 5 min ; après un démarrage,
+  d'abord au bout de 3 s, puis du double à chaque fois.
 - **Le port 4002** : les lumières ne répondent qu'à ce port. Une seule instance `govee` par
   machine, et aucun autre programme qui l'écoute sur la même machine (Home Assistant avec son
   intégration Govee locale, par exemple). En conteneur : réseau de l'hôte.

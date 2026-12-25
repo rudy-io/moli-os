@@ -6,7 +6,8 @@ Pilote natif `crates/moli-lifx`. Une instance = toutes les ampoules LIFX qu'elle
   documentation publique de LIFX ; les trames sont vérifiées par les tests de `src/proto.rs`.
 - **Trouver les ampoules** : `GetService` envoyé aux adresses de `hosts` et, sauf
   `discovery = false`, en diffusion sur le réseau local. Nouvelle recherche chaque minute tant
-  qu'une ampoule manque (connue avant, ou adresse de `hosts` muette), sinon toutes les 5 min.
+  qu'une ampoule manque (connue avant, ou adresse de `hosts` muette), sinon toutes les 5 min ;
+  après un démarrage, d'abord au bout de 3 s, puis du double à chaque fois.
 - **Sécurité** : le protocole LAN de LIFX n'a aucune authentification : tout appareil du réseau
   local peut piloter les ampoules, comme le fait Moli, et le pilote n'y peut rien. Ce qu'il fait :
   ne croire une réponse que venue de l'adresse et du port interrogés (identifiant et séquence
