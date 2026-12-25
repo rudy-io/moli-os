@@ -279,12 +279,24 @@ fn split(path: &str) -> Option<(u32, u32, u32)> {
     Some((it.next()?.ok()?, it.next()?.ok()?, it.next()?.ok()?))
 }
 
+/// A value, or `Value::Null` for a null (an attribute the device has unset or
+/// cannot measure: the old reading must not stay), as `moli-matter` does.
+fn read(row: &Row, raw: &Json) -> Option<Value> {
+    if raw.is_null() {
+        return Some(Value::Null);
+    }
+    (row.read)(raw)
+}
+
 /// One attribute update → (endpoint, point key, value). `None` for what Moli
 /// does not model. The colour is not here: see [`Color`].
 pub fn decode(layout: &Layout, path: &str, raw: &Json) -> Option<(u32, String, Value)> {
     let (endpoint, cluster, attribute) = split(path)?;
     let row = layout.row(endpoint, cluster, attribute)?;
-    Some((endpoint, row.key.to_owned(), (row.read)(raw)?))
+    if row.key == "color_temp" {
+        return None; // published with the colour, see `Color`
+    }
+    Some((endpoint, row.key.to_owned(), read(row, raw)?))
 }
 
 /// The colour of a light as Matter keeps it: a mode (0 hue/saturation, 1 xy,
@@ -451,7 +463,7 @@ impl Node<'_> {
             if row.key == "color_temp" {
                 continue; // published with the colour, see `Color`
             }
-            if let Some(value) = (row.read)(raw) {
+            if let Some(value) = read(row, raw) {
                 states.push((row.key.to_owned(), value));
             }
         }
@@ -724,7 +736,11 @@ mod tests {
             decode(&Layout::default(), "1/1030/0", &json!(1)),
             some("occupancy", Value::Bool(true))
         );
-        assert_eq!(decode(&Layout::default(), "1/768/7", &Json::Null), None);
+        assert_eq!(
+            decode(&Layout::default(), "1/768/7", &Json::Null),
+            None,
+            "colour has its own path"
+        );
         assert_eq!(
             decode(&Layout::default(), "1/768/3", &json!(1)),
             None,
@@ -989,5 +1005,26 @@ mod tests {
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn a_null_empties_the_point() {
+        assert_eq!(
+            decode(&Layout::default(), "1/1026/0", &Json::Null),
+            Some((1, "temperature".to_owned(), Value::Null))
+        );
+        assert_eq!(
+            decode(&Layout::default(), "1/1030/0", &Json::Null),
+            Some((1, "occupancy".to_owned(), Value::Null))
+        );
+        // Not null but not a number: still nothing to publish.
+        assert_eq!(decode(&Layout::default(), "1/1026/0", &json!("x")), None);
+        let node = json!({"node_id": 3, "available": true, "attributes": {"1/1026/0": null}});
+        let devices = super::node(&instance(), &node, false, CT);
+        assert_eq!(
+            devices[0].1,
+            [("temperature".to_owned(), Value::Null)],
+            "at load too"
+        );
     }
 }
