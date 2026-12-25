@@ -31,6 +31,11 @@ pub struct WebSocket {
     stream: Box<dyn Io>,
     /// Bytes read but not yet consumed (a frame split across reads).
     buf: Vec<u8>,
+    /// A text message received in several frames, kept until its last frame:
+    /// a `recv_text` dropped half way (a `select!`, a timeout) loses nothing.
+    partial: Vec<u8>,
+    /// Largest message or frame accepted, in bytes.
+    max_message: usize,
 }
 
 impl std::fmt::Debug for WebSocket {
@@ -146,7 +151,20 @@ impl WebSocket {
             "bad websocket accept key"
         );
         buf.drain(..end);
-        Ok(Self { stream, buf })
+        Ok(Self {
+            stream,
+            buf,
+            partial: Vec::new(),
+            max_message: MAX_MESSAGE,
+        })
+    }
+
+    /// Accepts messages up to `bytes` (default 1 MiB): for a peer whose first
+    /// answer is a whole inventory.
+    #[must_use]
+    pub fn with_max_message(mut self, bytes: usize) -> Self {
+        self.max_message = bytes;
+        self
     }
 
     pub async fn send_text(&mut self, text: &str) -> anyhow::Result<()> {
@@ -158,7 +176,8 @@ impl WebSocket {
         self.send(0x9, b"moli").await
     }
 
-    /// The next text message (pings answered on the way).
+    /// The next text message (pings answered on the way). Safe to drop and
+    /// call again: what was read of a fragmented message is kept.
     pub async fn recv_text(&mut self, limit: Duration) -> anyhow::Result<String> {
         tokio::time::timeout(limit, self.recv_inner())
             .await
@@ -166,17 +185,17 @@ impl WebSocket {
     }
 
     async fn recv_inner(&mut self) -> anyhow::Result<String> {
-        let mut message = Vec::new();
         loop {
             let (fin, opcode, payload) = self.frame().await?;
             match opcode {
                 0x0 | 0x1 => {
                     ensure!(
-                        message.len() + payload.len() <= MAX_MESSAGE,
+                        self.partial.len() + payload.len() <= self.max_message,
                         "message too large"
                     );
-                    message.extend_from_slice(&payload);
+                    self.partial.extend_from_slice(&payload);
                     if fin {
+                        let message = std::mem::take(&mut self.partial);
                         return String::from_utf8(message).context("message is not UTF-8");
                     }
                 }
@@ -243,7 +262,7 @@ impl WebSocket {
             }
             n => (2, usize::from(n)),
         };
-        ensure!(len <= MAX_MESSAGE, "frame too large");
+        ensure!(len <= self.max_message, "frame too large");
         let mut mask = None;
         if masked {
             self.fill(at + 4).await?;
@@ -316,5 +335,76 @@ mod tests {
             .as_ref(),
         );
         assert_eq!(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    }
+
+    /// A websocket over an in-memory pipe, the peer's end returned.
+    fn pipe() -> (WebSocket, tokio::io::DuplexStream) {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let socket = WebSocket {
+            stream: Box::new(client),
+            buf: Vec::new(),
+            partial: Vec::new(),
+            max_message: MAX_MESSAGE,
+        };
+        (socket, server)
+    }
+
+    /// An unmasked server frame.
+    fn frame(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = vec![u8::from(fin) << 7 | opcode];
+        match payload.len() {
+            n @ 0..=125 => out.push(u8::try_from(n).unwrap()),
+            n => {
+                out.push(126);
+                out.extend_from_slice(&u16::try_from(n).unwrap().to_be_bytes());
+            }
+        }
+        out.extend_from_slice(payload);
+        out
+    }
+
+    #[tokio::test]
+    async fn a_dropped_receive_keeps_a_fragmented_message() {
+        let (mut socket, mut peer) = pipe();
+        peer.write_all(&frame(false, 0x1, b"hel")).await.unwrap();
+        // The first call gives up (as a `select!` branch or a timeout does)
+        // after the first fragment only.
+        assert!(socket.recv_text(Duration::from_millis(50)).await.is_err());
+        peer.write_all(&frame(true, 0x0, b"lo")).await.unwrap();
+        let text = socket.recv_text(Duration::from_secs(1)).await.unwrap();
+        assert_eq!(text, "hello");
+    }
+
+    #[tokio::test]
+    async fn the_message_limit_can_be_raised() {
+        let big = vec![b'a'; 2 * 1024 * 1024];
+        let (mut socket, mut peer) = pipe();
+        // Default: refused (a 126-length frame cannot even carry it, so cut
+        // it in fragments under the frame limit).
+        let writer = tokio::spawn(async move {
+            for (i, chunk) in big.chunks(60_000).enumerate() {
+                let last = (i + 1) * 60_000 >= 2 * 1024 * 1024;
+                let opcode = u8::from(i == 0);
+                if peer.write_all(&frame(last, opcode, chunk)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        assert!(socket.recv_text(Duration::from_secs(5)).await.is_err());
+        writer.abort();
+
+        let big = vec![b'a'; 2 * 1024 * 1024];
+        let (socket, mut peer) = pipe();
+        let mut socket = socket.with_max_message(4 * 1024 * 1024);
+        let writer = tokio::spawn(async move {
+            for (i, chunk) in big.chunks(60_000).enumerate() {
+                let last = (i + 1) * 60_000 >= 2 * 1024 * 1024;
+                let opcode = u8::from(i == 0);
+                peer.write_all(&frame(last, opcode, chunk)).await.unwrap();
+            }
+        });
+        let text = socket.recv_text(Duration::from_secs(5)).await.unwrap();
+        assert_eq!(text.len(), 2 * 1024 * 1024);
+        writer.await.unwrap();
     }
 }

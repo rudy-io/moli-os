@@ -1602,6 +1602,7 @@ fn start_history(
 /// missing here is unknown, whatever `build_driver`'s match says.
 const KINDS: &[&str] = &[
     "z2m",
+    "matter-server",
     "zigbee",
     "zwave",
     "rfxcom2mqtt",
@@ -1878,6 +1879,13 @@ fn build_driver(
         "z2m" => Arc::new(moli_z2m::Z2m::new(
             config.options.clone().try_into().with_context(context)?,
         )),
+        #[cfg(feature = "matter-server")]
+        "matter-server" => {
+            let options: moli_matter_server::Config =
+                config.options.clone().try_into().with_context(context)?;
+            options.check().with_context(context)?;
+            Arc::new(moli_matter_server::MatterServer::new(options))
+        }
         "zigbee" => Arc::new(moli_zigbee::Zigbee::new(
             config.options.clone().try_into().with_context(context)?,
             data_dir,

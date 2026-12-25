@@ -646,6 +646,42 @@ base_topic = "zigbee2mqtt"  # défaut
 - **Pièges** : Z2M ne rejoue pas les états aux nouveaux abonnés. Les appareils sur secteur (routeurs) sont donc interrogés une fois par exécution via `/get`, un toutes les 500 ms pour ne pas saturer le réseau ; les appareils endormis restent couverts par le cache d'état du hub. Taille de paquet portée à 4 Mio (`bridge/devices` grossit avec le réseau). Les propres `/set` et `/get` de Moli reviennent par `#` : ignorés. Une commande reçue avant que le broker ait accepté la connexion (`ConnAck`) est **refusée** (`broker injoignable`) au lieu d'être acquittée puis perdue ; toute erreur de connexion termine l'exécution (le superviseur vide la file et reconnecte).
 - **Tests** : `src/catalog.rs` sur des fixtures réelles `integrations/z2m/fixtures/bridge_devices.json` (12 appareils) et `state.json` : typage, décodage, encodage des commandes, composites, lectures à la demande ; `src/groups.rs` sur `bridge_devices_lights.json` et `bridge_groups.json` (adresses inventées) : groupe utilisable, groupe vide, membre inconnu, nom avec `/`, `+` ou `#`, encodage et état, blancs communs à tous les membres ; `src/lib.rs` : un groupe devient un appareil que `bridge/groups` arrive avant ou après `bridge/devices`, et un ordre au groupe part membre par membre tant qu'un membre joue la flamme.
 
+## `matter-server` : Matter, client d'un Matter server (`moli-matter-server`)
+
+Pilote `matter-server` (le Matter natif de l'amont est `matter`, un autre pilote) : client d'un **Matter server** (python-matter-server ou matter.js) : le serveur garde la fabric et
+les sessions avec les appareils, Moli l'écoute par son WebSocket (`start_listening`, puis
+`attribute_updated`, `node_updated`, `node_removed`). Aucune session Matter propre : une lampe qui a
+déjà un contrôleur ne reçoit aucune charge de plus. Les commandes passent par `device_command` du serveur (`On`/`Off`, `MoveToLevelWithOnOff`, `MoveToColorTemperature`, `MoveToColor`).
+
+```toml
+[[driver]]
+id = "matter-server"
+kind = "matter-server"
+
+[driver.options]
+host = "127.0.0.1"   # défaut ; le serveur écoute sur le port 5580 (défaut)
+# port = 5580
+# writable = [2, 4]            # numéros de nœuds commandables ; absent = tous, [] = aucun
+# color_temp_k = [2700, 6500]   # kelvin, plus chaud puis plus froid : plage réelle des lampes sans profil
+#
+# Un profil par modèle (`ProductName` Matter) : ce que la lampe fait vraiment, d'après le fabricant.
+# [driver.options.models.H61E6]
+# color_temp_k = [2000, 9000]
+```
+
+- **Points** : une table cluster/attribut (`src/map.rs`) : état (6/0), luminosité (8/0),
+  température de couleur (768/7), couleur (768/3 et 768/4 réunis en `#rrggbb`), température, humidité,
+  éclairement, présence, contact et fuite d'eau. Le cluster 69 (`BooleanState`) est un contact ou une fuite d'eau
+  selon le type d'appareil de l'endpoint (`Descriptor` 29/0 : 0x0015 contact, 0x0043 fuite d'eau) ; tout autre type est ignoré. Mêmes conventions que Hue : **luminosité en pourcentage** (le niveau
+  Matter 0-254 est converti, comme l'API officielle de Govee 1-100), couleur en `#rrggbb`, température de
+  couleur en mireds. **Un appareil Moli par endpoint** : `<nœud>` pour l'endpoint 1, `<nœud>-<endpoint>` pour les autres (clés sans préfixe) ; `writable` reste par nœud. **Migration** : les points `e<n>_…` d'un nœud multi-endpoints passent sur l'appareil `<nœud>-<n>`.
+- **Ponts** : un endpoint derrière un pont (cluster 57, `BridgedDeviceBasicInformation`) est **ignoré** : ses points ne se mêlent pas à ceux du nœud-pont. Les appareils pontés ne sont pas encore des appareils Moli (limite connue).
+- **Connexion** : le WebSocket du Matter server n'a ni mot de passe ni TLS : le garder sur la même machine ou derrière un tunnel (`host = "127.0.0.1"` par défaut). Un `server_info` est envoyé toutes les 30 s de silence ; sans aucun message pendant 95 s, le pilote se reconnecte. Le premier message (`start_listening`, tous les nœuds) peut atteindre 16 Mio.
+- **Identité** : numéro de nœud. Nom : `NodeLabel`, sinon produit + numéro. Pas de pièce dans Matter :
+  étiquettes de Moli.
+- **Température de couleur** : bornée à la plage du modèle (`models`, sinon `color_temp_k`), pour le point et la commande : des lampes Wi-Fi annoncent 15-6535 K alors que la plage réelle est 2700-6500 K, et hors plage elles s'éteignent presque.
+- **Tests** : `src/map.rs` sur `integrations/matter-server/fixtures/nodes.json` (9 lampes réelles) : points, valeurs, accès selon `writable`, encodage des commandes.
+
 ## `zwave` : Z-Wave via zwave-js-ui (`crates/moli-zwave`)
 
 - **Couvre** : tous les nœuds Z-Wave décrits par le gateway zwave-js-ui (lumières, prises,

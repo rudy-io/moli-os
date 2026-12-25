@@ -15,6 +15,7 @@ moli-ecojoko = { workspace = true, optional = true }
 moli-voltalis = { workspace = true, optional = true }
 moli-zendure = { workspace = true, optional = true }
 moli-z2m = { workspace = true, optional = true }
+moli-matter-server = { workspace = true, optional = true }
 moli-zigbee.workspace = true
 moli-zwave = { workspace = true, optional = true }
 moli-rfxcom2mqtt = { workspace = true, optional = true }
@@ -132,6 +133,7 @@ toutes-les-briques = [
     "lifx",
     "linky-tic",
     "matter",
+    "matter-server",
     "melcloud",
     "moonraker",
     "navimow",
@@ -185,6 +187,7 @@ kasa = ["dep:moli-kasa"]
 lifx = ["dep:moli-lifx"]
 linky-tic = ["dep:moli-linky-tic"]
 matter = ["dep:moli-matter"]
+matter-server = ["dep:moli-matter-server"]
 melcloud = ["dep:moli-melcloud"]
 moonraker = ["dep:moli-moonraker"]
 navimow = ["dep:moli-navimow"]

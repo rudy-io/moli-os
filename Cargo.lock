@@ -2292,6 +2292,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moli-matter-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "moli-core",
+ "moli-i18n",
+ "moli-net",
+ "moli-runtime",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "moli-melcloud"
 version = "0.1.0"
 dependencies = [
@@ -2412,6 +2427,7 @@ dependencies = [
  "moli-lights",
  "moli-linky-tic",
  "moli-matter",
+ "moli-matter-server",
  "moli-melcloud",
  "moli-moonraker",
  "moli-navimow",

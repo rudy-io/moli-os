@@ -23,6 +23,7 @@ moli-ecojoko = { path = "crates/moli-ecojoko" }
 moli-voltalis = { path = "crates/moli-voltalis" }
 moli-zendure = { path = "crates/moli-zendure" }
 moli-z2m = { path = "crates/moli-z2m" }
+moli-matter-server = { path = "crates/moli-matter-server" }
 moli-zigbee = { path = "crates/moli-zigbee" }
 moli-zwave = { path = "crates/moli-zwave" }
 moli-rfxcom2mqtt = { path = "crates/moli-rfxcom2mqtt" }
