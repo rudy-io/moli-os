@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use moli_core::{DeviceId, Value};
-use moli_runtime::{BoxFuture, Driver, DriverCtx};
+use moli_runtime::{BoxFuture, Driver, DriverCtx, SEARCH_SOON, search_wait};
 use serde::Deserialize;
 use tokio::time::Instant;
 
@@ -83,6 +83,7 @@ pub struct Lifx {
     transition: u32,
     search_missing: Duration,
     search_again: Duration,
+    search_soon: Duration,
     max_bulbs: usize,
 }
 
@@ -122,6 +123,7 @@ impl Lifx {
             transition: transition_ms,
             search_missing: SEARCH_MISSING,
             search_again: SEARCH_AGAIN,
+            search_soon: SEARCH_SOON,
             max_bulbs: MAX_BULBS,
         })
     }
@@ -458,13 +460,14 @@ async fn run(lifx: &Lifx, ctx: &mut DriverCtx) -> anyhow::Result<()> {
     bulbs.search(lifx, &mut link).await;
     let mut tick = tokio::time::interval(lifx.poll);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let after = |bulbs: &Bulbs| {
-        Instant::now()
-            + if bulbs.missing(lifx, &known) {
-                lifx.search_missing
-            } else {
-                lifx.search_again
-            }
+    let mut soon = lifx.search_soon;
+    let mut after = |bulbs: &Bulbs| {
+        let usual = if bulbs.missing(lifx, &known) {
+            lifx.search_missing
+        } else {
+            lifx.search_again
+        };
+        Instant::now() + search_wait(&mut soon, usual)
     };
     let mut next_search = after(&bulbs);
     let mut announced = false;

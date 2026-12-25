@@ -418,6 +418,7 @@ struct Setup {
     transition: u32,
     search_missing: Duration,
     search_again: Duration,
+    search_soon: Duration,
     max_bulbs: usize,
 }
 
@@ -429,6 +430,7 @@ impl Setup {
             transition: 0,
             search_missing: Duration::from_secs(60),
             search_again: Duration::from_secs(60),
+            search_soon: Duration::from_secs(60),
             max_bulbs: 100,
         }
     }
@@ -436,6 +438,7 @@ impl Setup {
     fn searching(mut self, every: Duration) -> Self {
         self.search_missing = every;
         self.search_again = every;
+        self.search_soon = every;
         self
     }
 
@@ -449,6 +452,7 @@ impl Setup {
             transition: self.transition,
             search_missing: self.search_missing,
             search_again: self.search_again,
+            search_soon: self.search_soon,
             max_bulbs: self.max_bulbs,
         };
         spawn_driver(
@@ -628,6 +632,25 @@ async fn a_bulb_that_answers_is_not_moved_by_a_claim() {
     driven.set(FIRST, "on", Value::Bool(false)).await.unwrap();
     assert!(real.orders().contains(&proto::LIGHT_SET_POWER));
     assert!(!liar.orders().contains(&proto::LIGHT_SET_POWER));
+}
+
+#[tokio::test]
+async fn a_bulb_the_first_search_missed_is_met_soon_after() {
+    let heard = bulb(free().await, ONE, Fake::default()).await;
+    let missed = bulb(free().await, TWO, Fake::default()).await;
+    missed.quiet.store(true, Ordering::SeqCst);
+    let mut setup = Setup::new(&[&heard, &missed]);
+    setup.search_soon = Duration::from_millis(100);
+    let driven = setup.start();
+    driven
+        .until("first published", |d| d.online(FIRST) == Some(true))
+        .await;
+    assert_eq!(driven.online(SECOND), None);
+    missed.quiet.store(false, Ordering::SeqCst);
+    // The usual search is a minute away.
+    driven
+        .until("second published", |d| d.online(SECOND) == Some(true))
+        .await;
 }
 
 #[tokio::test]

@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use moli_core::DeviceId;
-use moli_runtime::{BoxFuture, Driver, DriverCtx};
+use moli_runtime::{BoxFuture, Driver, DriverCtx, SEARCH_SOON, search_wait};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::time::Instant;
@@ -43,10 +43,6 @@ const OFFLINE_EVERY: u32 = 6;
 const SEARCH_MISSING: Duration = Duration::from_secs(60);
 /// …and otherwise, for new devices and new addresses.
 const SEARCH_AGAIN: Duration = Duration::from_secs(300);
-/// After a start, the second search comes this soon, and each of the next
-/// ones after twice as long, up to the times above: a lamp in good health
-/// can miss every other broadcast on Wi-Fi.
-const SEARCH_SOON: Duration = Duration::from_secs(3);
 /// Devices one instance runs at most.
 const MAX_DEVICES: usize = 100;
 /// New devices waiting to be met at most (the others at a next search).
@@ -433,9 +429,7 @@ async fn run(wiz: &Wiz, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         } else {
             wiz.search_again
         };
-        let wait = usual.min(soon);
-        soon = soon.saturating_mul(2);
-        Instant::now() + wait
+        Instant::now() + search_wait(&mut soon, usual)
     };
     let mut next_search = after(&bulbs);
     let mut announced = false;

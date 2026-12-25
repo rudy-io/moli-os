@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use moli_core::{Access, Device, DeviceId, Kind, PointSpec, Semantic, Unit, Value};
-use moli_runtime::{BoxFuture, Driver, DriverCtx};
+use moli_runtime::{BoxFuture, Driver, DriverCtx, SEARCH_SOON, search_wait};
 use serde::Deserialize;
 use tokio::net::UdpSocket;
 use tokio::time::Instant;
@@ -454,13 +454,14 @@ async fn run(govee: &Govee, ctx: &mut DriverCtx) -> anyhow::Result<()> {
         }
     }
     session.status(ctx);
-    let after = |session: &Session, ctx: &DriverCtx| {
-        Instant::now()
-            + if session.missing(ctx, &known) {
-                SEARCH_MISSING
-            } else {
-                SEARCH_AGAIN
-            }
+    let mut soon = SEARCH_SOON;
+    let mut after = |session: &Session, ctx: &DriverCtx| {
+        let usual = if session.missing(ctx, &known) {
+            SEARCH_MISSING
+        } else {
+            SEARCH_AGAIN
+        };
+        Instant::now() + search_wait(&mut soon, usual)
     };
     let mut next_search = after(&session, ctx);
     let mut tick = tokio::time::interval(govee.poll);
