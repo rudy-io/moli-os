@@ -268,6 +268,11 @@ fn label(name: &str) -> String {
     }
 }
 
+/// The endpoint of an attribute path (`"2/6/0"` → 2).
+pub fn endpoint_of(path: &str) -> Option<u32> {
+    split(path).map(|(endpoint, ..)| endpoint)
+}
+
 /// `"1/768/7"` → (1, 768, 7).
 fn split(path: &str) -> Option<(u32, u32, u32)> {
     let mut it = path.split('/').map(str::parse::<u32>);
@@ -287,9 +292,10 @@ pub fn decode(layout: &Layout, path: &str, raw: &Json) -> Option<(u32, String, V
 /// the other mode's values stale (a lamp back to white keeps its last red x/y),
 /// so Moli publishes **one** reading, as Hue does: in white, `color_temp` plus
 /// the `color` of that white; in colour, the `color` and no `color_temp`.
-/// Colour lives on endpoint 1 only (a Moli `color` point is one per device).
+/// One per endpoint, as a Moli device is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Color {
+    endpoint: u32,
     present: bool,
     mode: Option<u64>,
     mireds: Option<f64>,
@@ -297,26 +303,27 @@ pub struct Color {
 }
 
 impl Color {
-    pub fn from_attributes(attributes: &serde_json::Map<String, Json>) -> Self {
-        let get = |path: &str| attributes.get(path);
+    pub fn from_attributes(attributes: &serde_json::Map<String, Json>, endpoint: u32) -> Self {
+        let get = |attribute: u32| attributes.get(&format!("{endpoint}/768/{attribute}"));
         Self {
-            present: attributes.keys().any(|k| k.starts_with("1/768/")),
-            mode: get("1/768/8").and_then(Json::as_u64),
-            mireds: get("1/768/7").and_then(Json::as_f64),
-            xy: [
-                get("1/768/3").and_then(Json::as_f64),
-                get("1/768/4").and_then(Json::as_f64),
-            ],
+            endpoint,
+            present: attributes
+                .keys()
+                .any(|k| k.starts_with(&format!("{endpoint}/768/"))),
+            mode: get(8).and_then(Json::as_u64),
+            mireds: get(7).and_then(Json::as_f64),
+            xy: [get(3).and_then(Json::as_f64), get(4).and_then(Json::as_f64)],
         }
     }
 
-    /// Applies an attribute update; `false` when it is not a colour attribute.
+    /// Applies an attribute update; `false` when it is not a colour attribute
+    /// of this endpoint.
     pub fn update(&mut self, path: &str, raw: &Json) -> bool {
         match split(path) {
-            Some((1, 768, 3)) => self.xy[0] = raw.as_f64(),
-            Some((1, 768, 4)) => self.xy[1] = raw.as_f64(),
-            Some((1, 768, 7)) => self.mireds = raw.as_f64(),
-            Some((1, 768, 8)) => self.mode = raw.as_u64(),
+            Some((e, 768, 3)) if e == self.endpoint => self.xy[0] = raw.as_f64(),
+            Some((e, 768, 4)) if e == self.endpoint => self.xy[1] = raw.as_f64(),
+            Some((e, 768, 7)) if e == self.endpoint => self.mireds = raw.as_f64(),
+            Some((e, 768, 8)) if e == self.endpoint => self.mode = raw.as_u64(),
             _ => return false,
         }
         self.present = true;
@@ -448,10 +455,11 @@ impl Node<'_> {
                 states.push((row.key.to_owned(), value));
             }
         }
-        if endpoint == 1 {
-            let color = Color::from_attributes(self.attributes);
+        {
+            let color = Color::from_attributes(self.attributes, endpoint);
             states.extend(color.states().into_iter().map(|(k, v)| (k.to_owned(), v)));
-            if self.attributes.contains_key("1/768/3") && self.attributes.contains_key("1/768/4") {
+            let has = |a: u32| self.attributes.contains_key(&format!("{endpoint}/768/{a}"));
+            if has(3) && has(4) {
                 points.push(PointSpec {
                     key: "color".into(),
                     label: label("couleur").into(),
@@ -766,7 +774,10 @@ mod tests {
     }
 
     fn color(path_values: &[(&str, Json)]) -> Color {
-        let mut c = Color::default();
+        let mut c = Color {
+            endpoint: 1,
+            ..Color::default()
+        };
         for (path, v) in path_values {
             assert!(c.update(path, v));
         }
@@ -812,10 +823,13 @@ mod tests {
 
     #[test]
     fn colour_waits_for_its_values_and_ignores_other_attributes() {
-        let mut c = Color::default();
+        let mut c = Color {
+            endpoint: 1,
+            ..Color::default()
+        };
         assert!(c.states().is_empty(), "a lamp without colour cluster");
         assert!(!c.update("1/6/0", &json!(true)));
-        assert!(!c.update("2/768/7", &json!(300)), "endpoint 1 only");
+        assert!(!c.update("2/768/7", &json!(300)), "another endpoint's");
         assert!(c.update("1/768/3", &json!(1)));
         assert_eq!(get(&c.states(), "color"), None, "y is missing");
     }
@@ -951,5 +965,29 @@ mod tests {
             "1/57/3": "Behind", "1/6/0": true,
             "1/768/3": 20000, "1/768/4": 20000, "1/768/7": 300, "1/768/8": 1}});
         assert!(super::node(&instance(), &node, true, CT).is_empty());
+    }
+
+    #[test]
+    fn a_light_on_endpoint_2_has_its_colour_at_load() {
+        let node = json!({"node_id": 9, "available": true, "attributes": {
+            "2/6/0": true, "2/768/3": 20000, "2/768/4": 20000,
+            "2/768/7": 300, "2/768/8": 2}});
+        let devices = super::node(&instance(), &node, true, CT);
+        assert_eq!(devices.len(), 1);
+        let (device, states, _) = &devices[0];
+        assert_eq!(&*device.id.to_string(), "matter:9-2");
+        assert!(device.point("color").is_some() && device.point("color_temp").is_some());
+        assert_eq!(get_owned(states, "color_temp"), Some(Value::Int(300)));
+        assert!(matches!(get_owned(states, "color"), Some(Value::Text(_))));
+        let mut color = Color::from_attributes(node["attributes"].as_object().unwrap(), 2);
+        assert!(color.update("2/768/7", &json!(200)));
+        assert_eq!(get(&color.states(), "color_temp"), Some(Value::Int(200)));
+    }
+
+    fn get_owned(states: &[(String, Value)], key: &str) -> Option<Value> {
+        states
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
     }
 }

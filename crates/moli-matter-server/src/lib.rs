@@ -148,7 +148,7 @@ struct Session {
     pending: HashMap<String, CommandRequest>,
     /// The colour state per node: a `color` / `color_temp` reading needs the
     /// mode and the values of both.
-    colors: HashMap<u64, map::Color>,
+    colors: HashMap<(u64, u32), map::Color>,
     /// What each node's endpoints are (contact or leak, bridged).
     layouts: HashMap<u64, map::Layout>,
     /// The devices (one per endpoint) a node is published as.
@@ -276,7 +276,7 @@ fn on_event(ctx: &DriverCtx, config: &Config, session: &mut Session, event: &str
         }
         "node_removed" => {
             if let Some(node) = data.as_u64() {
-                session.colors.remove(&node);
+                session.colors.retain(|(n, _), _| *n != node);
                 session.layouts.remove(&node);
                 for id in session.devices.remove(&node).unwrap_or_default() {
                     ctx.remove_device(&id);
@@ -286,17 +286,20 @@ fn on_event(ctx: &DriverCtx, config: &Config, session: &mut Session, event: &str
         "attribute_updated" => {
             if let (Some(node), Some(path)) = (data[0].as_u64(), data[1].as_str()) {
                 // Only a node Moli published has a state to update.
-                let (Some(color), Some(layout)) =
-                    (session.colors.get_mut(&node), session.layouts.get(&node))
-                else {
+                let Some(layout) = session.layouts.get(&node) else {
                     return;
                 };
-                if color.update(path, &data[2]) {
-                    let device = ctx.device_id(&map::device_key(node, 1));
-                    for (key, value) in color.states() {
-                        ctx.set_state(&device, key, value);
+                let endpoint = map::endpoint_of(path).unwrap_or(1);
+                if let Some(color) = session.colors.get_mut(&(node, endpoint)) {
+                    if color.update(path, &data[2]) {
+                        let device = ctx.device_id(&map::device_key(node, endpoint));
+                        for (key, value) in color.states() {
+                            ctx.set_state(&device, key, value);
+                        }
+                        return;
                     }
-                } else if let Some((endpoint, key, value)) = map::decode(layout, path, &data[2]) {
+                }
+                if let Some((endpoint, key, value)) = map::decode(layout, path, &data[2]) {
                     let device = ctx.device_id(&map::device_key(node, endpoint));
                     ctx.set_state(&device, &key, value);
                 }
@@ -325,9 +328,21 @@ fn apply_node(
         config.mireds(model),
     );
     if let (Some(attributes), false) = (node["attributes"].as_object(), decoded.is_empty()) {
-        session
-            .colors
-            .insert(number, map::Color::from_attributes(attributes));
+        session.colors.retain(|(n, _), _| *n != number);
+        for (device, ..) in &decoded {
+            if let Some((_, endpoint)) = device
+                .id
+                .to_string()
+                .rsplit(':')
+                .next()
+                .and_then(map::parse_device_key)
+            {
+                session.colors.insert(
+                    (number, endpoint),
+                    map::Color::from_attributes(attributes, endpoint),
+                );
+            }
+        }
         session
             .layouts
             .insert(number, map::Layout::from_attributes(attributes));
