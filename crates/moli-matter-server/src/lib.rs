@@ -290,14 +290,16 @@ fn on_event(ctx: &DriverCtx, config: &Config, session: &mut Session, event: &str
                     return;
                 };
                 let endpoint = map::endpoint_of(path).unwrap_or(1);
-                if let Some(color) = session.colors.get_mut(&(node, endpoint)) {
-                    if color.update(path, &data[2]) {
-                        let device = ctx.device_id(&map::device_key(node, endpoint));
-                        for (key, value) in color.states() {
-                            ctx.set_state(&device, key, value);
-                        }
-                        return;
+                if let Some(color) = session
+                    .colors
+                    .get_mut(&(node, endpoint))
+                    .and_then(|c| c.update(path, &data[2]).then_some(c))
+                {
+                    let device = ctx.device_id(&map::device_key(node, endpoint));
+                    for (key, value) in color.states() {
+                        ctx.set_state(&device, key, value);
                     }
+                    return;
                 }
                 if let Some((endpoint, key, value)) = map::decode(layout, path, &data[2]) {
                     let device = ctx.device_id(&map::device_key(node, endpoint));
