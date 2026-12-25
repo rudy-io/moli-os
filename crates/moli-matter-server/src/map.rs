@@ -213,6 +213,11 @@ impl Layout {
         layout
     }
 
+    /// Whether the endpoint is a device behind a bridge, not the node's own.
+    pub fn is_bridged(&self, endpoint: u32) -> bool {
+        self.bridged.contains(&endpoint)
+    }
+
     /// The row an attribute is modelled by, if any.
     fn row(&self, endpoint: u32, cluster: u32, attribute: u32) -> Option<&'static Row> {
         if self.bridged.contains(&endpoint) {
@@ -407,6 +412,9 @@ type Path<'a> = ((u32, u32, u32), &'a Json);
 
 impl Node<'_> {
     fn endpoint(&self, endpoint: u32, paths: &[Path]) -> Option<Decoded> {
+        if self.layout.is_bridged(endpoint) {
+            return None;
+        }
         let mut points = Vec::new();
         let mut states = Vec::new();
         for ((_, cluster, attribute), raw) in paths {
@@ -934,5 +942,14 @@ mod tests {
         assert_eq!(parse_device_key("7-3"), Some((7, 3)));
         assert_eq!(parse_device_key("x"), None);
         assert_eq!(parse_device_key("7-x"), None);
+    }
+
+    #[test]
+    fn a_bridged_light_is_not_the_nodes_colour() {
+        // Endpoint 1 is a device behind a bridge, with a colour cluster.
+        let node = json!({"node_id": 9, "available": true, "attributes": {
+            "1/57/3": "Behind", "1/6/0": true,
+            "1/768/3": 20000, "1/768/4": 20000, "1/768/7": 300, "1/768/8": 1}});
+        assert!(super::node(&instance(), &node, true, CT).is_empty());
     }
 }
