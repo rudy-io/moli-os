@@ -674,7 +674,7 @@ host = "127.0.0.1"   # défaut ; le serveur écoute sur le port 5580 (défaut)
   éclairement, présence, contact et fuite d'eau. Le cluster 69 (`BooleanState`) est un contact ou une fuite d'eau
   selon le type d'appareil de l'endpoint (`Descriptor` 29/0 : 0x0015 contact, 0x0043 fuite d'eau) ; tout autre type est ignoré. Mêmes conventions que Hue : **luminosité en pourcentage** (le niveau
   Matter 0-254 est converti, comme l'API officielle de Govee 1-100), couleur en `#rrggbb`, température de
-  couleur en mireds. Autre endpoint que le 1 : préfixe `e<n>_`.
+  couleur en mireds. **Un appareil Moli par endpoint** : `<nœud>` pour l'endpoint 1, `<nœud>-<endpoint>` pour les autres (clés sans préfixe) ; `writable` reste par nœud. **Migration** : les points `e<n>_…` d'un nœud multi-endpoints passent sur l'appareil `<nœud>-<n>`.
 - **Ponts** : un endpoint derrière un pont (cluster 57, `BridgedDeviceBasicInformation`) est **ignoré** : ses points ne se mêlent pas à ceux du nœud-pont. Les appareils pontés ne sont pas encore des appareils Moli (limite connue).
 - **Connexion** : le WebSocket du Matter server n'a ni mot de passe ni TLS : le garder sur la même machine ou derrière un tunnel (`host = "127.0.0.1"` par défaut). Un `server_info` est envoyé toutes les 30 s de silence ; sans aucun message pendant 95 s, le pilote se reconnecte. Le premier message (`start_listening`, tous les nœuds) peut atteindre 16 Mio.
 - **Identité** : numéro de nœud. Nom : `NodeLabel`, sinon produit + numéro. Pas de pièce dans Matter :

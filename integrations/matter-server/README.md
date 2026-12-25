@@ -8,6 +8,6 @@
 - Cluster 69 : contact (0x0015) ou fuite d'eau (0x0043) selon le `Descriptor` de l'endpoint, sinon ignoré.
   Endpoints pontés (cluster 57) ignorés.
 - Le WebSocket du serveur n'a ni mot de passe ni TLS : même machine ou tunnel.
-- Identité : numéro de nœud du serveur. Le nom vient de `NodeLabel` (sinon produit + numéro).
+- Identité : un appareil par endpoint, `<nœud>` pour l'endpoint 1, `<nœud>-<endpoint>` pour les autres. Le nom vient de `NodeLabel` (sinon produit + numéro).
 - Reste : les plages de température de couleur annoncées par certaines lampes
   sont fausses : bornées par profil de modèle (`models`).

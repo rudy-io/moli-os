@@ -230,13 +230,21 @@ impl Layout {
     }
 }
 
-/// The point key of an attribute on an endpoint: endpoint 1 plain, others
-/// prefixed so two endpoints never collide.
-fn key(endpoint: u32, key: &str) -> String {
+/// The Moli device of an endpoint: the node's number for endpoint 1, then
+/// `<node>-<endpoint>` for the others.
+pub fn device_key(node: u64, endpoint: u32) -> String {
     if endpoint == 1 {
-        key.into()
+        node.to_string()
     } else {
-        format!("e{endpoint}_{key}")
+        format!("{node}-{endpoint}")
+    }
+}
+
+/// The reverse: a device key → (node, endpoint).
+pub fn parse_device_key(key: &str) -> Option<(u64, u32)> {
+    match key.split_once('-') {
+        Some((node, endpoint)) => Some((node.parse().ok()?, endpoint.parse().ok()?)),
+        None => Some((key.parse().ok()?, 1)),
     }
 }
 
@@ -261,12 +269,12 @@ fn split(path: &str) -> Option<(u32, u32, u32)> {
     Some((it.next()?.ok()?, it.next()?.ok()?, it.next()?.ok()?))
 }
 
-/// One attribute update → (point key, value). `None` for what Moli does not
-/// model, or a null (an unset attribute). The colour is not here: see [`Color`].
-pub fn decode(layout: &Layout, path: &str, raw: &Json) -> Option<(String, Value)> {
+/// One attribute update → (endpoint, point key, value). `None` for what Moli
+/// does not model. The colour is not here: see [`Color`].
+pub fn decode(layout: &Layout, path: &str, raw: &Json) -> Option<(u32, String, Value)> {
     let (endpoint, cluster, attribute) = split(path)?;
     let row = layout.row(endpoint, cluster, attribute)?;
-    Some((key(endpoint, row.key), (row.read)(raw)?))
+    Some((endpoint, row.key.to_owned(), (row.read)(raw)?))
 }
 
 /// The colour of a light as Matter keeps it: a mode (0 hue/saturation, 1 xy,
@@ -384,90 +392,141 @@ const fn commandable(semantic: Semantic) -> bool {
     )
 }
 
-/// A node → its device, the values it holds, whether it answers. `color_temp`
-/// is the lamp's real range in mireds. `None` when none of its attributes is
-/// modelled.
+/// What one node is made of, to build a device per endpoint.
+struct Node<'a> {
+    instance: &'a InstanceId,
+    json: &'a Json,
+    id: u64,
+    attributes: &'a serde_json::Map<String, Json>,
+    layout: Layout,
+    writable: bool,
+    color_temp: [u32; 2],
+}
+
+type Path<'a> = ((u32, u32, u32), &'a Json);
+
+impl Node<'_> {
+    fn endpoint(&self, endpoint: u32, paths: &[Path]) -> Option<Decoded> {
+        let mut points = Vec::new();
+        let mut states = Vec::new();
+        for ((_, cluster, attribute), raw) in paths {
+            let Some(row) = self.layout.row(endpoint, *cluster, *attribute) else {
+                continue;
+            };
+            let range = if row.key == "color_temp" {
+                Some((f64::from(self.color_temp[0]), f64::from(self.color_temp[1])))
+            } else {
+                row.range
+            };
+            points.push(PointSpec {
+                key: row.key.into(),
+                label: label(row.label).into(),
+                kind: range.map_or(Kind::Binary, |(min, max)| Kind::Numeric {
+                    min: Some(min),
+                    max: Some(max),
+                    step: None,
+                }),
+                access: Access {
+                    read: true,
+                    write: self.writable && commandable(row.semantic),
+                },
+                unit: row.unit.clone(),
+                semantic: row.semantic,
+            });
+            if row.key == "color_temp" {
+                continue; // published with the colour, see `Color`
+            }
+            if let Some(value) = (row.read)(raw) {
+                states.push((row.key.to_owned(), value));
+            }
+        }
+        if endpoint == 1 {
+            let color = Color::from_attributes(self.attributes);
+            states.extend(color.states().into_iter().map(|(k, v)| (k.to_owned(), v)));
+            if self.attributes.contains_key("1/768/3") && self.attributes.contains_key("1/768/4") {
+                points.push(PointSpec {
+                    key: "color".into(),
+                    label: label("couleur").into(),
+                    kind: Kind::Text,
+                    access: Access {
+                        read: true,
+                        write: self.writable,
+                    },
+                    unit: None,
+                    semantic: Semantic::Color,
+                });
+            }
+        }
+        if points.is_empty() {
+            return None;
+        }
+        let product = text(self.json, "0/40/3");
+        let name = text(self.json, "0/40/5")
+            .unwrap_or_else(|| format!("{} {}", product.as_deref().unwrap_or("Matter"), self.id));
+        let name = if endpoint == 1 {
+            name
+        } else {
+            format!("{name} {endpoint}")
+        };
+        let device = Device {
+            id: DeviceId::new(self.instance, &device_key(self.id, endpoint)),
+            instance: self.instance.clone(),
+            native_name: name.as_str().into(),
+            manufacturer: text(self.json, "0/40/1").map(Into::into),
+            model: product.map(Into::into),
+            description: None,
+            native_room: None,
+            members: Vec::new(),
+            points,
+        };
+        Some((
+            device,
+            states,
+            self.json["available"].as_bool().unwrap_or(false),
+        ))
+    }
+}
+
+/// A node → one device per endpoint that has something Moli models, each with
+/// the values it holds and whether it answers. `color_temp` is the lamp's real
+/// range in mireds. Empty when none of its attributes is modelled.
 pub fn node(
     instance: &InstanceId,
     node: &Json,
     writable: bool,
     color_temp: [u32; 2],
-) -> Option<Decoded> {
-    let id = node["node_id"].as_u64()?;
-    let attributes = node["attributes"].as_object()?;
-    let mut points = Vec::new();
-    let mut states = Vec::new();
-    let mut paths: Vec<_> = attributes
+) -> Vec<Decoded> {
+    let (Some(id), Some(attributes)) = (node["node_id"].as_u64(), node["attributes"].as_object())
+    else {
+        return Vec::new();
+    };
+    let mut paths: Vec<Path> = attributes
         .iter()
         .filter_map(|(path, raw)| Some((split(path)?, raw)))
         .collect();
     paths.sort_by_key(|(p, _)| *p);
-    let layout = Layout::from_attributes(attributes);
-    for ((endpoint, cluster, attribute), raw) in paths {
-        let Some(row) = layout.row(endpoint, cluster, attribute) else {
-            continue;
-        };
-        let key = key(endpoint, row.key);
-        let range = if row.key == "color_temp" {
-            Some((f64::from(color_temp[0]), f64::from(color_temp[1])))
-        } else {
-            row.range
-        };
-        points.push(PointSpec {
-            key: key.as_str().into(),
-            label: label(row.label).into(),
-            kind: range.map_or(Kind::Binary, |(min, max)| Kind::Numeric {
-                min: Some(min),
-                max: Some(max),
-                step: None,
-            }),
-            access: Access {
-                read: true,
-                write: writable && commandable(row.semantic),
-            },
-            unit: row.unit.clone(),
-            semantic: row.semantic,
-        });
-        if row.key == "color_temp" {
-            continue; // published with the colour, see `Color`
-        }
-        if let Some(value) = (row.read)(raw) {
-            states.push((key, value));
-        }
-    }
-    let color = Color::from_attributes(attributes);
-    states.extend(color.states().into_iter().map(|(k, v)| (k.to_owned(), v)));
-    if attributes.contains_key("1/768/3") && attributes.contains_key("1/768/4") {
-        points.push(PointSpec {
-            key: "color".into(),
-            label: label("couleur").into(),
-            kind: Kind::Text,
-            access: Access {
-                read: true,
-                write: writable,
-            },
-            unit: None,
-            semantic: Semantic::Color,
-        });
-    }
-    if points.is_empty() {
-        return None;
-    }
-    let product = text(node, "0/40/3");
-    let name = text(node, "0/40/5")
-        .unwrap_or_else(|| format!("{} {id}", product.as_deref().unwrap_or("Matter")));
-    let device = Device {
-        id: DeviceId::new(instance, &id.to_string()),
-        instance: instance.clone(),
-        native_name: name.as_str().into(),
-        manufacturer: text(node, "0/40/1").map(Into::into),
-        model: product.map(Into::into),
-        description: None,
-        native_room: None,
-        members: Vec::new(),
-        points,
+    let this = Node {
+        instance,
+        json: node,
+        id,
+        attributes,
+        layout: Layout::from_attributes(attributes),
+        writable,
+        color_temp,
     };
-    Some((device, states, node["available"].as_bool().unwrap_or(false)))
+    let mut endpoints: Vec<u32> = paths.iter().map(|((e, ..), _)| *e).collect();
+    endpoints.dedup();
+    endpoints
+        .into_iter()
+        .filter_map(|endpoint| {
+            let of: Vec<Path> = paths
+                .iter()
+                .filter(|((e, ..), _)| *e == endpoint)
+                .copied()
+                .collect();
+            this.endpoint(endpoint, &of)
+        })
+        .collect()
 }
 
 /// One `device_command`: where, what, with which payload.
@@ -484,13 +543,12 @@ pub struct Order {
 /// (1-100): level = percent × 254 / 100, never below 1 for a lit lamp. Every
 /// cast follows a clamp to the target's range.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub fn encode(key: &str, value: &Value, color_temp: [u32; 2]) -> Result<Order, String> {
-    let (endpoint, plain) = match key.strip_prefix('e').and_then(|k| k.split_once('_')) {
-        Some((n, rest)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
-            (n.parse().map_err(|_| "endpoint")?, rest)
-        }
-        _ => (1, key),
-    };
+pub fn encode(
+    endpoint: u32,
+    key: &str,
+    value: &Value,
+    color_temp: [u32; 2],
+) -> Result<Order, String> {
     let number = || match value {
         #[allow(clippy::cast_precision_loss)]
         Value::Int(i) => Ok(*i as f64),
@@ -503,7 +561,7 @@ pub fn encode(key: &str, value: &Value, color_temp: [u32; 2]) -> Result<Order, S
         p["optionsOverride"] = 0.into();
         p
     };
-    let (cluster, name, payload) = match plain {
+    let (cluster, name, payload) = match key {
         "state" => match value {
             Value::Bool(true) => (6, "On", json!({})),
             Value::Bool(false) => (6, "Off", json!({})),
@@ -565,12 +623,17 @@ mod tests {
         InstanceId::from("matter")
     }
 
+    /// The device of endpoint 1, the only one of a plain light.
+    fn light(n: &Json, writable: bool) -> Option<Decoded> {
+        node(&instance(), n, writable, CT).into_iter().next()
+    }
+
     #[test]
     fn real_nodes_are_mapped() {
         let nodes = nodes();
         assert_eq!(nodes.len(), 9);
         for n in &nodes {
-            let (device, states, _) = node(&instance(), n, false, CT).expect("a light");
+            let (device, states, _) = light(n, false).expect("a light");
             let keys: Vec<_> = device.points.iter().map(|p| &*p.key).collect();
             for k in ["state", "brightness", "color_temp", "color"] {
                 assert!(keys.contains(&k), "{k} in {keys:?}");
@@ -583,7 +646,7 @@ mod tests {
     #[test]
     fn a_light_has_its_values() {
         let nodes = nodes();
-        let (device, states, available) = node(&instance(), &nodes[1], true, CT).unwrap();
+        let (device, states, available) = light(&nodes[1], true).unwrap();
         assert_eq!(&*device.id.to_string(), "matter:4");
         assert_eq!(device.model.as_deref(), Some("H60C1"));
         assert_eq!(&*device.native_name, "H60C1 4");
@@ -605,14 +668,14 @@ mod tests {
     #[test]
     fn an_unreachable_node_is_flagged() {
         let nodes = nodes();
-        let (_, _, available) = node(&instance(), &nodes[3], true, CT).unwrap();
+        let (_, _, available) = light(&nodes[3], true).unwrap();
         assert!(!available);
     }
 
     #[test]
     fn only_writable_nodes_have_commandable_lights() {
         let nodes = nodes();
-        let on = |w| node(&instance(), &nodes[1], w, CT).unwrap().0;
+        let on = |w| light(&nodes[1], w).unwrap().0;
         assert!(on(true).points.iter().all(|p| p.access.write));
         assert!(on(false).points.iter().all(|p| !p.access.write));
         let range = on(true).point("color_temp").unwrap().kind.clone();
@@ -628,7 +691,7 @@ mod tests {
 
     #[test]
     fn updates_are_decoded() {
-        let some = |k: &str, v| Some((k.to_owned(), v));
+        let some = |k: &str, v| Some((1, k.to_owned(), v));
         assert_eq!(
             decode(&Layout::default(), "1/6/0", &json!(false)),
             some("state", Value::Bool(false))
@@ -639,7 +702,7 @@ mod tests {
         );
         assert_eq!(
             decode(&Layout::default(), "2/1026/0", &json!(2150)),
-            some("e2_temperature", Value::Float(21.5))
+            Some((2, "temperature".to_owned(), Value::Float(21.5)))
         );
         assert_eq!(
             decode(&Layout::default(), "1/1030/0", &json!(1)),
@@ -657,7 +720,7 @@ mod tests {
 
     #[test]
     fn writes_become_matter_commands() {
-        let order = |k, v: Value| encode(k, &v, CT).unwrap();
+        let order = |k, v: Value| encode(1, k, &v, CT).unwrap();
         assert_eq!(order("state", Value::Bool(true)).name, "On");
         assert_eq!(order("state", Value::Bool(false)).name, "Off");
         assert_eq!(
@@ -679,7 +742,10 @@ mod tests {
             order("color_temp", Value::Int(100)).payload["colorTemperatureMireds"],
             154
         );
-        assert_eq!(order("e2_state", Value::Bool(true)).endpoint, 2);
+        assert_eq!(
+            encode(2, "state", &Value::Bool(true), CT).unwrap().endpoint,
+            2
+        );
         let red = order("color", Value::Text("#ff0000".into()));
         assert_eq!((red.cluster, red.name), (768, "MoveToColor"));
         assert!(red.payload["colorX"].as_u64().unwrap() > 40_000);
@@ -687,8 +753,8 @@ mod tests {
         // reads these as standard coordinates, and a red outside its gamut came out green on a Govee ribbon.
         assert_eq!(red.payload["colorX"], 41_943);
         assert_eq!(red.payload["colorY"], 21_627);
-        assert!(encode("color", &Value::Text("red".into()), CT).is_err());
-        assert!(encode("linkquality", &Value::Int(1), CT).is_err());
+        assert!(encode(1, "color", &Value::Text("red".into()), CT).is_err());
+        assert!(encode(1, "linkquality", &Value::Int(1), CT).is_err());
     }
 
     fn color(path_values: &[(&str, Json)]) -> Color {
@@ -776,7 +842,7 @@ mod tests {
     type Seen = (Vec<String>, Vec<(String, Value)>, Vec<Semantic>);
 
     fn keys_of(node: &Json) -> Option<Seen> {
-        let (device, states, _) = super::node(&instance(), node, false, CT)?;
+        let (device, states, _) = light(node, false)?;
         let keys = device.points.iter().map(|p| p.key.to_string()).collect();
         let semantics = device.points.iter().map(|p| p.semantic).collect();
         Some((keys, states, semantics))
@@ -809,7 +875,7 @@ mod tests {
         let layout = Layout::from_attributes(node["attributes"].as_object().unwrap());
         assert_eq!(
             decode(&layout, "2/69/0", &json!(false)),
-            Some(("e2_leak".to_owned(), Value::Bool(false)))
+            Some((2, "leak".to_owned(), Value::Bool(false)))
         );
         assert_eq!(decode(&Layout::default(), "2/69/0", &json!(false)), None);
     }
@@ -831,5 +897,42 @@ mod tests {
         let layout = Layout::from_attributes(node["attributes"].as_object().unwrap());
         assert_eq!(decode(&layout, "3/6/0", &json!(false)), None);
         assert!(decode(&layout, "1/69/0", &json!(false)).is_some());
+    }
+
+    #[test]
+    fn each_endpoint_is_its_own_device() {
+        // A multi-sensor: temperature on endpoint 1, humidity and a leak on 2 and 3.
+        let mut node = sensor(
+            0x0043,
+            3,
+            &[("1/1026/0", json!(2150)), ("2/1029/0", json!(5000))],
+        );
+        node["attributes"]["0/40/5"] = json!("Sensor");
+        let devices = super::node(&instance(), &node, true, CT);
+        let ids: Vec<_> = devices.iter().map(|(d, ..)| d.id.to_string()).collect();
+        assert_eq!(ids, ["matter:7", "matter:7-2", "matter:7-3"]);
+        let keys = |i: usize| -> Vec<String> {
+            devices[i]
+                .0
+                .points
+                .iter()
+                .map(|p| p.key.to_string())
+                .collect()
+        };
+        assert_eq!(keys(0), ["temperature"]);
+        assert_eq!(keys(1), ["humidity"], "no e2_ prefix");
+        assert_eq!(keys(2), ["leak"]);
+        assert_eq!(&*devices[1].0.native_name, "Sensor 2");
+        assert_eq!(devices[1].1, [("humidity".to_owned(), Value::Float(50.0))]);
+    }
+
+    #[test]
+    fn a_device_key_is_the_node_and_the_endpoint() {
+        assert_eq!(device_key(7, 1), "7");
+        assert_eq!(device_key(7, 3), "7-3");
+        assert_eq!(parse_device_key("7"), Some((7, 1)));
+        assert_eq!(parse_device_key("7-3"), Some((7, 3)));
+        assert_eq!(parse_device_key("x"), None);
+        assert_eq!(parse_device_key("7-x"), None);
     }
 }

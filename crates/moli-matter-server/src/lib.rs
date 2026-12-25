@@ -151,6 +151,8 @@ struct Session {
     colors: HashMap<u64, map::Color>,
     /// What each node's endpoints are (contact or leak, bridged).
     layouts: HashMap<u64, map::Layout>,
+    /// The devices (one per endpoint) a node is published as.
+    devices: HashMap<u64, Vec<DeviceId>>,
     next: u64,
 }
 
@@ -198,11 +200,7 @@ async fn send(
     command: CommandRequest,
 ) -> anyhow::Result<()> {
     let device = command.device.id.to_string();
-    let Some(node) = device
-        .rsplit(':')
-        .next()
-        .and_then(|n| n.parse::<u64>().ok())
-    else {
+    let Some((node, endpoint)) = device.rsplit(':').next().and_then(map::parse_device_key) else {
         command.reply(Err("not a matter node".into()));
         return Ok(());
     };
@@ -211,7 +209,7 @@ async fn send(
         return Ok(());
     }
     let mireds = config.mireds(command.device.model.as_deref());
-    match map::encode(&command.key, &command.value, mireds) {
+    match map::encode(endpoint, &command.key, &command.value, mireds) {
         Ok(order) => {
             session.pending.retain(|_, c| !c.abandoned());
             session.next += 1;
@@ -258,7 +256,7 @@ fn on_message(
         let known = ctx.devices();
         let seen: Vec<DeviceId> = nodes
             .iter()
-            .filter_map(|node| apply_node(ctx, config, session, node))
+            .flat_map(|node| apply_node(ctx, config, session, node))
             .collect();
         for id in known.into_iter().filter(|id| !seen.contains(id)) {
             ctx.remove_device(&id);
@@ -280,12 +278,13 @@ fn on_event(ctx: &DriverCtx, config: &Config, session: &mut Session, event: &str
             if let Some(node) = data.as_u64() {
                 session.colors.remove(&node);
                 session.layouts.remove(&node);
-                ctx.remove_device(&ctx.device_id(&node.to_string()));
+                for id in session.devices.remove(&node).unwrap_or_default() {
+                    ctx.remove_device(&id);
+                }
             }
         }
         "attribute_updated" => {
             if let (Some(node), Some(path)) = (data[0].as_u64(), data[1].as_str()) {
-                let device = ctx.device_id(&node.to_string());
                 // Only a node Moli published has a state to update.
                 let (Some(color), Some(layout)) =
                     (session.colors.get_mut(&node), session.layouts.get(&node))
@@ -293,10 +292,12 @@ fn on_event(ctx: &DriverCtx, config: &Config, session: &mut Session, event: &str
                     return;
                 };
                 if color.update(path, &data[2]) {
+                    let device = ctx.device_id(&map::device_key(node, 1));
                     for (key, value) in color.states() {
                         ctx.set_state(&device, key, value);
                     }
-                } else if let Some((key, value)) = map::decode(layout, path, &data[2]) {
+                } else if let Some((endpoint, key, value)) = map::decode(layout, path, &data[2]) {
+                    let device = ctx.device_id(&map::device_key(node, endpoint));
                     ctx.set_state(&device, &key, value);
                 }
             }
@@ -305,23 +306,25 @@ fn on_event(ctx: &DriverCtx, config: &Config, session: &mut Session, event: &str
     }
 }
 
-/// Publishes a node as a device with its current values. `None` for a node
-/// with nothing Moli models (a bridge, a coordinator).
+/// Publishes a node as one device per endpoint, with their current values.
+/// Empty for a node with nothing Moli models (a bridge, a coordinator).
 fn apply_node(
     ctx: &DriverCtx,
     config: &Config,
     session: &mut Session,
     node: &Json,
-) -> Option<DeviceId> {
-    let number = node["node_id"].as_u64()?;
+) -> Vec<DeviceId> {
+    let Some(number) = node["node_id"].as_u64() else {
+        return Vec::new();
+    };
     let model = node["attributes"]["0/40/3"].as_str();
-    let (device, states, available) = map::node(
+    let decoded = map::node(
         ctx.instance(),
         node,
         config.may_command(number),
         config.mireds(model),
-    )?;
-    if let Some(attributes) = node["attributes"].as_object() {
+    );
+    if let (Some(attributes), false) = (node["attributes"].as_object(), decoded.is_empty()) {
         session
             .colors
             .insert(number, map::Color::from_attributes(attributes));
@@ -329,13 +332,26 @@ fn apply_node(
             .layouts
             .insert(number, map::Layout::from_attributes(attributes));
     }
-    let id = device.id.clone();
-    ctx.upsert_device(device);
-    for (key, value) in states {
-        ctx.set_state(&id, &key, value);
+    let ids: Vec<DeviceId> = decoded.iter().map(|(d, ..)| d.id.clone()).collect();
+    // An endpoint that is gone from an updated node is gone from the house.
+    for old in session
+        .devices
+        .insert(number, ids.clone())
+        .unwrap_or_default()
+    {
+        if !ids.contains(&old) {
+            ctx.remove_device(&old);
+        }
     }
-    ctx.set_availability(&id, available);
-    Some(id)
+    for (device, states, available) in decoded {
+        let id = device.id.clone();
+        ctx.upsert_device(device);
+        for (key, value) in states {
+            ctx.set_state(&id, &key, value);
+        }
+        ctx.set_availability(&id, available);
+    }
+    ids
 }
 
 #[cfg(test)]
