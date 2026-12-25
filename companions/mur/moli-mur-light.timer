@@ -1,0 +1,10 @@
+[Unit]
+Description=Moli au mur : luminosité de l'écran chaque minute
+
+[Timer]
+OnBootSec=1min
+OnCalendar=*:*
+Persistent=true
+
+[Install]
+WantedBy=timers.target
