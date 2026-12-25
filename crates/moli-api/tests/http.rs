@@ -3602,7 +3602,7 @@ async fn airzone_fresh_code_attempts_share_the_session_lockout() {
 
 /// The tools that only read (scope `lire`), and those that write, without
 /// the pantry's (absent from a house without `[pantry]`).
-const MCP_READS: [&str; 18] = [
+const MCP_READS: [&str; 19] = [
     "system_status",
     "list_devices",
     "get_device",
@@ -3621,8 +3621,9 @@ const MCP_READS: [&str; 18] = [
     "check_profile",
     "list_changes",
     "list_cards",
+    "list_calendar_events",
 ];
-const MCP_WRITES: [&str; 11] = [
+const MCP_WRITES: [&str; 12] = [
     "send_command",
     "apply_ambiance",
     "set_label",
@@ -3634,6 +3635,7 @@ const MCP_WRITES: [&str; 11] = [
     "undo_session",
     "save_card",
     "delete_card",
+    "propose_calendar_event",
 ];
 
 /// `tools/list` on `path`: each tool's name and annotations.
@@ -5041,4 +5043,150 @@ async fn a_delete_request_is_told_once_and_journaled() {
         let (answer, error) = mcp_call(&addr, tool, args).await;
         assert!(error, "{tool}: {answer}");
     }
+}
+
+/// #375: an agent proposes an event; it is in no calendar until a person
+/// adds it, and nothing of it is in the journal.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn an_agent_proposes_an_event_and_a_person_decides() {
+    let data = std::env::temp_dir().join(format!("moli-http-mcp-event-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(data.join("calendars")).unwrap();
+    std::fs::write(
+        data.join("calendars/conges.ics"),
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Pont\r\n\
+         DTSTART;VALUE=DATE:20990302\r\nDTEND;VALUE=DATE:20990304\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    )
+    .unwrap();
+    let config = moli_calendar::Config {
+        timezone: "Europe/Paris".into(),
+        alsace_moselle: false,
+        calendars: vec![moli_calendar::CalendarConfig {
+            id: "conges".into(),
+            name: "Congés".into(),
+            file: None,
+            quiet: true,
+            online: false,
+            color: None,
+            person: None,
+        }],
+        school_holidays_quiet: false,
+    };
+    let calendar = Arc::new(moli_calendar::Calendar::new(config, &data).unwrap());
+    let hub = lamp_hub().await;
+    let options = moli_api::Options {
+        ui_pin: Some(moli_api::UiPin::new("482915")),
+        home_path: Some(data.join("home.json")),
+        calendars: vec![(InstanceId::from("calendrier"), calendar)],
+        ..moli_api::Options::default()
+    };
+    let addr = serve(&hub, &options).await;
+
+    // A declared calendar's days: the last one included, quiet with it.
+    let (seen, error) = mcp_call(
+        &addr,
+        "list_calendar_events",
+        json!({ "from": "2099-03-01", "days": 7 }),
+    )
+    .await;
+    assert!(!error, "{seen}");
+    assert_eq!(seen["to"], "2099-03-07");
+    assert_eq!(seen["events"][0]["calendar"], "Congés");
+    assert_eq!(seen["events"][0]["end"], "2099-03-03");
+    // Sunday 1, the event on 2 and 3, Saturday 7.
+    assert_eq!(
+        seen["quiet_days"],
+        json!(["2099-03-01", "2099-03-02", "2099-03-03", "2099-03-07"])
+    );
+    let (seen, error) = mcp_call(&addr, "list_calendar_events", json!({ "from": "demain" })).await;
+    assert!(error, "{seen}");
+
+    let day = jiff::Zoned::now()
+        .date()
+        .checked_add(jiff::Span::new().days(10))
+        .unwrap()
+        .to_string();
+    let listed = || mcp_call(&addr, "list_calendar_events", json!({}));
+    let event = json!({
+        "name": "Visite surprise", "day": day, "quiet": true, "people": ["Alex"],
+        "actor": "test-agent", "reason": "demandé ce matin", "colour": "red",
+    });
+    let (answer, error) = mcp_call(&addr, "propose_calendar_event", event.clone()).await;
+    assert!(!error, "{answer}");
+    assert_eq!(answer["in_calendar"], false);
+    let id = answer["id"].as_str().unwrap().to_owned();
+    let (again, error) = mcp_call(&addr, "propose_calendar_event", event.clone()).await;
+    assert!(!error, "{again}");
+    assert_eq!(
+        (&again["already_proposed"], &again["id"]),
+        (&json!(true), &json!(id))
+    );
+    let (refused, error) = mcp_call(
+        &addr,
+        "propose_calendar_event",
+        json!({ "name": "x", "day": "18/12" }),
+    )
+    .await;
+    assert!(error, "{refused}");
+
+    let (seen, _) = listed().await;
+    assert_eq!(seen["events"], json!([]), "in no calendar yet");
+    assert_eq!(seen["proposals"][0]["by"], "test-agent");
+    assert_eq!(seen["proposals"][0]["event"]["name"], "Visite surprise");
+    assert!(!seen["proposals"].to_string().contains("colour"));
+
+    // An agent does not decide, nor a screen without the code.
+    let add = format!("/api/famille/propositions/{id}/ajouter");
+    for headers in ["", "x-moli-origin: ui\r\n"] {
+        let (status, body) = request_with(&addr, "POST", &add, None, headers).await;
+        assert_eq!(status, 403, "{body}");
+    }
+    let pin = pin_session(&addr, "482915").await;
+    let (status, body) = request_with(&addr, "POST", &add, None, &pin).await;
+    assert_eq!(status, 200, "{body}");
+    let (seen, _) = listed().await;
+    assert_eq!(seen["proposals"], json!([]));
+    assert_eq!(seen["events"][0]["id"], json!(id));
+    assert_eq!(seen["events"][0]["quiet"], true);
+    let (status, _) = request_with(&addr, "POST", &add, None, &pin).await;
+    assert_eq!(status, 404, "decided once");
+
+    // Another one, refused: gone, in no calendar.
+    let mut other = event;
+    other["name"] = json!("Autre visite");
+    let (answer, _) = mcp_call(&addr, "propose_calendar_event", other).await;
+    let refuse = format!(
+        "/api/famille/propositions/{}",
+        answer["id"].as_str().unwrap()
+    );
+    let (status, _) = request_with(&addr, "DELETE", &refuse, None, "").await;
+    assert_eq!(status, 403);
+    let (status, body) = request_with(&addr, "DELETE", &refuse, None, &pin).await;
+    assert_eq!(status, 200, "{body}");
+    let (seen, _) = listed().await;
+    assert_eq!(seen["proposals"], json!([]));
+    assert_eq!(seen["events"].as_array().unwrap().len(), 1);
+
+    // Two proposals, two decisions; the repeated one is journaled once. The
+    // journal says neither what nor when nor why.
+    let journal = serde_json::to_string(&hub.journal(50)).unwrap();
+    assert_eq!(journal.matches("famille.propositions.").count(), 4);
+    for unsaid in ["visite", "Visite", day.as_str(), "ce matin"] {
+        assert!(!journal.contains(unsaid), "{unsaid}: {journal}");
+    }
+    let _ = std::fs::remove_dir_all(&data);
+
+    let demo = moli_api::Options {
+        demo: true,
+        ..moli_api::Options::default()
+    };
+    let addr = serve(&hub, &demo).await;
+    let (answer, error) = mcp_call(
+        &addr,
+        "propose_calendar_event",
+        json!({ "name": "x", "day": day }),
+    )
+    .await;
+    assert!(error, "{answer}");
 }

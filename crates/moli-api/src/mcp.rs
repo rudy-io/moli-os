@@ -45,7 +45,7 @@ pub enum Scope {
 
 /// Every tool and its scope. A tool missing here fails a test: a new tool
 /// is placed on purpose, never by default.
-const SCOPES: [(&str, Scope); 39] = [
+const SCOPES: [(&str, Scope); 41] = [
     ("system_status", Scope::Read),
     ("list_devices", Scope::Read),
     ("get_device", Scope::Read),
@@ -62,6 +62,7 @@ const SCOPES: [(&str, Scope); 39] = [
     ("list_ambiances", Scope::Read),
     ("list_people", Scope::Read),
     ("list_cards", Scope::Read),
+    ("list_calendar_events", Scope::Read),
     ("list_catalogue", Scope::Read),
     ("check_profile", Scope::Read),
     ("pantry_overview", Scope::Read),
@@ -81,6 +82,7 @@ const SCOPES: [(&str, Scope); 39] = [
     ("rename_room", Scope::Configure),
     ("save_card", Scope::Configure),
     ("delete_card", Scope::Configure),
+    ("propose_calendar_event", Scope::Configure),
     ("save_automation_draft", Scope::Configure),
     ("pantry_save_product", Scope::Configure),
     ("approve_automation", Scope::HomeOnly),
@@ -138,6 +140,7 @@ pub(crate) fn service(
     hub: &Hub,
     options: &crate::Options,
     people: &Arc<crate::people::People>,
+    family: &Arc<crate::family::Family>,
     route: Route,
 ) -> StreamableHttpService<MoliMcp, LocalSessionManager> {
     // Switched off = hidden from tools/list and refused by tools/call.
@@ -182,6 +185,8 @@ pub(crate) fn service(
     }
     let hub = hub.clone();
     let people = people.clone();
+    let family = family.clone();
+    let calendars = options.calendars.clone();
     let history = options.history.clone();
     let bench = options.bench_path.clone();
     let home = options.home_path.clone();
@@ -201,6 +206,8 @@ pub(crate) fn service(
             Ok(MoliMcp {
                 hub: hub.clone(),
                 people: people.clone(),
+                family: family.clone(),
+                calendars: calendars.clone(),
                 history: history.clone(),
                 bench: bench.clone(),
                 home: home.clone(),
@@ -223,6 +230,10 @@ pub(crate) struct MoliMcp {
     hub: Hub,
     /// The house's people: names and roles only ever leave through MCP.
     people: Arc<crate::people::People>,
+    /// The family book: its events, and those agents propose.
+    family: Arc<crate::family::Family>,
+    /// The house's `calendar` drivers (`list_calendar_events`).
+    calendars: Vec<(moli_core::InstanceId, Arc<moli_calendar::Calendar>)>,
     history: Option<History>,
     bench: Option<std::path::PathBuf>,
     /// `home.json`: the house's own cards (`list_cards`, `save_card`).
@@ -850,7 +861,53 @@ struct CardIdArgs {
     reason: Option<String>,
 }
 
-/// The longest `reason` a card's delete request carries to the house.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct CalendarArgs {
+    /// First day, `YYYY-MM-DD` (default: today).
+    #[serde(default)]
+    from: Option<String>,
+    /// How many days (default 31, 62 at most).
+    #[serde(default)]
+    days: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ProposeEventArgs {
+    /// The event's name, 80 characters at most.
+    name: String,
+    /// Its day, or its first one: `YYYY-MM-DD`.
+    day: String,
+    /// Its last day (included) when it lasts several, a year at most. It is
+    /// then all day long: no `start` nor `end`.
+    #[serde(default)]
+    last: Option<String>,
+    /// `HH:MM`, the house's time; none: all day long.
+    #[serde(default)]
+    start: Option<String>,
+    /// `HH:MM`, after `start`.
+    #[serde(default)]
+    end: Option<String>,
+    /// 160 characters at most.
+    #[serde(default)]
+    location: Option<String>,
+    /// 160 characters at most.
+    #[serde(default)]
+    note: Option<String>,
+    /// Whom it is for, as the calendar names them; none: the family.
+    #[serde(default)]
+    people: Vec<String>,
+    /// A quiet day for the house: no wake-up, announcements later.
+    #[serde(default)]
+    quiet: bool,
+    /// Who is acting (your agent name). Recorded in the journal.
+    #[serde(default)]
+    actor: Option<String>,
+    /// Why, in one sentence the household will read (200 characters at most).
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// The longest `reason` a request carries to the house.
 const MAX_REASON: usize = 200;
 
 /// The longest profile `check_profile` reads (the catalogue's are a few KiB).
@@ -1567,6 +1624,109 @@ impl MoliMcp {
             "id": args.id,
             "deleted": false,
             "next": "A person deletes the card or keeps it from the dashboard.",
+        }))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "The house's calendar, from `from` for `days` days. `events`: the family's own (`calendar`: famille, with `people` and `quiet`) and those of the declared calendars; `start` and `end` are days (`end` included) when `all_day`, else local times. `holidays`: public holidays (null: this house does not work them out). `school_holidays`: those of the family's zone. `quiet_days`: weekends, holidays and events that make the house quiet. `proposals`: events agents proposed, waiting for a person, in no calendar yet. Through a remote connector, only the public and school holidays are given."
+    )]
+    async fn list_calendar_events(
+        &self,
+        Parameters(args): Parameters<CalendarArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        match crate::calendar_tools::listing(
+            &self.calendars,
+            &self.family,
+            args.from.as_deref(),
+            args.days,
+            self.connector,
+        )
+        .await
+        {
+            Ok(answer) => ok(&answer),
+            Err(why) => Ok(fail(&why)),
+        }
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Propose an event for the family's calendar. It is NOT in the calendar: the house is told, and a person adds it or refuses it from the Calendrier or Famille page. Refused, with the reason, when it breaks a rule (nothing is cut in silence), when it is over or more than two years away, or when 20 events wait already. The same event proposed again changes nothing."
+    )]
+    async fn propose_calendar_event(
+        &self,
+        Parameters(args): Parameters<ProposeEventArgs>,
+        request: Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        const NEXT: &str = "A person adds it or refuses it, on the Calendrier or Famille page.";
+        if self.demo {
+            return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
+        }
+        let by = actor_of(&request, args.actor)
+            .map(|a| a.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| "agent".to_owned())
+            .chars()
+            .take(crate::home_layout::MAX_TEXT)
+            .collect::<String>();
+        let reason: Option<String> = args
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(|r| r.chars().take(MAX_REASON).collect());
+        let event = crate::family::Event {
+            id: String::new(),
+            name: args.name,
+            day: args.day,
+            last: args.last,
+            start: args.start,
+            end: args.end,
+            location: args.location,
+            note: args.note,
+            people: args.people,
+            quiet: args.quiet,
+        };
+        let event = match self.family.propose(event, by.clone(), reason).await {
+            Ok(crate::family::Proposed::Kept(event)) => event,
+            // Waiting already: the house was told once, it is not told again.
+            Ok(crate::family::Proposed::Waiting(id)) => {
+                return ok(&json!({
+                    "ok": true,
+                    "id": id,
+                    "in_calendar": false,
+                    "already_proposed": true,
+                    "next": NEXT,
+                }));
+            }
+            Err(why) => return Ok(fail(&format!("event not proposed: {why}"))),
+        };
+        // Neither the event nor the reason: a remote agent reads the journal.
+        self.hub.record_setting(
+            Origin::Mcp,
+            Some(by.clone()),
+            &crate::family::proposal_setting(&event.id),
+            None,
+            Value::Text(moli_i18n::tr!("serveur.famille.proposition.proposee").into()),
+        );
+        self.hub.layout_changed();
+        self.hub.notice(moli_core::Notice {
+            to: None,
+            title: Some(moli_i18n::tr!("serveur.famille.proposition.titre")),
+            message: moli_i18n::tr!(
+                "serveur.famille.proposition.message",
+                qui = by,
+                nom = event.name
+            ),
+            from: Some(by),
+            ts: moli_core::now_ms(),
+        });
+        ok(&json!({
+            "ok": true,
+            "id": event.id,
+            "in_calendar": false,
+            "event": event,
+            "next": NEXT,
         }))
     }
 

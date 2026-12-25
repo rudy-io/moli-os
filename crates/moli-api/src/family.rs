@@ -14,6 +14,10 @@
 //!   quiet day for the house (`quiet`); both are left out of the file when
 //!   unused, so a book written before reads and is written the same.
 //!
+//! - proposals: events an agent would add (`propose_calendar_event`), kept
+//!   beside the events until a person adds or refuses them: they are in no
+//!   calendar and make no quiet day.
+//!
 //! People are named as the calendar names them (`person` of a calendar):
 //! the children have no account. Anyone of the household reads; anyone but
 //! a guest writes.
@@ -23,12 +27,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use axum::extract::Path as UrlPath;
+use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router};
 use base64::Engine as _;
+use moli_core::{Origin, Value};
 use moli_runtime::Hub;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -43,6 +48,12 @@ const MAX_UPLOAD: usize = 12 * 1024 * 1024;
 /// The most of each kind of thing kept.
 const MAX_ITEMS: usize = 300;
 const MAX_NAME: usize = 80;
+/// The most events agents may have waiting for a person.
+pub(crate) const MAX_PROPOSALS: usize = 20;
+/// The longest place, note or reason an agent may give (as [`short`] keeps).
+const MAX_LINE: usize = MAX_NAME * 2;
+/// The most people an agent may name on one event.
+const MAX_PEOPLE: usize = 20;
 /// Ticks and meals older than this go (the stars they gave stay counted).
 const KEEP_DAYS: i64 = 120;
 
@@ -69,6 +80,24 @@ pub(crate) struct Book {
     /// The school holidays' zone (`A`, `B`, `C`; empty: none), whose holidays
     /// a schedule marked `school` skips.
     pub school_zone: String,
+    /// Events agents propose, until a person decides.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub proposals: Vec<Proposal>,
+}
+
+/// An event an agent proposes. Never changed once kept: a person adds or
+/// refuses exactly what they read.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Proposal {
+    /// Its `id` is the proposal's, and the event's once added.
+    pub event: Event,
+    /// The agent that asks.
+    pub by: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// When (ms).
+    pub at: u64,
 }
 
 /// A time a person is somewhere, again and again: the days of the week, and
@@ -269,6 +298,7 @@ impl Book {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct Family {
     path: Option<PathBuf>,
     /// The school holidays read last: (zone, when (ms), the holidays).
@@ -341,21 +371,180 @@ impl Family {
     /// Changes the book and keeps it; the answer is the book as the page
     /// reads it.
     async fn change(&self, f: impl FnOnce(&mut Book) -> Result<(), Refused>) -> Response {
+        match self.edit(f).await {
+            Ok(((), book)) => shown(&book),
+            Err(r) => r.into_response(),
+        }
+    }
+
+    /// Changes the book and keeps it: what `f` found, and the book after.
+    /// Refused by `f`: nothing is written.
+    async fn edit<T>(
+        &self,
+        f: impl FnOnce(&mut Book) -> Result<T, Refused>,
+    ) -> Result<(T, Book), Refused> {
         let mut book = self.book.lock().await;
         let mut next = book.clone();
-        if let Err(r) = f(&mut next) {
-            return r.into_response();
-        }
+        let found = f(&mut next)?;
         if let Ok(oldest) = today().checked_sub(jiff::Span::new().days(KEEP_DAYS)) {
             next.forget_before(&oldest.to_string());
         }
         if let Err(e) = self.save(&next).await {
             tracing::warn!(error = %e, "famille.json not written");
-            return Refused::Store.into_response();
+            return Err(Refused::Store);
         }
         *book = next;
-        shown(&book)
+        Ok((found, book.clone()))
     }
+
+    /// The book as it is.
+    pub(crate) async fn book(&self) -> Book {
+        self.book.lock().await.clone()
+    }
+
+    /// An agent's event, kept beside the calendar until a person decides.
+    /// The same event already waiting: nothing changes (`Waiting`).
+    pub(crate) async fn propose(
+        &self,
+        event: Event,
+        by: String,
+        reason: Option<String>,
+    ) -> Result<Proposed, String> {
+        let event = checked_proposal(event).map_err(Refused::message)?;
+        let mut waiting = None;
+        let kept = self
+            .edit(|b| {
+                if let Some(same) = b.proposals.iter().find(|p| same_event(&p.event, &event)) {
+                    waiting = Some(same.event.id.clone());
+                    return Err(Refused::NotFound);
+                }
+                if b.proposals.len() >= MAX_PROPOSALS {
+                    return Err(Refused::Invalid(format!(
+                        "{MAX_PROPOSALS} events are waiting for a person already: ask the household to decide on them first"
+                    )));
+                }
+                b.proposals.push(Proposal {
+                    event: event.clone(),
+                    by,
+                    reason,
+                    at: moli_core::now_ms(),
+                });
+                Ok(())
+            })
+            .await;
+        match (waiting, kept) {
+            (Some(id), _) => Ok(Proposed::Waiting(id)),
+            (None, Ok(_)) => Ok(Proposed::Kept(event)),
+            (None, Err(r)) => Err(r.message()),
+        }
+    }
+
+    /// The school holidays of the family's zone (`""`: none chosen), read
+    /// again once a day.
+    pub(crate) async fn school_holidays(&self) -> (String, Vec<Holidays>) {
+        let zone = self.book.lock().await.school_zone.clone();
+        let Some(url) = holidays_url(&zone) else {
+            return (zone, Vec::new());
+        };
+        let mut kept = self.holidays.lock().await;
+        let now = moli_core::now_ms();
+        let fresh = kept
+            .as_ref()
+            .is_some_and(|(z, at, _)| *z == zone && now.saturating_sub(*at) < HOLIDAYS_EVERY_MS);
+        if !fresh {
+            let copy = self
+                .path
+                .as_ref()
+                .and_then(|p| p.parent())
+                .map(|d| d.join(format!("vacances-scolaires-{zone}.ics")));
+            let text = match moli_calendar::online::fetch(&url).await {
+                Ok(bytes) => {
+                    if let Some(copy) = &copy {
+                        let _ = tokio::fs::write(copy, &bytes).await;
+                    }
+                    Some(String::from_utf8_lossy(&bytes).into_owned())
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "school holidays not read");
+                    match &copy {
+                        Some(copy) => tokio::fs::read_to_string(copy).await.ok(),
+                        None => None,
+                    }
+                }
+            };
+            match text {
+                Some(text) => *kept = Some((zone.clone(), now, holidays_of(&text))),
+                // Tried again in an hour rather than at each page.
+                None if kept.as_ref().is_none_or(|(z, _, _)| *z != zone) => {
+                    *kept = Some((
+                        zone.clone(),
+                        now - HOLIDAYS_EVERY_MS + 3_600_000,
+                        Vec::new(),
+                    ));
+                }
+                None => {}
+            }
+        }
+        let list = kept.as_ref().map(|(_, _, l)| l.clone()).unwrap_or_default();
+        (zone, list)
+    }
+}
+
+/// What became of a proposal.
+pub(crate) enum Proposed {
+    /// Kept, as cleaned.
+    Kept(Event),
+    /// The same event waits already (its id).
+    Waiting(String),
+}
+
+/// The same event, whoever proposes it and however its name is spaced.
+fn same_event(a: &Event, b: &Event) -> bool {
+    a.name.to_lowercase() == b.name.to_lowercase()
+        && (&a.day, &a.last, &a.start, &a.end) == (&b.day, &b.last, &b.start, &b.end)
+}
+
+/// An agent's event as kept, or why not. Unlike what a person types, nothing
+/// is cut nor dropped in silence: the agent is told, and writes it again.
+fn checked_proposal(e: Event) -> Result<Event, Refused> {
+    let refuse = |why: &str| Err(Refused::Invalid(why.to_owned()));
+    let filled = |t: &Option<String>| t.as_deref().is_some_and(|t| !t.trim().is_empty());
+    for (what, text) in [("location", &e.location), ("note", &e.note)] {
+        if text
+            .as_deref()
+            .is_some_and(|t| t.trim().chars().count() > MAX_LINE)
+        {
+            return refuse(&format!("{what}: {MAX_LINE} characters at most"));
+        }
+    }
+    if e.people.len() > MAX_PEOPLE || e.people.iter().any(|p| p.trim().chars().count() > MAX_NAME) {
+        return refuse(&format!(
+            "people: {MAX_PEOPLE} names at most, of {MAX_NAME} characters at most"
+        ));
+    }
+    let (start, end) = (filled(&e.start), filled(&e.end));
+    let clean = clean_event(Event {
+        id: String::new(),
+        ..e
+    })?;
+    if clean.last.is_some() && (start || end) {
+        return refuse("an event of several days is all day long: no start nor end");
+    }
+    if end && !start {
+        return refuse("end needs a start");
+    }
+    if clean.start.is_some() && clean.end.is_some() && clean.end <= clean.start {
+        return refuse("end must be after start, the same day");
+    }
+    let now = today();
+    let far = now
+        .checked_add(jiff::Span::new().years(2))
+        .unwrap_or(now)
+        .to_string();
+    if clean.last.as_ref().unwrap_or(&clean.day) < &now.to_string() || clean.day > far {
+        return refuse("an event to come, within two years");
+    }
+    Ok(clean)
 }
 
 fn today() -> jiff::civil::Date {
@@ -376,6 +565,18 @@ enum Refused {
     NotFound,
     Guest,
     Store,
+}
+
+impl Refused {
+    /// Why, for an agent.
+    fn message(self) -> String {
+        match self {
+            Self::Invalid(why) => why,
+            Self::NotFound => moli_i18n::tr!("serveur.famille.inconnu"),
+            Self::Guest => moli_i18n::tr!("serveur.famille.invite"),
+            Self::Store => moli_i18n::tr!("serveur.personnes.pas_ecrit"),
+        }
+    }
 }
 
 impl IntoResponse for Refused {
@@ -1028,6 +1229,76 @@ async fn drop_event(
         .await
 }
 
+/// The journal's name of an agent's proposal. Neither the event's name nor
+/// its day is journaled: agents read the journal, a remote one too.
+pub(crate) fn proposal_setting(id: &str) -> String {
+    format!("famille.propositions.{id}")
+}
+
+/// A person decides on an agent's event: added to the family's calendar as
+/// they read it, or refused. Journaled.
+async fn decide(hub: &Hub, family: &Family, caller: &Caller, id: &str, add: bool) -> Response {
+    if let Err(r) = may_write(caller) {
+        return r.into_response();
+    }
+    let decided = family
+        .edit(|b| {
+            let at = b
+                .proposals
+                .iter()
+                .position(|p| p.event.id == id)
+                .ok_or(Refused::NotFound)?;
+            let proposal = b.proposals.remove(at);
+            if add {
+                too_many(&b.events)?;
+                b.events.push(proposal.event);
+            }
+            Ok(())
+        })
+        .await;
+    let ((), book) = match decided {
+        Ok(done) => done,
+        Err(r) => return r.into_response(),
+    };
+    hub.record_setting(
+        Origin::Ui,
+        Some(caller.describe()),
+        &proposal_setting(id),
+        Some(Value::Text(
+            moli_i18n::tr!("serveur.famille.proposition.proposee").into(),
+        )),
+        Value::Text(
+            moli_i18n::tr(if add {
+                "serveur.famille.proposition.ajoutee"
+            } else {
+                "serveur.famille.proposition.refusee"
+            })
+            .into(),
+        ),
+    );
+    // The other screens read the book again.
+    hub.layout_changed();
+    shown(&book)
+}
+
+async fn add_proposal(
+    State(hub): State<Hub>,
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    decide(&hub, &family, &caller, &id, true).await
+}
+
+async fn refuse_proposal(
+    State(hub): State<Hub>,
+    Extension(family): Fam,
+    caller: Caller,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    decide(&hub, &family, &caller, &id, false).await
+}
+
 #[derive(Deserialize)]
 struct Photos {
     photos: Vec<String>,
@@ -1128,50 +1399,7 @@ async fn school_holidays(Extension(family): Fam, caller: Caller) -> Response {
     if let Err(r) = may_read(&caller) {
         return r.into_response();
     }
-    let zone = family.book.lock().await.school_zone.clone();
-    let Some(url) = holidays_url(&zone) else {
-        return Json(json!({ "zone": zone, "holidays": [] })).into_response();
-    };
-    let mut kept = family.holidays.lock().await;
-    let now = moli_core::now_ms();
-    let fresh = kept
-        .as_ref()
-        .is_some_and(|(z, at, _)| *z == zone && now.saturating_sub(*at) < HOLIDAYS_EVERY_MS);
-    if !fresh {
-        let copy = family
-            .path
-            .as_ref()
-            .and_then(|p| p.parent())
-            .map(|d| d.join(format!("vacances-scolaires-{zone}.ics")));
-        let text = match moli_calendar::online::fetch(&url).await {
-            Ok(bytes) => {
-                if let Some(copy) = &copy {
-                    let _ = tokio::fs::write(copy, &bytes).await;
-                }
-                Some(String::from_utf8_lossy(&bytes).into_owned())
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "school holidays not read");
-                match &copy {
-                    Some(copy) => tokio::fs::read_to_string(copy).await.ok(),
-                    None => None,
-                }
-            }
-        };
-        match text {
-            Some(text) => *kept = Some((zone.clone(), now, holidays_of(&text))),
-            // Tried again in an hour rather than at each page.
-            None if kept.as_ref().is_none_or(|(z, _, _)| *z != zone) => {
-                *kept = Some((
-                    zone.clone(),
-                    now - HOLIDAYS_EVERY_MS + 3_600_000,
-                    Vec::new(),
-                ));
-            }
-            None => {}
-        }
-    }
-    let list = kept.as_ref().map(|(_, _, l)| l.clone()).unwrap_or_default();
+    let (zone, list) = family.school_holidays().await;
     Json(json!({ "zone": zone, "holidays": list })).into_response()
 }
 
@@ -1321,6 +1549,15 @@ pub(crate) fn routes(family: Arc<Family>, humans: &Arc<Sessions>) -> Router<Hub>
         .route(
             "/api/famille/evenements/{id}",
             put(set_event).merge(delete(drop_event)),
+        )
+        // An agent's event (`propose_calendar_event`): a person decides.
+        .route(
+            "/api/famille/propositions/{id}/ajouter",
+            crate::human_only(post(add_proposal), humans),
+        )
+        .route(
+            "/api/famille/propositions/{id}",
+            crate::human_only(delete(refuse_proposal), humans),
         )
         .route(
             "/api/famille/photos/{who}",
@@ -1580,5 +1817,106 @@ mod tests {
         assert!(!book.events[0].quiet);
         let again = serde_json::to_value(&book.events[0]).unwrap();
         assert!(again.get("last").is_none() && again.get("quiet").is_none());
+    }
+
+    fn soon(days: i64) -> String {
+        today()
+            .checked_add(jiff::Span::new().days(days))
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn an_agents_event_is_refused_rather_than_cut() {
+        type Change<'a> = &'a dyn Fn(&mut Event);
+        let event = |f: &dyn Fn(&mut Event)| {
+            let mut e = Event {
+                name: "Congés".into(),
+                day: soon(10),
+                ..Event::default()
+            };
+            f(&mut e);
+            checked_proposal(e).map_err(Refused::message)
+        };
+        assert!(event(&|_| ()).is_ok());
+        assert!(event(&|e| e.last = Some(soon(14))).is_ok());
+        // Begun, not over yet.
+        assert!(
+            event(&|e| {
+                e.day = soon(-2);
+                e.last = Some(soon(2));
+            })
+            .is_ok()
+        );
+        let long = "x".repeat(MAX_LINE + 1);
+        let wrong: [(&str, Change); 9] = [
+            ("name", &|e| e.name = "x".repeat(MAX_NAME + 1)),
+            ("location", &|e| e.location = Some(long.clone())),
+            ("note", &|e| e.note = Some(long.clone())),
+            ("people", &|e| {
+                e.people = vec!["Alex".into(); MAX_PEOPLE + 1];
+            }),
+            ("past", &|e| e.day = soon(-1)),
+            ("far", &|e| e.day = soon(1000)),
+            ("end alone", &|e| e.end = Some("10:00".into())),
+            ("end first", &|e| {
+                e.start = Some("10:00".into());
+                e.end = Some("09:00".into());
+            }),
+            ("hours over days", &|e| {
+                e.last = Some(soon(12));
+                e.start = Some("10:00".into());
+            }),
+        ];
+        for (what, change) in wrong {
+            assert!(event(change).is_err(), "{what}");
+        }
+    }
+
+    #[tokio::test]
+    async fn proposals_wait_apart_once_each_and_no_more_than_the_house_can_read() {
+        let family = Family::open(None);
+        let event = |name: &str| Event {
+            name: name.into(),
+            day: soon(5),
+            quiet: true,
+            ..Event::default()
+        };
+        let Ok(Proposed::Kept(kept)) = family.propose(event("Congés"), "agent".into(), None).await
+        else {
+            panic!("kept");
+        };
+        let Ok(Proposed::Waiting(id)) = family
+            .propose(event("  congés "), "autre".into(), None)
+            .await
+        else {
+            panic!("waiting already");
+        };
+        assert_eq!(id, kept.id);
+        for i in 1..MAX_PROPOSALS {
+            assert!(
+                family
+                    .propose(event(&format!("e{i}")), "agent".into(), None)
+                    .await
+                    .is_ok()
+            );
+        }
+        assert!(
+            family
+                .propose(event("de trop"), "agent".into(), None)
+                .await
+                .is_err()
+        );
+        let book = family.book().await;
+        assert_eq!(book.proposals.len(), MAX_PROPOSALS);
+        assert!(book.events.is_empty(), "in no calendar");
+        // The calendar driver reads the book: no quiet day from a proposal.
+        let text = serde_json::to_string(&book).unwrap();
+        assert!(
+            moli_calendar::famille::parse(&text)
+                .unwrap()
+                .quiet
+                .is_empty()
+        );
     }
 }

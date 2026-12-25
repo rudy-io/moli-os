@@ -7,9 +7,10 @@
   import { calendarPresent } from '../lib/calendars.js';
   import { VIEWS, dayOf, dateOf, addDays, monday, span, step, legend, byDay, holidaysOf, daysOf, waiting, readHiddenCalendars, firstOfMonth, timed, lanes, hoursShown, people, stripes } from '../lib/agenda.js';
   import Icon from '../ui/Icon.svelte';
+  import Proposals from '../ui/Proposals.svelte';
   import { people as household, loadPeople, photoByName } from '../lib/people.svelte.js';
   import { famille, loadFamille, loadHolidays, saveList } from '../lib/famille.svelte.js';
-  import { asAgenda, countdowns, schedulesOn, holidayOn, piecesOf, laned, hourOf } from '../lib/famille.js';
+  import { asAgenda, withFamily, FAMILY_CALENDAR, countdowns, schedulesOn, holidayOn, piecesOf, laned, hourOf } from '../lib/famille.js';
   import EventEditor from '../ui/EventEditor.svelte';
 
   /** « Calendrier »: the family's days, read from across the room (the
@@ -42,12 +43,13 @@
   const look = $derived(span(view, anchor));
   const asking = $derived(look);
   const shownDays = $derived(daysOf(look.from, look.days));
-  const calendars = $derived(legend(data?.calendars));
+  const declared = $derived(withFamily(data?.calendars, t('famille.titre')));
+  const calendars = $derived(legend(declared));
   // One chip and one column per person, whatever their number of calendars.
   const persons = $derived(people(calendars));
   const isOff = (p) => p.keys.every((k) => hidden.has(k));
   // The family's own events (made in Moli), in their people's calendars.
-  const full = $derived(data ? { ...data, events: [...(data.events ?? []), ...asAgenda(famille.book?.events, data.calendars)] } : null);
+  const full = $derived(data ? { ...data, calendars: declared, events: [...(data.events ?? []), ...asAgenda(famille.book?.events, declared)] } : null);
   const perDay = $derived(byDay(full, shownDays, hidden, nowText));
   // The days awaited (the nearest three) and each day's meals.
   const coming = $derived(countdowns(famille.book, today).slice(0, 3));
@@ -57,7 +59,7 @@
   };
   // Making or changing one of the family's own events: { event?, day, photo? }.
   let editor = $state(null);
-  const editorPersons = $derived(persons.filter((p) => p.name.toLowerCase() !== 'famille').map((p) => ({ name: p.name, color: p.color, photo: photo(p.name) })));
+  const editorPersons = $derived(persons.filter((p) => p.name.toLowerCase() !== 'famille' && !p.keys.includes(`${FAMILY_CALENDAR.instance}:${FAMILY_CALENDAR.id}`)).map((p) => ({ name: p.name, color: p.color, photo: photo(p.name) })));
   function editMine(e) {
     const mine = famille.book?.events?.find((x) => x.id === e.moli);
     open = null;
@@ -354,6 +356,8 @@
       {/each}
     </ul>
   {/if}
+
+  <Proposals />
 
   {#each missing as c (`${c.instance}:${c.id}`)}
     <a class="notice" href="#/systeme"><Icon name="info" size={18} />{t('calendrier.adresse_a_donner', { nom: c.name })}</a>
