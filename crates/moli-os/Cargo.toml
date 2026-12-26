@@ -21,6 +21,7 @@ moli-rfxcom2mqtt = { workspace = true, optional = true }
 moli-api.workspace = true
 moli-weather.workspace = true
 moli-hue = { workspace = true, optional = true }
+moli-hue-bt = { workspace = true, optional = true }
 moli-homeassistant = { workspace = true, optional = true }
 moli-overkiz.workspace = true
 moli-dirigera = { workspace = true, optional = true }
@@ -124,6 +125,7 @@ toutes-les-briques = [
     "grdf",
     "homeassistant",
     "hue",
+    "hue-bt",
     "igd",
     "ipp",
     "izypower",
@@ -177,6 +179,7 @@ govee = ["dep:moli-govee"]
 grdf = ["dep:moli-grdf"]
 homeassistant = ["dep:moli-homeassistant"]
 hue = ["dep:moli-hue"]
+hue-bt = ["dep:moli-hue-bt"]
 igd = ["dep:moli-igd"]
 ipp = ["dep:moli-ipp"]
 izypower = ["dep:moli-izypower"]

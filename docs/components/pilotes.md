@@ -76,7 +76,7 @@ Le hub l'appelle quand une surface demande une image : rien n'est récupéré po
 ```toml
 [[driver]]
 id = "enceinte"         # non vide, sans ':' ni '/', unique ; réservés : core, assistant, automations
-kind = "sonos"          # z2m, zwave, rfxcom2mqtt, valetudo, hue, dirigera, tuya, reolink, sonos, philips, frigate, bambu, tapo, lifx, govee, wled, wiz, shelly, igd, synology, proxmox, helpers, calendar, profile
+kind = "sonos"          # z2m, zwave, rfxcom2mqtt, valetudo, hue, hue-bt, dirigera, tuya, reolink, sonos, philips, frigate, bambu, tapo, lifx, govee, wled, wiz, shelly, igd, synology, proxmox, helpers, calendar, profile
 # enabled = false       # désactive l'instance sans la supprimer
 
 [driver.options]        # s'applique au [[driver]] qui précède ; clés inconnues refusées
@@ -1046,6 +1046,28 @@ host = "192.168.1.x"
 - **Identité** : UUID du `device` Hue (ou de la pièce/zone). Le pont lui-même n'est pas publié.
 - **Pièges** : un renommage ou un changement de pièce/zone déclenche un rechargement complet. Flux muet 10 min : réouverture et rechargement. Un message SSE (ou une ligne) qui dépasse 1 Mio sans fin : flux fermé, rouvert et rechargement complet. Les commandes tournent à côté du flux avec un budget de 4,5 s (sous les 5 s du hub). Le message « certificat changé » montre l'empreinte épinglée et celle présentée, et donne la commande `secrets forget <instance> cert_sha256` avec l'identifiant réel de l'instance (la clé part avec l'empreinte). Avec `app_key_env` configuré (même si la variable manque) ou une empreinte de la configuration, il ne conseille pas d'oublier l'empreinte : il dit de refaire la clé, ou de changer `cert_sha256` (les empreintes complètes sont dans le journal). `Bridge` n'affiche jamais la clé en `Debug`.
 - **Tests** : `src/model.rs` sur `integrations/hue/fixtures/resources.json` (pont réel) : pièces commandables, zones jamais, boutons, capteurs, événements partiels, encodage ; `src/bridge.rs` : parseur SSE découpé en morceaux, plafond de 1 Mio (ligne sans fin, `data:` sans ligne vide).
+
+## `hue-bt` : Philips Hue par Bluetooth (`crates/moli-hue-bt`)
+
+- **Couvre** : marche/arrêt, luminosité, température de blanc et couleur des ampoules Hue **sans Bridge**, selon ce que chacune propose. Une instance = toutes celles appairées avec cette machine. Avec un Bridge : pilote `hue`.
+- **Protocole** : Bluetooth, par BlueZ sur le D-Bus du système : **Linux seulement**. L'état tient dans une caractéristique, en suite d'étiquettes (marche, niveau, blanc ou couleur) ; les ordres y sont écrits, les changements en viennent.
+- **Configuration** : aucune option.
+
+```toml
+[[driver]]
+id = "hue-bt"
+kind = "hue-bt"
+```
+
+- **Appairage** : une fois, avec `bluetoothctl` ; jamais par Moli. Une ampoule appairée depuis est vue dans la minute. Sans ampoule appairée, le pilote l'attend et le dit.
+- **En conteneur** : monter `/run/dbus/system_bus_socket` sur `/var/run/dbus/system_bus_socket`. L'utilisateur de Moli (1000 dans l'image) doit exister sur la machine, sinon D-Bus le refuse. Cette prise ouvre aussi les autres services du D-Bus permis à cet utilisateur : à ne monter que pour ce pilote.
+- **Secrets** : aucun chez Moli ; la clé d'appairage reste chez BlueZ.
+- **Identité** : l'adresse Bluetooth de l'ampoule.
+- **Points** : `on` ✎, `brightness` ✎ (1-100 %), `color_temp` ✎ (plage annoncée), `color` ✎ (`#rrggbb`, à pleine intensité : la luminosité est à part). `color_temp` est vide tant que l'ampoule montre une couleur.
+- **Ordres** : un à la fois, publiés après l'accusé de l'ampoule, jamais envoyés après l'échéance du hub. À une ampoule non connectée, un ordre échoue ; comme pour les autres lumières, le hub renvoie un ordre de marche que rien n'a confirmé. Régler la luminosité, le blanc ou la couleur l'allume.
+- **Pièges** : la première connexion échoue souvent (`le-connection-abort-by-local`) : nouvel essai après 0,5 s, puis le double à chaque échec, 60 s au plus ; aussitôt si un autre programme la connecte. Pendant un fondu, l'ampoule annonce les niveaux par où elle passe : la marche est publiée aussitôt, le reste après 0,6 s de calme. BlueZ redémarré : toutes les connexions tombent, le pilote repart.
+- **Pas encore** : effets, appairage depuis Moli.
+- **Tests** : valeurs réelles d'une ampoule (`integrations/hue-bt/fixtures/`) ; et le pilote entier à travers le hub face à un faux BlueZ : ordres, accusé perdu, fondu, connexion refusée puis reprise, ampoule perdue (aussi pendant sa lecture), BlueZ redémarré, connexion partagée, aucune ampoule appairée.
 
 ## `melcloud` : climatiseurs Mitsubishi Electric (`crates/moli-melcloud`)
 
@@ -2678,6 +2700,7 @@ ni pièce native). Il ne déplace jamais rien. Sans argument : plan à blanc ; `
 | `zigbee` | `moli-zigbee` | EZSP sur ASH (série ou TCP), clé Silicon Labs | oui : `permit_join` du coordinateur (sémantique `control` : accord humain pour un agent), `state`, `brightness`, `color_temp`, `color`, thermostat | ZBDongle-E (EmberZNet 7.4.4.0) + Innr RB 287 C |
 | `zwave` | `moli-zwave` | MQTT local (zwave-js-ui) | on/off, niveau | zwave-js-ui (capture réelle anonymisée + on/off sur nœud neutre) |
 | `hue` | `moli-hue` | HTTPS CLIP v2 + SSE, local, épinglé | oui : lumières, pièces ; zones non | pont Philips Hue (CLIP v2) |
+| `hue-bt` | `moli-hue-bt` | Bluetooth, par BlueZ (D-Bus du système) | oui : marche, luminosité, température, couleur (selon l'ampoule) | ampoule couleur LCA007 (micrologiciel 1.163.1) : lecture et ordres |
 | `melcloud` | `moli-melcloud` | HTTPS vers le MELCloud classique, clé de contexte | oui : marche, mode, consigne, ventilateur, ailettes | deux unités air-air (lecture) ; commandes sur l'une |
 | `overkiz` | `moli-overkiz` | HTTPS local 8443, certificat épinglé | selon capacités ; portails/fenêtres explicitement revus et gardés | modèle rejoué hors réseau ; transport et commandes sur simulateur TLS |
 | `voltalis` | `moli-voltalis` | HTTPS vers le service, compte puis jeton de session | oui : marche, mode, consigne, programme | quatre radiateurs `VX_WIRE` (lecture) ; commandes sur l'un |

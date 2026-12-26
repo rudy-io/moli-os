@@ -35,7 +35,7 @@ see [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
   `moli.toml`; a house only sees the pages of what it has:
   - *radio and local protocols*: native Zigbee (EZSP coordinator), Zigbee2MQTT, Matter,
     Z-Wave (through Z-Wave JS UI), RFXCOM, ESPHome;
-  - *lights and plugs*: Hue, IKEA Dirigera, LIFX, WiZ, Govee, WLED, Tapo, Kasa, Meross,
+  - *lights and plugs*: Hue (Bridge or Bluetooth), IKEA Dirigera, LIFX, WiZ, Govee, WLED, Tapo, Kasa, Meross,
     Shelly, Tuya (local, gateways, robot vacuums), Valetudo robot vacuums;
   - *heating and climate*: room thermostats, radiator valves, boiler relay, Viessmann ViCare,
     Daikin, Airzone, MELCloud, Voltalis, heat pump page;
