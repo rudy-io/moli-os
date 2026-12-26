@@ -1607,6 +1607,7 @@ const KINDS: &[&str] = &[
     "rfxcom2mqtt",
     "valetudo",
     "hue",
+    "hue-bt",
     "overkiz",
     "dirigera",
     "enedis",
@@ -1945,6 +1946,8 @@ fn build_driver(
         "govee" => configured_driver(config, moli_govee::Govee::new)?,
         #[cfg(feature = "wled")]
         "wled" => configured_driver(config, moli_wled::Wled::new)?,
+        #[cfg(feature = "hue-bt")]
+        "hue-bt" => configured_driver(config, moli_hue_bt::HueBt::new)?,
         #[cfg(feature = "wiz")]
         "wiz" => configured_driver(config, moli_wiz::Wiz::new)?,
         #[cfg(feature = "voltalis")]

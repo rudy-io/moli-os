@@ -18,7 +18,7 @@ Mesures sur une installation réelle, à côté de son Home Assistant (détail d
 | Échelle | 77 appareils (22 pilotes) | 171 appareils (1 591 entités) |
 
 Ce qui marche aujourd'hui :
-- 25 intégrations : Zigbee (Zigbee2MQTT), Hue, Tuya (local et cloud), Reolink, Sonos (et ses
+- 25 intégrations : Zigbee (Zigbee2MQTT), Hue (Bridge ou Bluetooth), Tuya (local et cloud), Reolink, Sonos (et ses
   annonces vocales), télé Philips, Frigate, Bambu (et son AMS), Klipper, Tapo, LIFX, WLED, WiZ, aspirateurs Valetudo, box UPnP,
   imprimante IPP, l'hôte et les ordinateurs, la présence par Wi-Fi, les aides de la maison,
   la **voiture Tesla** (son API officielle),

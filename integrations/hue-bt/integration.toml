@@ -1,0 +1,30 @@
+[integration]
+id = "hue-bt"
+name = "Philips Hue par Bluetooth (sans Bridge)"
+brands = ["Philips Hue"]
+# The lamp read so far.
+models = ["LCA007"]
+# Bluetooth, through BlueZ on the system D-Bus. Linux only.
+transport = "native"
+driver = "hue-bt"
+crate = "moli-hue-bt"
+
+# Real answers of one colour lamp (firmware 1.163.1), without its name and
+# addresses. Replayed through the driver by moli-hue-bt's tests.
+[[fixture]]
+file = "fixtures/lca007.toml"
+
+[discovery]
+# The lamps already paired with this machine.
+mdns = []
+ssdp = []
+ports = []
+
+[needs]
+secrets = []
+vars = []
+options = []
+
+[origin]
+reused = "aucun code repris. Protocole : valeurs lues sur une ampoule réelle ; HueBLE (MIT), la bibliothèque de l'intégration hue_ble de Home Assistant, lue pour comprendre (rôle des caractéristiques et des étiquettes de l'état), sans rien copier"
+author = "agent"

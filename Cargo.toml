@@ -28,6 +28,7 @@ moli-zwave = { path = "crates/moli-zwave" }
 moli-rfxcom2mqtt = { path = "crates/moli-rfxcom2mqtt" }
 moli-api = { path = "crates/moli-api" }
 moli-hue = { path = "crates/moli-hue" }
+moli-hue-bt = { path = "crates/moli-hue-bt" }
 moli-homeassistant = { path = "crates/moli-homeassistant" }
 moli-overkiz = { path = "crates/moli-overkiz" }
 moli-dirigera = { path = "crates/moli-dirigera" }
@@ -141,6 +142,8 @@ tower-http = { version = "0.7", features = ["compression-gzip", "compression-br"
 tracing = "0.1"
 webpki-roots = "1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+# D-Bus, for the Bluetooth of the machine: pure Rust, no libdbus.
+zbus = { version = "6", default-features = false, features = ["tokio"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -36,7 +36,7 @@ l'étude, voir [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
   `moli.toml` ; une maison ne voit que les pages de ce qu'elle a :
   - *radio et protocoles locaux* : Zigbee natif (coordinateur EZSP), Zigbee2MQTT, Matter,
     Z-Wave (par Z-Wave JS UI), RFXCOM, ESPHome ;
-  - *lumières et prises* : Hue, IKEA Dirigera, LIFX, WiZ, Govee, WLED, Tapo, Kasa, Meross,
+  - *lumières et prises* : Hue (Bridge ou Bluetooth), IKEA Dirigera, LIFX, WiZ, Govee, WLED, Tapo, Kasa, Meross,
     Shelly, Tuya (en local, passerelles, aspirateurs robots), aspirateurs robots Valetudo ;
   - *chauffage et climat* : thermostats de pièce, vannes de radiateur, relais de chaudière,
     Viessmann ViCare, Daikin, Airzone, MELCloud, Voltalis, page de la pompe à chaleur ;
