@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calendarPresent, calendarsDeclared, entries, byMonth, monthName, span, ongoing, reminder, reminderText } from './calendars.js';
+import { calendarPresent, calendarUseful, calendarsDeclared, entries, byMonth, monthName, span, ongoing, reminder, reminderText } from './calendars.js';
 
 const data = {
   today: '2026-12-04',
@@ -20,6 +20,15 @@ test('the card shows only with a calendar driver', () => {
   assert.equal(calendarPresent([{ kind: 'calendar' }, { kind: 'z2m' }]), true);
   assert.equal(calendarPresent([{ kind: 'z2m' }]), false);
   assert.equal(calendarPresent(undefined), false);
+});
+
+test('without the driver, the page shows for the family\'s events and the proposals', () => {
+  const none = [{ kind: 'z2m' }];
+  assert.equal(calendarUseful([{ kind: 'calendar' }], null), true);
+  assert.equal(calendarUseful(none, null), false);
+  assert.equal(calendarUseful(none, { events: [] }), false);
+  assert.equal(calendarUseful(none, { events: [{ id: 'a' }] }), true);
+  assert.equal(calendarUseful(none, { events: [], proposals: [{ event: { id: 'a' } }] }), true);
 });
 
 test('events and holidays come in date order, each with its calendar', () => {

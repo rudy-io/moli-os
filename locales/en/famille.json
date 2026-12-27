@@ -121,5 +121,12 @@
   "famille.evenement.jusquau": "until",
   "famille.evenement.dernier_jour": "Last day (optional)",
   "famille.evenement.calme": "Quiet day",
-  "famille.evenement.calme_aide": "Counts as a weekend for the house’s automations"
+  "famille.evenement.calme_aide": "Counts as a weekend for the house’s automations",
+  "famille.proposition.titre": "Proposed events",
+  "famille.proposition.par": "Proposed by {qui}",
+  "famille.proposition.ajouter": "Add",
+  "famille.proposition.refuser": "Refuse",
+  "famille.proposition.ajouter_nom": "Add “{nom}” to the calendar",
+  "famille.proposition.refuser_nom": "Refuse “{nom}”",
+  "famille.proposition.code": "Enter the house’s code to add or refuse it."
 }

@@ -21,6 +21,7 @@ pub mod admin_key;
 mod assets;
 mod assistant;
 mod automations;
+mod calendar_tools;
 mod calendars;
 mod caller;
 mod changes;
@@ -184,7 +185,7 @@ pub struct Options {
     /// The household's pantry (« Le Cellier »), when `[pantry]` is configured.
     pub pantry: Option<moli_pantry::Pantry>,
     /// The house's time zone (IANA), as resolved at start: shown in
-    /// `/api/system`.
+    /// `/api/system`, and the family book's « today ».
     pub timezone: Option<String>,
     /// Explicit enabled cloud observers; no credentials.
     pub overkiz_cloud:
@@ -244,7 +245,11 @@ fn device_routes() -> Router<Hub> {
 
 /// The house's plan, its phones, its machines, the sky over it, its
 /// calendars.
-fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hub> {
+fn house_routes(
+    humans: &Arc<session::Sessions>,
+    options: &Options,
+    family: &Arc<family::Family>,
+) -> Router<Hub> {
     // The host script writes it next to `home.json`.
     let infra = options
         .home_path
@@ -270,15 +275,7 @@ fn house_routes(humans: &Arc<session::Sessions>, options: &Options) -> Router<Hu
         .merge(weather::routes(options.weather.clone()))
         .merge(pantry::routes(options.pantry.clone(), humans))
         // The family's chores, routines, meals, countdowns and own events.
-        .merge(family::routes(
-            Arc::new(family::Family::open(
-                options
-                    .home_path
-                    .as_deref()
-                    .and_then(std::path::Path::parent),
-            )),
-            humans,
-        ))
+        .merge(family::routes(family.clone(), humans))
         .route("/api/infra", get(rest::infra))
         .layer(Extension(rest::InfraFile(infra)))
         .route("/api/calendars", get(calendars::list))
@@ -575,6 +572,12 @@ fn integration_routes(humans: &Arc<session::Sessions>, options: &Options) -> Rou
         ))))
 }
 
+/// One book for the pages and the agents: two would lose each other's
+/// changes.
+fn family_book(data_dir: Option<&std::path::Path>, options: &Options) -> Arc<family::Family> {
+    Arc::new(family::Family::open(data_dir, options.timezone.as_deref()))
+}
+
 pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Router {
     // The house's data folder, next to home.json.
     let data_dir = options
@@ -584,6 +587,7 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .map(std::path::Path::to_path_buf);
     let allowed = allowed_hosts(options);
     let (humans, gate, persons) = people(&hub, options);
+    let family = family_book(data_dir.as_deref(), options);
     // Moli adds people through the same household the screens use.
     if let (Some(moli), Some(household)) = (&options.assistant, &options.household) {
         moli.set_directory(household.directory());
@@ -608,7 +612,7 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .route("/api/history", get(rest::history))
         .route("/api/bench", get(rest::bench))
         .route("/api/home", get(rest::home))
-        .merge(house_routes(&humans, options))
+        .merge(house_routes(&humans, options, &family))
         .route("/api/system", get(system::system))
         .merge(energy_routes())
         .merge(assistant_routes())
@@ -637,15 +641,15 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .route("/api/automations/{id}/restore", post(automations::restore))
         .merge(changes_routes())
         .route("/api/events", get(sse::events))
-        .merge(connector_routes(&hub, options, &persons, &humans))
+        .merge(connector_routes(&hub, options, &persons, &family, &humans))
         .nest_service(
             "/mcp",
-            mcp::service(&hub, options, &persons, mcp::Route::Full),
+            mcp::service(&hub, options, &persons, &family, mcp::Route::Full),
         )
         // Reads only: what an agent plugged in to look cannot change.
         .nest_service(
             "/mcp/readonly",
-            mcp::service(&hub, options, &persons, mcp::Route::ReadOnly),
+            mcp::service(&hub, options, &persons, &family, mcp::Route::ReadOnly),
         )
         .fallback(assets::serve)
         .layer(Extension(shutdown))
@@ -693,6 +697,7 @@ fn connector_routes(
     hub: &Hub,
     options: &Options,
     persons: &Arc<people::People>,
+    family: &Arc<family::Family>,
     humans: &Arc<session::Sessions>,
 ) -> Router<Hub> {
     // A demo house has no remote connector: nothing of it is anyone's.
@@ -711,6 +716,7 @@ fn connector_routes(
                 hub,
                 options,
                 persons,
+                family,
                 mcp::Route::Connector {
                     scope: level.scope(),
                     cameras: c.options.cameras,

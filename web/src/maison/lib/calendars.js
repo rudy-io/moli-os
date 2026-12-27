@@ -4,6 +4,11 @@
 /** A `calendar` driver is declared: the card only shows then. */
 export const calendarPresent = (drivers) => (drivers ?? []).some((d) => d.kind === 'calendar');
 
+/** Whether the « Calendrier » page has something to show: a `calendar` driver,
+ *  or in a house without one, the family's own events and those an agent
+ *  proposes (`book`: `/api/famille`), which would show nowhere else. */
+export const calendarUseful = (drivers, book) => calendarPresent(drivers) || !!book?.events?.length || !!book?.proposals?.length;
+
 /** Whether Système shows its « Calendrier » card once `/api/calendars` is
  *  read: only when the driver declares calendars (`.ics` files, online
  *  addresses), or to say why they could not be read. Before the answer, the

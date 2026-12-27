@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { weekday, choresOf, stepsOf, countdowns, asAgenda, ingredientsOf, momentOf, schedulesOn, holidayOn, piecesOf, hourOf } from './famille.js';
+import { byDay } from './agenda.js';
+import { weekday, choresOf, stepsOf, countdowns, asAgenda, withFamily, ingredientsOf, momentOf, schedulesOn, holidayOn, piecesOf, hourOf } from './famille.js';
 
 const book = {
   chores: [
@@ -60,6 +61,17 @@ test('the family\'s own events go in their people\'s calendars', () => {
   // Several days: all day long, to the end of its last day.
   const ski = asAgenda([{ id: 's', name: 'Ski', day: '2027-02-13', last: '2027-02-20', start: null, end: null, people: [], quiet: true }], calendars);
   assert.deepEqual([ski[0].start, ski[0].end, ski[0].all_day], ['2027-02-13', '2027-02-21', true]);
+});
+
+test('a house without a declared calendar still sees its own events', () => {
+  for (const none of [undefined, []]) {
+    const calendars = withFamily(none, 'Famille');
+    const events = asAgenda([{ id: 'a', name: 'Dentiste', day: '2026-12-23', start: '10:00', end: '11:00', people: ['Alex'] }], calendars);
+    const shown = byDay({ calendars, events }, ['2026-12-23']).get('2026-12-23');
+    assert.deepEqual(shown.map((e) => [e.name, e.hour, e.person, e.moli]), [['Dentiste', '10:00', 'Famille', 'a']]);
+  }
+  const declared = [{ instance: 'c', id: 'x', name: 'Alex' }];
+  assert.equal(withFamily(declared, 'Famille'), declared);
 });
 
 test('a schedule: its weekdays, the first Wednesday of the month, never on holidays', () => {

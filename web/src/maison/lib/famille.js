@@ -41,6 +41,13 @@ function hourAfter(hour) {
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
 
+/** The calendar the family's own events go in when the house declares none. */
+export const FAMILY_CALENDAR = { instance: 'moli', id: 'famille' };
+
+/** The agenda's calendars, or the family's alone (`name`) when there is none:
+ *  an event without a calendar would show nowhere. */
+export const withFamily = (calendars, name) => (calendars?.length ? calendars : [{ ...FAMILY_CALENDAR, name }]);
+
 /** The family's own events as the agenda gives events: one per person in
  *  their calendar (the bands of a shared event join them again), in the
  *  family's calendar when it is for nobody in particular or for someone
