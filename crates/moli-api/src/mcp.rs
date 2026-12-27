@@ -1651,7 +1651,7 @@ impl MoliMcp {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Propose an event for the family's calendar. It is NOT in the calendar: the house is told, and a person adds it or refuses it from the Calendrier or Famille page. Refused, with the reason, when it breaks a rule (nothing is cut in silence), when it is over or more than two years away, or when 20 events wait already. The same event proposed again changes nothing."
+        description = "Propose an event for the family's calendar. It is NOT in the calendar: the house is told, and a person adds it or refuses it from the Calendrier or Famille page. Refused, with the reason, when it breaks a rule (nothing is cut in silence), when it is over or more than two years away, or when 20 events wait already. The same event proposed again, or in the family's calendar already, changes nothing. Through a remote connector, the answer does not tell these cases apart."
     )]
     async fn propose_calendar_event(
         &self,
@@ -1659,6 +1659,14 @@ impl MoliMcp {
         request: Extensions,
     ) -> Result<CallToolResult, McpError> {
         const NEXT: &str = "A person adds it or refuses it, on the Calendrier or Famille page.";
+        // Neither what the calendar holds nor what others proposed is said
+        // through the connector: the same answer, known or not.
+        let unsaid = || {
+            ok(&json!({
+                "ok": true,
+                "next": "Unless the house knows it already, a person adds it or refuses it, on the Calendrier or Famille page.",
+            }))
+        };
         if self.demo {
             return Ok(fail(&moli_i18n::tr!("serveur.demo.reserve")));
         }
@@ -1689,6 +1697,15 @@ impl MoliMcp {
         };
         let event = match self.family.propose(event, by.clone(), reason).await {
             Ok(crate::family::Proposed::Kept(event)) => event,
+            Ok(_) if self.connector => return unsaid(),
+            Ok(crate::family::Proposed::InCalendar(id)) => {
+                return ok(&json!({
+                    "ok": true,
+                    "id": id,
+                    "in_calendar": true,
+                    "next": "Nothing to do: the family's calendar has it already.",
+                }));
+            }
             // Waiting already: the house was told once, it is not told again.
             Ok(crate::family::Proposed::Waiting(id)) => {
                 return ok(&json!({
@@ -1721,6 +1738,9 @@ impl MoliMcp {
             from: Some(by),
             ts: moli_core::now_ms(),
         });
+        if self.connector {
+            return unsaid();
+        }
         ok(&json!({
             "ok": true,
             "id": event.id,

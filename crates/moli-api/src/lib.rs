@@ -185,7 +185,7 @@ pub struct Options {
     /// The household's pantry (« Le Cellier »), when `[pantry]` is configured.
     pub pantry: Option<moli_pantry::Pantry>,
     /// The house's time zone (IANA), as resolved at start: shown in
-    /// `/api/system`.
+    /// `/api/system`, and the family book's « today ».
     pub timezone: Option<String>,
     /// Explicit enabled cloud observers; no credentials.
     pub overkiz_cloud:
@@ -572,6 +572,12 @@ fn integration_routes(humans: &Arc<session::Sessions>, options: &Options) -> Rou
         ))))
 }
 
+/// One book for the pages and the agents: two would lose each other's
+/// changes.
+fn family_book(data_dir: Option<&std::path::Path>, options: &Options) -> Arc<family::Family> {
+    Arc::new(family::Family::open(data_dir, options.timezone.as_deref()))
+}
+
 pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Router {
     // The house's data folder, next to home.json.
     let data_dir = options
@@ -581,9 +587,7 @@ pub fn router(hub: Hub, shutdown: CancellationToken, options: &Options) -> Route
         .map(std::path::Path::to_path_buf);
     let allowed = allowed_hosts(options);
     let (humans, gate, persons) = people(&hub, options);
-    // One book for the pages and the agents: two would lose each other's
-    // changes.
-    let family = Arc::new(family::Family::open(data_dir.as_deref()));
+    let family = family_book(data_dir.as_deref(), options);
     // Moli adds people through the same household the screens use.
     if let (Some(moli), Some(household)) = (&options.assistant, &options.household) {
         moli.set_directory(household.directory());

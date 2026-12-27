@@ -27,15 +27,8 @@ struct Look {
     days: i64,
 }
 
-fn look(
-    calendars: &[(InstanceId, Arc<Calendar>)],
-    from: Option<&str>,
-    days: Option<i64>,
-) -> Result<Look, String> {
-    let zone = calendars
-        .first()
-        .map_or_else(jiff::tz::TimeZone::system, |(_, c)| c.timezone());
-    let today = jiff::Timestamp::now().to_zoned(zone).date();
+/// `today`: the house's day.
+fn look(today: Date, from: Option<&str>, days: Option<i64>) -> Result<Look, String> {
     let from = match from.map(str::trim).filter(|f| !f.is_empty()) {
         None => today,
         Some(text) => text
@@ -74,7 +67,7 @@ pub(crate) async fn listing(
     days: Option<i64>,
     remote: bool,
 ) -> Result<Value, String> {
-    let look = look(calendars, from, days)?;
+    let look = look(family.today(), from, days)?;
     let (first, after) = (look.from.to_string(), look.to.to_string());
     let mut holidays: Vec<moli_calendar::upcoming::HolidayView> = Vec::new();
     let mut events: Vec<Value> = Vec::new();

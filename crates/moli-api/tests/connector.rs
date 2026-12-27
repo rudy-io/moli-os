@@ -1357,7 +1357,19 @@ async fn the_connector_proposes_an_event_but_reads_only_the_holidays() {
         json!({ "name": "Dentiste", "day": day, "start": "10:00" }),
     )
     .await;
-    assert!(proposed.body.contains("in_calendar"), "{}", proposed.body);
+    assert!(proposed.body.contains("Calendrier"), "{}", proposed.body);
+    // Proposed again, or in the calendar already: not said, the same answer.
+    for known in [
+        json!({ "name": "Dentiste", "day": day, "start": "10:00" }),
+        json!({ "name": "Partis au ski", "day": day }),
+    ] {
+        let again = call("propose_calendar_event", known).await;
+        assert_eq!(again.status, 200, "{}", again.body);
+        assert_eq!(again.body, proposed.body);
+        for unsaid in ["in_calendar", "already_proposed", "\\\"id\\\""] {
+            assert!(!again.body.contains(unsaid), "{unsaid}: {}", again.body);
+        }
+    }
     let listed = call("list_calendar_events", json!({})).await;
     assert!(listed.body.contains("school_holidays"), "{}", listed.body);
     for unseen in ["ski", "Dentiste", "quiet", "proposals", "events\\\""] {

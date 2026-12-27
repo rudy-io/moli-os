@@ -5151,6 +5151,15 @@ async fn an_agent_proposes_an_event_and_a_person_decides() {
     assert_eq!(seen["events"][0]["quiet"], true);
     let (status, _) = request_with(&addr, "POST", &add, None, &pin).await;
     assert_eq!(status, 404, "decided once");
+    // An agent that comes back: it is in the calendar, nobody is asked again.
+    let (known, error) = mcp_call(&addr, "propose_calendar_event", event.clone()).await;
+    assert!(!error, "{known}");
+    assert_eq!(
+        (&known["in_calendar"], &known["id"]),
+        (&json!(true), &json!(id))
+    );
+    let (seen, _) = listed().await;
+    assert_eq!(seen["proposals"], json!([]));
 
     // Another one, refused: gone, in no calendar.
     let mut other = event;

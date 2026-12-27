@@ -4,7 +4,7 @@
   import { t, locale } from '../../lib/i18n.svelte.js';
   import { weatherOf } from '../lib/icons.js';
   import { sky, watchSky, days as forecastDays } from '../lib/sky.svelte.js';
-  import { calendarPresent } from '../lib/calendars.js';
+  import { calendarUseful } from '../lib/calendars.js';
   import { VIEWS, dayOf, dateOf, addDays, monday, span, step, legend, byDay, holidaysOf, daysOf, waiting, readHiddenCalendars, firstOfMonth, timed, lanes, hoursShown, people, stripes } from '../lib/agenda.js';
   import Icon from '../ui/Icon.svelte';
   import Proposals from '../ui/Proposals.svelte';
@@ -301,7 +301,7 @@
   const at = (m) => `${((m - range.first) / (range.last - range.first)) * 100}%`;
   const hourMarks = $derived(Array.from({ length: (range.last - range.first) / 60 + 1 }, (_, i) => range.first + i * 60));
 
-  const present = $derived(calendarPresent(hub.drivers));
+  const present = $derived(calendarUseful(hub.drivers, famille.book));
 </script>
 
 <div class="cal" data-view={view}>

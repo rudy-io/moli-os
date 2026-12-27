@@ -49,13 +49,21 @@
   import { scheduleSpec } from './lib/schedule.js';
   import { themeList, pickTheme, applyTheme } from './lib/themes.js';
   import { readSaved, menuSettings, orderTabs, moveTab } from './lib/menu.js';
-  import { calendarPresent } from './lib/calendars.js';
+  import { calendarPresent, calendarUseful } from './lib/calendars.js';
   import { homeFromQuery, IDLE_CHOICES, readIdle, idleDue, homeAt, sleepDue, anyTrue } from './lib/screen-home.js';
   import CameraTile from './ui/CameraTile.svelte';
 
   let { route, going = route } = $props();
   $effect(() => {
     if (hub.layoutRevision > 0) untrack(() => {void reloadLayout();});
+  });
+
+  // Without a `calendar` driver, the family book says whether there is a
+  // calendar to show; an agent's proposal and its decision change the layout.
+  const bookDecides = $derived(hub.drivers?.length > 0 && !calendarPresent(hub.drivers));
+  $effect(() => {
+    void hub.layoutRevision;
+    if (bookDecides) untrack(() => {void loadFamille();});
   });
 
   // Shown only if the link stays down a few seconds (a blink is not news).
@@ -76,8 +84,8 @@
     // The remote needs a television or a speaker chosen for the living room.
     { path: 'salon', label: 'commun.nav.salon', icon: 'remote', shown: () => salonUseful(home.config) },
     { path: 'pieces', label: 'commun.nav.pieces', icon: 'light-group' },
-    // The family's days, with a `calendar` driver (the wall's page).
-    { path: 'calendrier', label: 'commun.nav.calendrier', icon: 'calendar', shown: () => calendarPresent(hub.drivers) },
+    // The family's days (the wall's page): a `calendar` driver, or an event of the family's own.
+    { path: 'calendrier', label: 'commun.nav.calendrier', icon: 'calendar', shown: () => calendarUseful(hub.drivers, famille.book) },
     { path: 'somfy', label: 'systeme.somfy.page_title', icon: 'shutter', shown: () => somfyPresent(hub.drivers) },
     { path: 'airzone', label: 'airzone_ui.title', icon: 'air-conditioner', shown: () => airzonePresent(hub.drivers) },
     // Chores, routines, meals, rewards, countdowns (the wall's other page).

@@ -499,6 +499,9 @@ En tête des pages Calendrier et Famille : les événements qu'un agent propose
 de la famille, « Refuser » l'efface ; les deux demandent une personne avec le code (sans lui, l'écran
 montre la proposition et dit de l'entrer). Rien à décider : rien ne s'affiche.
 
+Sans pilote `calendar`, la page Calendrier et son onglet s'affichent dès que le carnet de la famille a
+un événement ou une proposition (`calendarUseful`, `lib/calendars.js`) : ce qu'on ajoute se voit.
+
 ## La carte « Calendrier » (`ui/CalendarCard.svelte`)
 
 Dans Système, pour une maison dont le pilote `calendar` (`calendarPresent`, `lib/calendars.js`)
