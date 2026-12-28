@@ -94,6 +94,33 @@ struct File {
     home: Option<Home>,
 }
 
+impl File {
+    /// Forgets the other pairings of the phone `keep`: a push token names one
+    /// app on one phone, so the same token under another id is the same phone
+    /// paired before, and it would hear every notification twice. Returns the
+    /// ids forgotten.
+    fn drop_twins(&mut self, keep: &str) -> Vec<String> {
+        let Some(token) = self
+            .phones
+            .iter()
+            .find(|p| p.id == keep)
+            .and_then(|p| p.push_token.clone())
+            .filter(|t| !t.is_empty())
+        else {
+            return Vec::new();
+        };
+        let twin = |p: &Phone| p.id != keep && p.push_token.as_ref() == Some(&token);
+        let gone = self
+            .phones
+            .iter()
+            .filter(|p| twin(p))
+            .map(|p| p.id.clone())
+            .collect();
+        self.phones.retain(|p| !twin(p));
+        gone
+    }
+}
+
 /// What the app says about the phone. Every field optional (a battery event
 /// alone, a location alone…).
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -182,10 +209,33 @@ impl Registry {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => File::default(),
             Err(e) => return Err(e.into()),
         };
-        Ok(Self {
+        let registry = Self {
             path,
             file: Mutex::new(file),
-        })
+        };
+        registry.settle()?;
+        Ok(registry)
+    }
+
+    /// Phones paired twice before pairing replaced the old entry: the latest
+    /// pairing is the one the app uses.
+    fn settle(&self) -> anyhow::Result<()> {
+        let mut file = self.lock();
+        let mut latest: Vec<(u64, String)> = file
+            .phones
+            .iter()
+            .map(|p| (p.created_ms, p.id.clone()))
+            .collect();
+        latest.sort_by_key(|(created, _)| std::cmp::Reverse(*created));
+        let gone: Vec<String> = latest
+            .iter()
+            .flat_map(|(_, id)| file.drop_twins(id))
+            .collect();
+        if !gone.is_empty() {
+            self.save(&file)?;
+            tracing::info!(phones = ?gone, "phones paired twice: old pairings forgotten");
+        }
+        Ok(())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, File> {
@@ -270,6 +320,7 @@ impl Gateway {
     }
 
     /// A new phone. `name`: the person's word for it (« iPhone de Sam »).
+    /// Paired again (app reinstalled…), it replaces its old pairing.
     pub fn register(
         &self,
         name: &str,
@@ -312,14 +363,18 @@ impl Gateway {
             push_token: push_token.map(str::to_owned),
             person: person.map(str::to_owned),
         };
-        {
+        let replaced = {
             let mut file = self.registry.lock();
-            if file.phones.len() >= MAX_PHONES {
+            file.phones.push(phone.clone());
+            let replaced = file.drop_twins(&phone.id);
+            if file.phones.len() > MAX_PHONES {
+                file.phones.pop();
                 bail!(moli_i18n::tr!("pilotes.phones.trop", max = MAX_PHONES));
             }
-            file.phones.push(phone.clone());
             self.registry.save(&file)?;
-        }
+            replaced
+        };
+        self.gone(&replaced);
         let _ = self.tx.try_send(Event::Registered(phone.clone()));
         tracing::info!(phone = phone.id, name = phone.name, "phone paired");
         Ok(Paired {
@@ -327,6 +382,14 @@ impl Gateway {
             token,
             home: self.home(),
         })
+    }
+
+    /// Old pairings of a phone, already out of the registry: their devices go.
+    fn gone(&self, replaced: &[String]) {
+        for id in replaced {
+            let _ = self.tx.try_send(Event::Removed(id.clone()));
+            tracing::info!(phone = id, "old pairing of the same phone forgotten");
+        }
     }
 
     /// The household's phones.
@@ -452,7 +515,10 @@ impl Gateway {
                 && phone.push_token.as_deref() != Some(token.as_str())
             {
                 phone.push_token = Some(token.clone());
+                let replaced = file.drop_twins(id);
                 self.registry.save(&file)?;
+                drop(file);
+                self.gone(&replaced);
                 tracing::info!(phone = id, "phone push token updated");
             }
         }
@@ -684,8 +750,15 @@ fn publish(ctx: &DriverCtx, phone: &Phone) {
 }
 
 async fn run(this: &Phones, ctx: &mut DriverCtx) -> anyhow::Result<()> {
-    for phone in this.gateway.registry.phones() {
-        publish(ctx, &phone);
+    let phones = this.gateway.registry.phones();
+    // Phones forgotten since: nothing kept of them from before the restart.
+    for id in ctx.known_devices() {
+        if !phones.iter().any(|p| ctx.device_id(&p.id) == id) {
+            ctx.remove_device(&id);
+        }
+    }
+    for phone in &phones {
+        publish(ctx, phone);
     }
     ctx.ready();
     let mut events = this.events.lock().await;
@@ -701,7 +774,8 @@ async fn run(this: &Phones, ctx: &mut DriverCtx) -> anyhow::Result<()> {
             event = events.recv() => match event {
                 Some(Event::Registered(phone)) => publish(ctx, &phone),
                 Some(Event::Report(id, report)) => apply(this, ctx, &id, &report),
-                Some(Event::Removed(id)) => ctx.set_availability(&ctx.device_id(&id), false),
+                // Gone, not offline: an automation would still try to notify it.
+                Some(Event::Removed(id)) => ctx.remove_device(&ctx.device_id(&id)),
                 // The API is gone first when Moli stops: wait for the end.
                 None => {
                     ctx.cancelled().await;
@@ -843,6 +917,51 @@ mod tests {
         assert!(kept.contains("iPhone de Sam"));
         assert!(g.register("", "ios", "", None, None).is_err());
         assert!(g.register("x", "symbian", "", None, None).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_phone_paired_again_replaces_its_old_pairing() {
+        let dir = std::env::temp_dir().join(format!("moli-phones-twice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (g, _phones) = gateway(&dir, config());
+        let pair = |token| g.register("Téléphone", "ios", "", token, None).unwrap();
+        let ids = |g: &Gateway| g.list().into_iter().map(|p| p.id).collect::<Vec<_>>();
+        let (old, other) = (pair(Some("jeton-a")), pair(Some("jeton-b")));
+        // Without a token, nothing says two phones are the same one.
+        let (mute, mute2) = (pair(None), pair(None));
+        let (blank, blank2) = (pair(Some("")), pair(Some("")));
+        let new = pair(Some("jeton-a"));
+        assert!(!g.verify(&old.id, &old.token), "the old pairing is dead");
+        assert!(g.verify(&new.id, &new.token));
+        let kept = [&other, &mute, &mute2, &blank, &blank2, &new].map(|p| p.id.clone());
+        assert_eq!(ids(&g), kept);
+        // The token may only come with a later report.
+        let late = pair(None);
+        let report = Report {
+            push_token: Some("jeton-b".into()),
+            ..Report::default()
+        };
+        g.report(&late.id, report).unwrap();
+        assert!(!g.verify(&other.id, &other.token));
+        assert!(g.verify(&late.id, &late.token));
+
+        // Paired twice under an older Moli: the latest pairing stays.
+        let path = dir.join("phones.json");
+        let mut file: File = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut twin = file.phones.iter().find(|p| p.id == new.id).unwrap().clone();
+        twin.id = "p00000001".into();
+        twin.created_ms -= 1000;
+        file.phones.push(twin);
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let (again, _phones) = gateway(&dir, config());
+        assert_eq!(ids(&again), ids(&g));
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("p00000001")
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
