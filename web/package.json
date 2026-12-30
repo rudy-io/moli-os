@@ -9,7 +9,7 @@
     "test": "node --test"
   },
   "devDependencies": {
-    "@fontsource-variable/figtree": "^5.3.1",
+    "@fontsource-variable/figtree": "^6.0.0",
     "@mdi/js": "^7.4.47",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "svelte": "^5.62.0",
