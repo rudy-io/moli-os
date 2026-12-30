@@ -81,8 +81,8 @@ fn moved(reply: &Reply) -> Vec<&str> {
     reply.actions.iter().map(|a| a.device.as_str()).collect()
 }
 
-/// « Ferme le volet salon sud » closed the west one, and Moli said « south »
-/// (30 Dec. 2026).
+/// « Ferme le volet salon sud » closed the west one, and Moli said « south »;
+/// told of it, the model wrote the west one again (30 Dec. 2026).
 #[tokio::test]
 async fn an_order_goes_to_the_device_that_was_named() {
     let said = "Le volet du salon sud se ferme.";
@@ -96,40 +96,34 @@ async fn an_order_goes_to_the_device_that_was_named() {
         ][..],
     ] {
         let (hub, at) = house().await;
-        let (reply, told) = turn(
-            &hub,
-            lines,
-            vec![
-                set(&[(at(WEST), json!("close"))], said),
-                set(&[(at(SOUTH), json!("close"))], said),
-            ],
-        )
-        .await;
+        let answers = vec![set(&[(at(WEST), json!("close"))], said)];
+        let (reply, _) = turn(&hub, lines, answers).await;
         assert_eq!(moved(&reply), [SOUTH], "{lines:?}");
+        assert_eq!(reply.actions[0].status, "done");
         assert_eq!(reply.reply, said);
-        assert!(told.contains("can_be_set"), "{told}");
-        assert!(
-            hub.state(&moli_core::PointId::from(at(WEST).as_str()))
-                .is_none()
-        );
+        let state = |name: &str| hub.state(&moli_core::PointId::from(at(name).as_str()));
+        assert!(state(SOUTH).is_some() && state(WEST).is_none());
     }
 }
 
+/// The named device does not take that order: nothing leaves, and it is said.
 #[tokio::test]
 async fn an_order_kept_back_is_not_told_as_done() {
     let (hub, at) = house().await;
-    let (reply, _) = turn(
+    let point = at(LAMP).replace("/on", "/brightness");
+    let (reply, told) = turn(
         &hub,
-        &["Ferme le volet salon sud."],
+        &["Règle la lampe buffet à fond"],
         vec![
-            set(&[(at(WEST), json!("close"))], "C'est fermé."),
-            words("Le volet salon sud est fermé."),
+            set(&[(point, json!(100))], "C'est réglé."),
+            words("La lampe buffet est à fond."),
         ],
     )
     .await;
+    assert!(told.contains("can_be_set"), "{told}");
     assert!(reply.actions.is_empty(), "{reply:?}");
     assert!(
-        reply.reply.contains(SOUTH) && !reply.reply.contains("fermé"),
+        reply.reply.contains("Lampe buffet") && !reply.reply.contains("fond"),
         "{}",
         reply.reply
     );

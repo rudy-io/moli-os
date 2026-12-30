@@ -1774,9 +1774,15 @@ impl Assistant {
             run.doubt = true;
             return self.not_asked(args, layout);
         }
-        if let Some(told) = self.misaimed(name, args, layout, run) {
-            return told;
-        }
+        let turned;
+        let args = match self.misaimed(name, args, layout, run) {
+            Some(heard::Astray::KeptBack(told)) => return told,
+            Some(heard::Astray::Turned(right)) => {
+                turned = right;
+                &turned
+            }
+            None => args,
+        };
         match name {
             "get_device" => self.get_device(args, layout),
             "find" => json!({"answer": self.find(args, layout)}),

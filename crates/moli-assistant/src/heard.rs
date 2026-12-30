@@ -35,6 +35,14 @@ pub(crate) struct Asked {
     pub automate: bool,
 }
 
+/// What becomes of an order to another device than the one named.
+pub(crate) enum Astray {
+    /// The same order, to the device named.
+    Turned(Json),
+    /// Nothing leaves: what the model is told.
+    KeptBack(Json),
+}
+
 /// The words of `text`, lowercase, one space around each. Accents stay:
 /// « allume » is an order, « allumé » tells how things are.
 fn padded(text: &str) -> String {
@@ -316,10 +324,12 @@ impl Assistant {
         terms(names)
     }
 
-    /// What the model is told of an order to another device than the one the
-    /// person named: nothing leaves. « Close the south shutter » closed the
+    /// An order to another device than the one the person named. « Close the south shutter » closed the
     /// west one, whose id differs by a few signs, and the reply said « south »
-    /// (30 Dec. 2026). Only when the words say the whole name of a device of
+    /// (30 Dec. 2026); given the right points, the model wrote the west one
+    /// again. So the order is turned to the named device when there is one and
+    /// it takes the same order; else nothing leaves and the model is told.
+    /// What opens the house is never turned. Only when the words say the whole name of a device of
     /// the same kind, and nothing of the ordered one beyond that name.
     pub(crate) fn misaimed(
         &self,
@@ -327,16 +337,18 @@ impl Assistant {
         args: &Json,
         layout: &Layout,
         run: &mut Run,
-    ) -> Option<Json> {
+    ) -> Option<Astray> {
         if run.named.is_empty() {
             return None;
         }
         let snapshot = self.0.hub.snapshot();
+        let mut ordered_key = None;
         let aimed = match tool {
             "set" => {
-                house::resolve_point(args["point"].as_str()?, &snapshot.devices)
-                    .split()?
-                    .0
+                let point = house::resolve_point(args["point"].as_str()?, &snapshot.devices);
+                let (device, key) = point.split()?;
+                ordered_key = Some(key.to_owned());
+                device
             }
             // One light only: several are a room, not a name.
             "ambiance" => match args["lights"].as_array()?.as_slice() {
@@ -375,6 +387,30 @@ impl Assistant {
         if meant.is_empty() || meant.iter().any(|v| ordered(run, &v.device.id)) {
             return None;
         }
+        if let [named] = meant.as_slice()
+            && family != Family::Other
+        {
+            let id = &named.device.id;
+            let mut turned = args.clone();
+            let same = if let Some(key) = &ordered_key {
+                let spec = |v: &DeviceView| {
+                    v.device
+                        .points
+                        .iter()
+                        .find(|p| p.access.write && *p.key == **key)
+                        .map(|p| (p.kind.clone(), p.semantic))
+                };
+                turned["point"] = json!(format!("{id}/{key}"));
+                spec(named).is_some() && spec(named) == spec(&aimed)
+            } else {
+                turned["lights"] = json!([id]);
+                true
+            };
+            if same {
+                tracing::warn!(aimed = %aimed.device.id, named = %id, "an order turned to the device named");
+                return Some(Astray::Turned(turned));
+            }
+        }
         tracing::warn!(aimed = %aimed.device.id, "an order to another device than the one named");
         let names: Vec<&str> = meant.iter().map(|v| house::name_of(v)).collect();
         let told = json!({
@@ -394,7 +430,7 @@ impl Assistant {
                 .iter()
                 .map(|v| (v.device.id.clone(), house::name_of(v).to_owned())),
         );
-        Some(told)
+        Some(Astray::KeptBack(told))
     }
 
     /// The name of what was really ordered, in a spoken reply to an order
