@@ -821,7 +821,7 @@ mod tests {
             .unwrap();
         assert!(!reply.actions.is_empty());
         hush(&mut reply);
-        assert_eq!(reply.reply, "C'est allume.");
+        assert_eq!(reply.reply, "lamp : C'est allume.");
         assert!(reply.end);
     }
 
@@ -909,7 +909,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(answer.text, "C'est allume.");
+        assert_eq!(answer.text, "lamp : C'est allume.");
         assert!(!answer.closes);
     }
 
