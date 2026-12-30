@@ -310,7 +310,7 @@
   "assistant.flyer.events_one": "{count} event read",
   "assistant.flyer.events_other": "{count} events read",
   "assistant.asks.show": "show|display|let me see|i want to see|i'd like to see|bring up",
-  "assistant.asks.act": "turn|switch|set|open|close|shut|start|stop|pause|play|put|dim|raise|lower|lock|unlock|make|press|change|mute|unmute|skip|run|launch|activate|deactivate|enable|disable|increase|decrease|warm|cool|heat|resume|vacuum|clean|dock|plug|unplug|send|announce|i want|i'd like|louder|quieter|brighter|darker|warmer|cooler|next|previous|lights on|lights off|light on|light off",
+  "assistant.asks.act": "turn|switch|set|open|reopen|close|shut|start|restart|stop|pause|play|put|dim|raise|lower|lock|unlock|make|press|change|mute|unmute|skip|run|launch|activate|deactivate|enable|disable|increase|decrease|warm|cool|heat|resume|vacuum|clean|dock|plug|unplug|send|announce|i want|i'd like|louder|quieter|brighter|darker|warmer|cooler|next|previous|lights on|lights off|light on|light off",
   "assistant.asks.act_first": "on|off",
   "assistant.asks.automate": "when|whenever|if|every|each|as soon as|remind|warn|alert|notify|let me know|schedule|automation|automations|automate|routine|scenario|morning|noon|evening|midnight|night|tonight|tomorrow|hour|hours|minutes|monday|tuesday|wednesday|thursday|friday|saturday|sunday|sunrise|sunset",
   "assistant.asks.question": "what|which|how|why|where|who|is the|are the|is my|are my|did the|does the|has the|and what|and how|and why",

@@ -629,6 +629,8 @@ mod tests {
     fn an_order_is_asked_in_words() {
         for said in [
             "Allume le salon.",
+            "Rouvre le volet salon sud.",
+            "Referme la porte",
             "Tu peux éteindre la cuisine ?",
             "Est-ce que tu peux fermer les volets ?",
             "Éteint la lumière.",
