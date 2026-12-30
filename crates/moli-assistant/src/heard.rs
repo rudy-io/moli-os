@@ -3,10 +3,13 @@
 //! carte et ses agents », and the model, left without the screen, ordered a
 //! point nobody has (21 Dec. 2026). So: the house's own names are given to the
 //! transcription (`Assistant::vocabulary`), a spoken turn acts only when the
-//! person's words ask for it (`acts`), and an order that failed is never told
-//! as done (`truthful`).
+//! person's words ask for it (`acts`), an order goes to the device they name
+//! (`misaimed`), and one that failed is never told as done (`truthful`).
+
+use std::collections::BTreeSet;
 
 use moli_core::{DeviceId, PointId, Semantic};
+use moli_runtime::DeviceView;
 use serde_json::{Value as Json, json};
 
 use super::{Action, Assistant, Message, Role, Run, house, word_list};
@@ -106,6 +109,40 @@ pub(crate) fn asked(messages: &[Message]) -> Asked {
     before
 }
 
+/// The words that tell devices apart in `text`: no case, no accents, none of
+/// the little ones (« le volet du salon sud » is said of « Volet salon Sud »).
+fn telling(text: &str) -> BTreeSet<String> {
+    let little = word_list("assistant.asks.little");
+    house::norm(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !little.iter().any(|l| l == w))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The words an order's device is checked against: the last ones said, or
+/// Moli's question when they only say yes to it. None when they speak of
+/// several devices at once (« all the shutters but the south one »).
+pub(crate) fn named(messages: &[Message]) -> BTreeSet<String> {
+    let Some(at) = messages.iter().rposition(|m| m.role == Role::User) else {
+        return BTreeSet::new();
+    };
+    let mut text = messages[at].content.clone();
+    let said = padded(&text);
+    if said.split_whitespace().count() <= MAX_YES_WORDS
+        && starts(&said, "assistant.asks.yes")
+        && let Some(question) = messages[..at]
+            .last()
+            .filter(|m| m.role == Role::Assistant && m.content.trim_end().ends_with('?'))
+    {
+        text = format!("{} {text}", question.content);
+    }
+    if has(&padded(&text), "assistant.asks.several") {
+        return BTreeSet::new();
+    }
+    telling(&text)
+}
+
 /// Whether `tool` is held back: the turn was heard, and the words do not ask
 /// for what it does.
 pub(crate) fn held_back(tool: &str, run: &Run) -> bool {
@@ -183,6 +220,48 @@ pub(crate) fn truthful(reply: String, actions: &[Action]) -> String {
     told.join(" ")
 }
 
+/// The reply of a turn whose order was kept back (`Assistant::misaimed`) and
+/// never given again to the right device: not told as done.
+pub(crate) fn owns_up(reply: String, run: &Run) -> String {
+    let mut left: Vec<&str> = Vec::new();
+    for (id, name) in &run.astray {
+        if !ordered(run, id) && !left.contains(&name.as_str()) {
+            left.push(name);
+        }
+    }
+    let lower = reply.to_lowercase();
+    if left.is_empty()
+        || reply.trim_end().ends_with('?')
+        || word_list("assistant.asks.admits")
+            .iter()
+            .any(|w| lower.contains(w.as_str()))
+    {
+        return reply;
+    }
+    let mut done: Vec<&str> = Vec::new();
+    for action in run.actions.iter().filter(|a| a.status == "done") {
+        if !done.contains(&action.device.as_str()) {
+            done.push(&action.device);
+        }
+    }
+    if done.is_empty() {
+        moli_i18n::tr!("assistant.reply.failed", devices = left.join(", "))
+    } else {
+        moli_i18n::tr!(
+            "assistant.reply.partly_failed",
+            done = done.join(", "),
+            failed = left.join(", ")
+        )
+    }
+}
+
+/// Whether the turn already gave an order to this device.
+fn ordered(run: &Run, id: &DeviceId) -> bool {
+    run.actions
+        .iter()
+        .any(|a| a.status != "failed" && a.point.split().is_some_and(|(d, _)| d == *id))
+}
+
 /// Most of what was heard is in another alphabet: the transcription took the
 /// room for Russian or Chinese (7 Nov. 2026: « Семакия пишет », « 你都好食 »).
 /// The house speaks French or English: nobody spoke to Moli.
@@ -235,6 +314,139 @@ impl Assistant {
                 .map(|v| house::name_of(v).to_owned()),
         );
         terms(names)
+    }
+
+    /// What the model is told of an order to another device than the one the
+    /// person named: nothing leaves. « Close the south shutter » closed the
+    /// west one, whose id differs by a few signs, and the reply said « south »
+    /// (30 Dec. 2026). Only when the words say the whole name of a device of
+    /// the same kind, and nothing of the ordered one beyond that name.
+    pub(crate) fn misaimed(
+        &self,
+        tool: &str,
+        args: &Json,
+        layout: &Layout,
+        run: &mut Run,
+    ) -> Option<Json> {
+        if run.named.is_empty() {
+            return None;
+        }
+        let snapshot = self.0.hub.snapshot();
+        let aimed = match tool {
+            "set" => {
+                house::resolve_point(args["point"].as_str()?, &snapshot.devices)
+                    .split()?
+                    .0
+            }
+            // One light only: several are a room, not a name.
+            "ambiance" => match args["lights"].as_array()?.as_slice() {
+                [one] => DeviceId::from(one.as_str()?),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let aimed = self.0.hub.device(&aimed)?;
+        let family = family_of(&aimed);
+        let said = |v: &DeviceView| -> BTreeSet<String> {
+            let room = layout.room_of(v);
+            let mut words = telling(house::name_of(v));
+            words.extend(telling(&room));
+            if let Some(room) = layout.rooms.iter().find(|r| r.name == room) {
+                words.extend(room.aliases.iter().flat_map(|a| telling(a)));
+            }
+            words.intersection(&run.named).cloned().collect()
+        };
+        let of_aimed = said(&aimed);
+        let meant: Vec<&DeviceView> = snapshot
+            .devices
+            .iter()
+            .filter(|v| v.device.id != aimed.device.id && !layout.hides(v.device.id.as_str()))
+            .filter(|v| v.device.points.iter().any(|p| p.access.write) && family_of(v) == family)
+            .filter(|v| {
+                let name = telling(house::name_of(v));
+                !name.is_empty() && name.is_subset(&run.named)
+            })
+            .filter(|v| {
+                let of_named = said(v);
+                of_aimed.len() < of_named.len() && of_aimed.is_subset(&of_named)
+            })
+            .collect();
+        // The named one has its order: this is another part of the request.
+        if meant.is_empty() || meant.iter().any(|v| ordered(run, &v.device.id)) {
+            return None;
+        }
+        tracing::warn!(aimed = %aimed.device.id, "an order to another device than the one named");
+        let names: Vec<&str> = meant.iter().map(|v| house::name_of(v)).collect();
+        let told = json!({
+            "status": "not_done",
+            "note": moli_i18n::tr!(
+                "assistant.tools.set.misaimed",
+                device = house::name_of(&aimed),
+                named = names.join(", ")
+            ),
+            "named": meant.iter().map(|v| json!({
+                "name": house::name_of(v),
+                "can_be_set": self.writable_points(&v.device.id),
+            })).collect::<Vec<_>>(),
+        });
+        run.astray.extend(
+            meant
+                .iter()
+                .map(|v| (v.device.id.clone(), house::name_of(v).to_owned())),
+        );
+        Some(told)
+    }
+
+    /// The name of what was really ordered, in a spoken reply to an order
+    /// done: heard at once when it is not the device that was meant. A reply
+    /// that names another device is not kept.
+    pub(crate) fn names_done(&self, reply: String, run: &Run) -> String {
+        const LONGEST: usize = 80;
+        if !run.spoken || !run.tools.iter().any(|t| t == "set") {
+            return reply;
+        }
+        let mut done: Vec<(DeviceId, &str)> = Vec::new();
+        for action in &run.actions {
+            let Some((id, _)) = action.point.split() else {
+                return reply;
+            };
+            if action.status != "done" {
+                return reply;
+            }
+            if !done.iter().any(|(d, _)| *d == id) {
+                done.push((id, &action.device));
+            }
+        }
+        // A long reply is an answer, a question is about what comes next.
+        if done.is_empty() || reply.chars().count() > LONGEST || reply.trim_end().ends_with('?') {
+            return reply;
+        }
+        let told = telling(&reply);
+        let says = |name: &str| {
+            let name = telling(name);
+            !name.is_empty() && name.is_subset(&told)
+        };
+        if done.iter().any(|(_, name)| says(name)) {
+            return reply;
+        }
+        let families: Vec<Family> = done
+            .iter()
+            .filter_map(|(id, _)| self.0.hub.device(id))
+            .map(|v| family_of(&v))
+            .collect();
+        let another = self.0.hub.snapshot().devices.iter().any(|v| {
+            says(house::name_of(v))
+                && families.contains(&family_of(v))
+                && v.device.points.iter().any(|p| p.access.write)
+        });
+        let names: Vec<&str> = done.iter().map(|(_, name)| *name).collect();
+        if another || reply == moli_i18n::tr!("assistant.reply.done") {
+            return moli_i18n::tr!("assistant.reply.done_for", devices = names.join(", "));
+        }
+        match names.as_slice() {
+            [name] => moli_i18n::tr!("assistant.reply.done_named", device = name, reply = reply),
+            _ => reply,
+        }
     }
 
     /// What the model is told instead of the tool's result. With the lights it

@@ -64,6 +64,8 @@ pub use voice::{Heard, Speech, SpeechStream, Spoken};
 #[cfg(test)]
 mod before;
 #[cfg(test)]
+mod misaimed_tests;
+#[cfg(test)]
 mod voice_lights_tests;
 
 use std::collections::{HashMap, VecDeque};
@@ -1346,6 +1348,7 @@ impl Assistant {
             // reply of Moli's: still not an order.
             heard_agent: self.relays_agent(&turn.messages),
             asked,
+            named: heard::named(&turn.messages),
             spoken: turn.spoken,
             meanwhile: turn.meanwhile.clone(),
             ..Run::default()
@@ -1561,6 +1564,7 @@ impl Assistant {
             trim_filler(&whole, !run.cards.is_empty())
         };
         let reply = heard::truthful(spoken_reply(&whole, filtered, &run), &run.actions);
+        let reply = self.names_done(heard::owns_up(reply, &run), &run);
         if run.heard_agent {
             self.remember_relay(&reply);
         }
@@ -1769,6 +1773,9 @@ impl Assistant {
             tracing::info!(tool = name, "held back: the words heard do not ask for it");
             run.doubt = true;
             return self.not_asked(args, layout);
+        }
+        if let Some(told) = self.misaimed(name, args, layout, run) {
+            return told;
         }
         match name {
             "get_device" => self.get_device(args, layout),
@@ -2368,6 +2375,10 @@ struct Run {
     /// because they did not (`heard::held_back`).
     asked: heard::Asked,
     doubt: bool,
+    /// The words an order's device is checked against, and the devices they
+    /// named when an order went to another (`Assistant::misaimed`).
+    named: std::collections::BTreeSet<String>,
+    astray: Vec<(DeviceId, String)>,
     /// Orders to points that do not exist, with the step they came in: the
     /// same order given again to the right point takes them off the answer.
     missed: Vec<Missed>,
@@ -4583,7 +4594,7 @@ mod tests {
         .await;
         let reply = moli.turn(spoken("Allume la lampe")).await.unwrap();
         assert_eq!(reply.usage.steps, 1);
-        assert_eq!(reply.reply, "C'est allume.");
+        assert_eq!(reply.reply, "lamp : C'est allume.");
         assert_eq!(reply.actions.len(), 1);
         assert_eq!(reply.actions[0].status, "done");
     }
@@ -4719,7 +4730,7 @@ mod tests {
         let reply = moli.turn(spoken("Allume la lampe.")).await.unwrap();
         assert_eq!(reply.actions.len(), 1, "{reply:?}");
         assert_eq!(reply.actions[0].status, "done");
-        assert_eq!(reply.reply, "C'est allumé.");
+        assert_eq!(reply.reply, "lamp : C'est allumé.");
         let told = asked.lock().unwrap()[1].clone();
         assert!(
             told.contains("lights_here") && told.contains("fake:lamp/on\\"),
@@ -4926,7 +4937,7 @@ mod tests {
         .await;
         let reply = moli.turn(spoken("Allume la lampe")).await.unwrap();
         assert_eq!(reply.usage.steps, 1);
-        assert_eq!(reply.reply, "C'est allume.");
+        assert_eq!(reply.reply, "lamp : C'est allume.");
         assert_eq!(reply.actions.len(), 2);
     }
 

@@ -149,10 +149,13 @@ async fn a_satellite_switches_a_light_in_quiet_hours_and_says_a_short_word() {
         let reply = speak(&moli).await;
         assert!(!is_on(&moli, target), "{target}");
         assert_eq!(reply.actions[0].status, "done", "{target}");
-        // No second model call: the short word, not the fallback.
+        // No second model call: the device's name, not the fallback.
         assert_eq!(
             reply.reply,
-            moli_i18n::tr!("assistant.reply.done"),
+            moli_i18n::tr!(
+                "assistant.reply.done_for",
+                devices = reply.actions[0].device
+            ),
             "{target}"
         );
         let journal = moli.0.hub.journal(1);
