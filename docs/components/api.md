@@ -268,9 +268,10 @@ Règles annexes :
   qui n'en a pas encore (onboarding), jamais **renommer** un appareil déjà nommé (la phrase
   qu'un humain valide parle de ce nom). Refus : `403`. Nom et pièce sont nettoyés (pas de
   caractère de contrôle, espaces simples) et bornés à 60 caractères (`MAX_LABEL`).
-- **Images** : caméra dans une pièce protégée = image réservée à une session humaine
-  (REST) et toujours refusée en MCP. Les heures calmes et `protect_unassigned` ne
-  s'appliquent pas aux images (voir § 7).
+- **Images** : une caméra protégée (dans une pièce protégée, sans pièce avec
+  `protect_unassigned`, ou nommée dans `protected_devices`) réserve ses images, son direct et
+  son passé à une session humaine (REST) ; toujours refusée en MCP. Les heures calmes ne
+  s'appliquent pas aux images.
 - **Pièces protégées orphelines** : une pièce protégée qui ne correspond à aucun appareil
   est signalée dans `guard.unmatched_protected_rooms` et dans les logs (protection qui ne
   s'applique plus, après un renommage côté Hue par exemple).
@@ -405,8 +406,8 @@ Légende « Accès » : **libre** = aucune condition au-delà de la garde `Host`
 | GET | `/api/health` | libre | aucune | `{name:"moli-os", version, stats, guard, drivers}` | aucune |
 | GET | `/api/devices` | libre ; un invité : ses pièces seulement (§ 3.1) | aucune | `Snapshot` : `{devices:[DeviceView], drivers:[DriverView], approvals:[ApprovalRequest], guard}` | aucune |
 | GET | `/api/devices/{id}` | libre ; un invité : ses pièces seulement | `id` = device_id | `DeviceView` | `404` unknown device ; `403` invité, hors de ses pièces |
-| POST | `/api/devices/{id}/live` | comme `/snapshot` (invités refusés ; **humain** dans une pièce protégée) | `{sdp}` : l'offre WebRTC du navigateur (64 Kio au plus) | `{sdp}` : la réponse de l'appareil ; la vidéo va ensuite de l'appareil au navigateur, sans passer par Moli (au réseau de la maison seulement : l'adresse du navigateur vue par Moli est passée à l'appareil) | `400` pas une offre ; `403` ; `404` appareil inconnu / pas de vidéo en direct ; `502` pas de réponse en 10 s ou échec |
-| GET | `/api/devices/{id}/snapshot` | libre ; **humain** si la caméra est dans une pièce protégée | aucune | image brute, `content-type` de la caméra, `cache-control: no-store` | `403` pièce protégée ; `404` appareil inconnu / pas une caméra ; `502` pas d'image en 20 s ou échec |
+| POST | `/api/devices/{id}/live` | comme `/snapshot` (invités refusés ; **humain** si la caméra est protégée) | `{sdp}` : l'offre WebRTC du navigateur (64 Kio au plus) | `{sdp}` : la réponse de l'appareil ; la vidéo va ensuite de l'appareil au navigateur, sans passer par Moli (au réseau de la maison seulement : l'adresse du navigateur vue par Moli est passée à l'appareil) | `400` pas une offre ; `403` ; `404` appareil inconnu / pas de vidéo en direct ; `502` pas de réponse en 10 s ou échec |
+| GET | `/api/devices/{id}/snapshot` | libre ; **humain** si la caméra est protégée (§ 1.4) | aucune | image brute, `content-type` de la caméra, `cache-control: no-store` | `403` caméra protégée ; `404` appareil inconnu / pas une caméra ; `502` pas d'image en 20 s ou échec |
 | GET | `/api/home` | libre | aucune | contenu de `data/home.json` (disposition du dashboard famille), `{}` si absent ; chaque pièce avec `outside` (dehors ou non), et en fin de `rooms` les pièces extérieures que seuls les appareils ou le Plan nomment (`"added": true`) | `500` JSON invalide |
 | POST | `/api/home/cards/{name}` | **humain** | aucune | `{home}` : la carte (`custom:<id>` ou une carte de l'Accueil) mise sur l'Accueil, à la fin de `home.json` › `home` (sans liste, déjà là) ; journalisé | `403` ; `409` sans `home.json` lisible ; `422` carte inconnue |
 | DELETE | `/api/home/cards/{name}` | **humain** | aucune | `{home}` : la carte retirée de l'Accueil (sans liste, une est écrite : l'Accueil d'avant sans elle) ; seule `home` change, écrite comme les autres réglages de `home.json` ; journalisé | `403` ; `409` ; `422` |
@@ -1016,7 +1017,7 @@ gardent rien** : la garde est côté serveur (route, outils coupés, § 1.4 et 1
 | `system_status` | aucun | `{stats, drivers, guard, pending_approvals, comparison_with_home_assistant:{coverage, ha_memory_bytes, moli_memory_bytes, measured_at}\|null}` | dit d'avance à l'agent où et quand il lui faudra un humain |
 | `list_devices` | `room?` (insensible à la casse et aux accents ; pièce de l'étiquette, sinon native), `search?` (sous-chaîne de l'id, du nom natif, du nom d'étiquette ou du modèle) | `{count, devices:[{id, name, room, model, description, online, points:[{key, value, unit?, writable?}]}]}` | `writable: true` seulement sur les points inscriptibles |
 | `get_device` | `device_id` (`device` accepté) | `DeviceView` complet (spécifications, bornes, valeurs permises, état) | `unknown device` |
-| `camera_snapshot` | `device_id` (`device` accepté) | bloc image (base64, type MIME de la caméra) | `unknown device` ; **refusé** pour une pièce protégée : `protected room « … »: images are for humans in the dashboard only` ; délai 20 s |
+| `camera_snapshot` | `device_id` (`device` accepté) | bloc image (base64, type MIME de la caméra) | `unknown device` ; **refusé** pour une caméra protégée : `protected camera (« … »): images are for humans in the dashboard only` ; délai 20 s |
 | `send_command` | `point`, `value` (booléen, nombre ou texte d'énumération ; objet/tableau → texte JSON), `actor?` (nom de l'agent, journalisé) | `{ok:true, point}` ; retenu : `{ok:false, status:"awaiting_human_approval", request:<id>, reason, message:"Not executed. A human must approve this request from the Moli OS dashboard (it expires in 10 minutes). Do not retry; tell the user."}` | l'ordre retenu n'est **pas** une erreur : l'agent doit relayer, pas réessayer. Erreurs : `unknown point`, `point is read-only`, `invalid value: …`, `driver …` |
 | `set_label` | `device_id` (`device` accepté), `name?`, `room?` (`""` efface), `actor?`, `reason?` | `{ok:true, device, label}` | changer la pièce d'un appareil gardé est refusé (`seul un humain peut changer la pièce de cet appareil (…)`) ; gardé dans l'historique (§ 1.7) |
 | `list_rooms` | aucun | `{rooms:[{name, protected, some_devices_protected, quiet_hours, devices:[{id, name, protected}]}], unassigned:[{id, name, protected}], unassigned_protected}` | pièce de l'étiquette, sinon native, comme `list_devices` ; noms comparés sans casse ni accents ; `protected` d'une pièce : la garde retient tout ordre d'agent dans cette pièce ; `protected` d'un appareil : ses ordres d'agent attendent une personne quoi que dise la pièce affichée (une autre pièce à lui, un membre de groupe, un appareil protégé) ; `quiet_hours` : heures calmes propres à la pièce |
@@ -1261,7 +1262,7 @@ lié à Home Assistant.
 | `202` | accepté mais **pas exécuté** : ordre retenu par la garde (`pending`), ou import d'automatismes lancé en tâche de fond | `/api/command`, `/api/automations/import` |
 | `400` | requête mal formée : JSON syntaxiquement invalide, paramètre de requête manquant ou invalide (`point`, `step`…), id d'approbation non numérique, demande refusée par Moli (dernier message non utilisateur, audio absent ou trop court, demande vide, plus de 150 imports), plage d'énergie invalide | rejets axum, `/api/assistant*`, `/api/automations/draft` et `/import`, `/api/energy/series` |
 | `401` | PIN incorrect | `POST /api/session` |
-| `403` | refusé : hôte non autorisé (garde `Host`, texte brut) ; point en lecture seule ; décision d'approbation sans origine `ui` ; changement de pièce gardé ; image d'une pièce protégée sans session ; action d'automatisme réservée à une personne | partout |
+| `403` | refusé : hôte non autorisé (garde `Host`, texte brut) ; point en lecture seule ; décision d'approbation sans origine `ui` ; changement de pièce gardé ; image d'une caméra protégée sans session ; action d'automatisme réservée à une personne | partout |
 | `404` | inconnu : appareil, point, caméra, automatisme ; brique non activée (historique désactivé, pas de `[energy]`, pas de `bench.json`) ; chemin `/api/...` inexistant | |
 | `405` | méthode non prise en charge sur un chemin existant (axum) | |
 | `409` | conflit : **empreinte d'automatisme différente** de la version actuelle (quelqu'un l'a modifiée depuis : relire), ou point d'une décision d'approbation différent de celui de la demande | `/api/automations/{id}/approve`, `/enabled`, `/run`, `/api/approvals/{id}` |

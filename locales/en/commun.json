@@ -400,7 +400,7 @@
   "commun.code.raison_chaque_fois": "This action asks for the code every time.",
   "commun.code.raison_automatisme": "An automation is acting on its own: the house wants to be sure it’s you approving it.",
   "commun.code.raison_calme": "It’s quiet hours: the house wants to be sure it’s you.",
-  "commun.code.raison_protegee": "This room is protected: the house wants to be sure it’s you.",
+  "commun.code.raison_protegee": "This device or room is protected: the house wants to be sure it’s you.",
   "commun.code.raison_defaut": "The house wants to be sure it’s you.",
   "commun.code.erreur": "error {status}",
   "commun.code.min_chiffres": "At least {min} digits.",

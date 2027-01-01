@@ -1633,7 +1633,7 @@ kind = "frigate"
   sans passer par go2rtc. Session par cookie, reconnexion sur 401. Les vidéos passent en flux (jamais gardées en
   mémoire), `Range` transmis (le navigateur peut avancer dans le clip), `Cache-Control: no-store`
   (rien ne reste dans le cache d'un navigateur partagé). Routes
-  `/api/devices/{id}/review/…` : jamais pour un invité ; caméra d'une pièce protégée, personne
+  `/api/devices/{id}/review/…` : jamais pour un invité ; caméra protégée, personne
   connectée avec le code de la maison seulement. Un événement n'est servi que si Frigate le dit
   de la caméra de la route (`/api/events/<id>`, `camera`) : l'id d'un événement d'une autre
   caméra n'ouvre rien. Seuls les noms de caméra que Frigate accepte (`[A-Za-z0-9_-]`) sont pris

@@ -1,11 +1,14 @@
 <script>
   import { onDestroy, onMount, untrack } from 'svelte';
-  import { device, value, home, relative } from '../lib/home.svelte.js';
+  import { device, value, home, hub, nameOf, protectedCamera, refreshSession, relative } from '../lib/home.svelte.js';
+  import { people } from '../lib/people.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
 
   /** A camera image, refreshed every `refresh` seconds while visible.
    *  Battery cameras refresh only when asked: every image wakes them.
+   *  A protected camera shows a padlock to a screen nobody signed in on: a
+   *  tap asks for the code, then its images come.
    *  `onsize(w, h)`: the image's proportions, as each one shows. */
   let { id, name, refresh = 10, battery = false, big = false, onopen = null, onsize = null } = $props();
 
@@ -17,6 +20,8 @@
   let src = $state(null);
   let loading = $state(false);
   let failed = $state(false);
+  // The server wants a person for this camera (the code).
+  let refused = $state(false);
   let shotAt = $state(null);
   // A tab in the background asks for nothing (it catches up when shown).
   let visible = document.visibilityState === 'visible';
@@ -26,11 +31,16 @@
   // Plain values: a parent rebuilding its camera objects does not restart
   // the tile (each restart fetched an image: one per live event).
   const camera = $derived(id);
+  const guarded = $derived(protectedCamera(id));
+  const human = $derived(hub.session?.human === true);
+  // A guest's code opens nothing more: they keep « no image ».
+  const locked = $derived(refused && people.me?.role !== 'guest');
   const every = $derived(!battery && refresh > 0 ? refresh * 1000 : 0);
 
   async function load(asked = false) {
     if (loading || !visible) return;
-    if (!asked && Date.now() - lastAt < MIN_GAP) return;
+    // Refused: nothing to ask again before the code (or another room).
+    if (!asked && (refused || Date.now() - lastAt < MIN_GAP)) return;
     lastAt = Date.now();
     loading = true;
     // A request left hanging (Moli restarting, a slow camera, the browser's
@@ -40,6 +50,14 @@
     const timer = setTimeout(() => abort.abort(), LOAD_TIMEOUT);
     try {
       const res = await fetch(`/api/devices/${encodeURIComponent(id)}/snapshot`, { signal: abort.signal });
+      if (res.status === 403 && protectedCamera(id)) {
+        refused = true;
+        // The last image was a person's: gone with their session.
+        if (src) URL.revokeObjectURL(src);
+        src = null;
+        // It lapsed without this page knowing: the next code must be seen.
+        if (hub.session?.human) refreshSession();
+      }
       if (!res.ok) throw new Error(res.status);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -57,12 +75,25 @@
       src = url;
       shotAt = Date.now();
       failed = false;
+      refused = false;
     } catch {
       failed = true;
     } finally {
       clearTimeout(timer);
       loading = false;
     }
+  }
+
+  /** The code, then the image. */
+  function unlock() {
+    // « protected »: the sheet says why in its own words (`PinSheet`).
+    home.held = { label: name || nameOf(id), reason: 'protected camera', custom: () => load(true), above: true };
+  }
+
+  function tap() {
+    if (locked) unlock();
+    else if (onopen) onopen(id);
+    else load(true);
   }
 
   function onVisibility() {
@@ -77,6 +108,9 @@
 
   $effect(() => {
     void camera;
+    // The code typed, the camera in another room: asked again at once.
+    void human;
+    void guarded;
     const ms = every;
     // Untracked: `load` reads and writes `loading`, which must not restart this.
     untrack(() => load(true));
@@ -103,9 +137,11 @@
 </script>
 
 <figure class="cam" class:big>
-  <button class="frame" onclick={() => (onopen ? onopen(id) : load(true))} aria-label={t(onopen ? 'salon.camera.agrandir' : 'salon.camera.actualiser', { nom: name })}>
+  <button class="frame" onclick={tap} aria-label={t(locked ? 'salon.camera.deverrouiller' : onopen ? 'salon.camera.agrandir' : 'salon.camera.actualiser', { nom: name })}>
     {#if src}
       <img {src} alt={t('salon.camera.image', { nom: name })} onload={(e) => onsize?.(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)} />
+    {:else if locked}
+      <span class="placeholder"><Icon name="lock" size={34} /><small>{t('salon.camera.protegee')}</small><span class="chip cool">{t('salon.camera.saisir_code')}</span></span>
     {:else}
       <span class="placeholder"><Icon name="cctv" size={34} /><small>{failed ? t('salon.camera.indisponible') : t('salon.camera.chargement')}</small></span>
     {/if}

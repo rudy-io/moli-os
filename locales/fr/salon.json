@@ -80,7 +80,7 @@
 
   "salon.cameras.titre": "Caméras",
   "salon.cameras.sous_titre": "Ce qui se passe autour de la maison. Touche une image pour l’agrandir.",
-  "salon.cameras.protegee": "Pièce protégée : visible par toi seul",
+  "salon.cameras.protegee": "Caméra protégée : visible par toi seul",
   "salon.cameras.aucune": "Aucune caméra pour l’instant.",
   "salon.cameras.camera": "Caméra {nom}",
   "salon.cameras.direct_impossible": "Le direct ne passe pas d’ici : voici les images de la caméra.",
@@ -100,6 +100,9 @@
   "salon.camera.actualiser": "{nom} : actualiser",
   "salon.camera.image": "Image de la caméra {nom}",
   "salon.camera.indisponible": "Image indisponible",
+  "salon.camera.protegee": "Caméra protégée",
+  "salon.camera.saisir_code": "Saisir le code",
+  "salon.camera.deverrouiller": "{nom} : saisir le code pour voir la caméra",
   "salon.camera.chargement": "Chargement…",
   "salon.camera.batterie": "Batterie",
   "salon.camera.toucher_voir": "touche pour voir",

@@ -126,8 +126,8 @@ un humain.**
   casse ; un appareil est protégé si **l'une** de ses pièces (étiquette ou pièce native,
   ou celles des membres d'un groupe) l'est.
 - `protected_devices` : la même règle pour un appareil précis, quelle que soit sa pièce (la
-  prise qui alimente la box), sur tous ses points. Un automatisme validé par un humain reste
-  obéi ; son éditeur signale l'appareil.
+  prise qui alimente la box), sur tous ses points, et pour ses images si c'est une
+  caméra. Un automatisme validé par un humain reste obéi ; son éditeur signale l'appareil.
 - `protected_points` : la même règle pour une seule valeur (`"<appareil>/<clé>"`) : la prise
   d'une multiprise derrière un ordinateur ou un congélateur, sans protéger ses voisines.
 - `notify_images` : les caméras d'une pièce (ou d'un appareil) protégée dont un automatisme
@@ -193,7 +193,8 @@ les journaux, voir [installation.md](installation.md)). Détail : [api.md § 1.2
 ## Images des caméras (`moli-runtime/src/media.rs`)
 
 Un pilote fournit une `SnapshotSource` par caméra (`ctx.provide_snapshots`). `hub.camera_image`
-l'appelle (20 s maxi) sans tenir de verrou. Une caméra d'une pièce protégée n'est montrée
+l'appelle (20 s maxi) sans tenir de verrou. Une caméra protégée (sa pièce, aucune pièce avec
+`protect_unassigned`, ou elle-même dans `protected_devices`) n'est montrée
 **qu'à une session humaine** ; l'outil MCP la refuse toujours ; l'assistant ne voit jamais
 d'images.
 
