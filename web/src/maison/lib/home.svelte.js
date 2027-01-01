@@ -318,6 +318,19 @@ export const protectedRoom = (name) =>
     ),
   );
 
+/** Whether the house shows this camera to a person only, as the server judges
+ *  it (`Hub::image_protection`): each of its rooms counts (the label's and its
+ *  own), no room at all with `protect_unassigned`, and `protected_devices`. */
+export function protectedCamera(id) {
+  const d = device(id);
+  const guard = hub.guard;
+  if (!d || !guard) return false;
+  if ((guard.protected_devices ?? []).includes(id)) return true;
+  const rooms = [d.label?.room, d.native_room].filter(Boolean);
+  if (!rooms.length) return guard.protect_unassigned === true;
+  return rooms.some((room) => protectedRoom(roomNamed(room)));
+}
+
 /** A device the house watches: it has an `alert` point and says itself
  *  whether it is well (the « Parc » page). */
 export const watches = (d) => (d?.points ?? []).some((p) => p.semantic === 'alert');

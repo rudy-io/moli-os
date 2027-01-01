@@ -565,7 +565,7 @@ async fn mcp_reads_a_device_by_device_id_or_device() {
         )),
     )
     .await;
-    assert!(body.contains("protected room"), "{body}");
+    assert!(body.contains("protected camera"), "{body}");
 }
 
 #[tokio::test]
@@ -5040,5 +5040,109 @@ async fn a_delete_request_is_told_once_and_journaled() {
     ] {
         let (answer, error) = mcp_call(&addr, tool, args).await;
         assert!(error, "{tool}: {answer}");
+    }
+}
+
+/// A camera in no room, with a one-pixel answer.
+struct Camera;
+
+#[derive(Debug)]
+struct Lens;
+
+impl moli_runtime::media::SnapshotSource for Lens {
+    fn snapshot(&self) -> BoxFuture<'_, anyhow::Result<moli_runtime::media::Image>> {
+        Box::pin(async {
+            Ok(moli_runtime::media::Image {
+                content_type: "image/jpeg".into(),
+                bytes: vec![0xFF, 0xD8, 0xFF, 0xD9],
+            })
+        })
+    }
+}
+
+impl Driver for Camera {
+    fn kind(&self) -> &'static str {
+        "camera"
+    }
+
+    fn run<'a>(&'a self, ctx: &'a mut DriverCtx) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let id = ctx.device_id("cam");
+            ctx.upsert_device(Device {
+                id: id.clone(),
+                instance: ctx.instance().clone(),
+                native_name: "cam".into(),
+                manufacturer: None,
+                model: None,
+                description: None,
+                native_room: None,
+                members: Vec::new(),
+                points: Vec::new(),
+            });
+            ctx.provide_snapshots(&id, Arc::new(Lens));
+            ctx.ready();
+            ctx.cancelled().await;
+            Ok(())
+        })
+    }
+}
+
+/// A camera is protected by its room, by having none (`protect_unassigned`)
+/// or by itself (`protected_devices`): its images are then for a person with
+/// the code, never for an agent.
+#[tokio::test]
+async fn a_protected_camera_shows_itself_to_a_person_only() {
+    use moli_runtime::guard::GuardPolicy;
+    let open = GuardPolicy::default;
+    for (guard, protected) in [
+        (open(), false),
+        (
+            GuardPolicy {
+                protect_unassigned: true,
+                ..open()
+            },
+            true,
+        ),
+        (
+            GuardPolicy {
+                protected_devices: vec!["fake:cam".into()],
+                ..open()
+            },
+            true,
+        ),
+    ] {
+        let hub = Hub::new(HubOptions {
+            guard,
+            ..HubOptions::default()
+        })
+        .unwrap();
+        spawn_driver(
+            &hub,
+            InstanceId::from("fake"),
+            Arc::new(Camera),
+            CancellationToken::new(),
+        );
+        for _ in 0..200 {
+            if hub.device(&"fake:cam".into()).is_some_and(|d| d.camera) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let options = moli_api::Options {
+            ui_pin: Some(moli_api::UiPin::new("482915")),
+            ..moli_api::Options::default()
+        };
+        let addr = serve(&hub, &options).await;
+        let path = "/api/devices/fake:cam/snapshot";
+
+        let (status, body) = request(&addr, "GET", path, None).await;
+        assert_eq!(status, if protected { 403 } else { 200 }, "{body}");
+        let (answer, refused) =
+            mcp_call(&addr, "camera_snapshot", json!({ "device_id": "fake:cam" })).await;
+        assert_eq!(refused, protected, "{answer}");
+
+        let pin = pin_session(&addr, "482915").await;
+        let (status, _) = request_with(&addr, "GET", path, None, &pin).await;
+        assert_eq!(status, 200);
     }
 }

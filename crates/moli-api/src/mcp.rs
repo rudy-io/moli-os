@@ -963,7 +963,7 @@ impl MoliMcp {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "A fresh image from a camera (devices listed with `camera: true`). Cameras in protected rooms are refused: only a human in the dashboard may look into those rooms."
+        description = "A fresh image from a camera (devices listed with `camera: true`). Protected cameras (a protected room, a protected device, no room in a house that protects those) are refused: only a human in the dashboard may look at them."
     )]
     async fn camera_snapshot(
         &self,
@@ -975,9 +975,9 @@ impl MoliMcp {
         if self.hub.describe(&id).is_none() {
             return Ok(fail("unknown device"));
         }
-        if let Some(room) = self.hub.protected_room(&id) {
+        if let Some(room) = self.hub.image_protection(&id) {
             return Ok(fail(&format!(
-                "protected room « {room} »: images are for humans in the dashboard only"
+                "protected camera (« {room} »): images are for humans in the dashboard only"
             )));
         }
         match self.hub.camera_image(&id).await {

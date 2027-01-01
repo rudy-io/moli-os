@@ -857,12 +857,12 @@ pub(crate) async fn live(
             &moli_i18n::tr!("serveur.personnes.invite_limite"),
         );
     }
-    if let Some(room) = hub.protected_room(&id)
+    if let Some(room) = hub.image_protection(&id)
         && !humans.is_human(&headers, &caller.key)
     {
         return error(
             StatusCode::FORBIDDEN,
-            &moli_i18n::tr!("serveur.camera.piece_protegee", room = room),
+            &moli_i18n::tr!("serveur.camera.protegee", room = room),
         );
     }
     if body.sdp.len() > MAX_SDP || !body.sdp.starts_with("v=0") {
@@ -882,7 +882,7 @@ pub(crate) async fn live(
     }
 }
 
-/// A fresh camera image. A camera in a protected room shows itself only to
+/// A fresh camera image. A protected camera (its room, itself) shows itself only to
 /// a human session (PIN): an agent or a script never looks into a bedroom.
 pub(crate) async fn snapshot(
     State(hub): State<Hub>,
@@ -903,12 +903,12 @@ pub(crate) async fn snapshot(
             &moli_i18n::tr!("serveur.personnes.invite_limite"),
         );
     }
-    if let Some(room) = hub.protected_room(&id)
+    if let Some(room) = hub.image_protection(&id)
         && !humans.is_human(&headers, &caller.key)
     {
         return error(
             StatusCode::FORBIDDEN,
-            &moli_i18n::tr!("serveur.camera.piece_protegee", room = room),
+            &moli_i18n::tr!("serveur.camera.protegee", room = room),
         );
     }
     match hub.camera_image(&id).await {

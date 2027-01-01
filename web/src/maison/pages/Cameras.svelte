@@ -1,5 +1,5 @@
 <script>
-  import { home, hub, roomOf, hidden, protectedRoom, nameOf, clock, relative, deviceKind } from '../lib/home.svelte.js';
+  import { home, hub, hidden, protectedCamera, nameOf, clock, relative, deviceKind } from '../lib/home.svelte.js';
   import { t } from '../../lib/i18n.svelte.js';
   import Icon from '../ui/Icon.svelte';
   import CameraTile from '../ui/CameraTile.svelte';
@@ -15,12 +15,12 @@
     const others = Object.values(hub.devices)
       .filter((d) => deviceKind(d) === 'camera' && !known.has(d.id) && !hidden(d.id))
       .map((d) => ({ id: d.id, name: nameOf(d.id), refresh: 15 }));
-    return [...listed, ...others].map((c) => ({ ...c, locked: protectedRoom(roomOf(hub.devices[c.id]) ?? '') }));
+    return [...listed, ...others].map((c) => ({ ...c, locked: protectedCamera(c.id) }));
   });
 
-  // A camera in a protected room plays live for a human session (the code),
-  // as the server allows its images and its live view; for anyone else, its
-  // images only (the server would refuse the offer).
+  // A protected camera plays live for a human session (the code),
+  // as the server allows its images and its live view; anyone else gets its
+  // tile, locked (the server would refuse the offer).
   const liveAllowed = (cam) => !cam.locked || hub.session?.human === true;
 
   let open = $state(null);
@@ -116,7 +116,7 @@
     {#each cameras as cam (cam.id)}
       <div class="slot">
         <CameraTile id={cam.id} name={cam.name} refresh={cam.refresh} battery={cam.battery} onopen={(id) => openAt(id)} />
-        {#if cam.locked}<span class="chip cool lock"><Icon name="lock" size={14} />{t('salon.cameras.protegee')}</span>{/if}
+        {#if cam.locked && hub.session?.human}<span class="chip cool lock"><Icon name="lock" size={14} />{t('salon.cameras.protegee')}</span>{/if}
       </div>
     {:else}
       <p class="muted">{t('salon.cameras.aucune')}</p>

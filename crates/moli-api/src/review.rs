@@ -48,12 +48,12 @@ fn source(
             moli_i18n::tr!("serveur.personnes.invite_limite"),
         ));
     }
-    if let Some(room) = hub.protected_room(&id)
+    if let Some(room) = hub.image_protection(&id)
         && !humans.is_human(headers, &caller.key)
     {
         return Err((
             StatusCode::FORBIDDEN,
-            moli_i18n::tr!("serveur.camera.piece_protegee", room = room),
+            moli_i18n::tr!("serveur.camera.protegee", room = room),
         ));
     }
     hub.review_source(&id).ok_or_else(|| {

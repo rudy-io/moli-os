@@ -219,6 +219,10 @@ Ce que le réglage ne change pas :
   d'un groupe compris) et **appareils sans pièce** (`protect_unassigned`) : l'ordre attend une
   personne, comme pour la famille au tableau de bord.
 - **`dashboard = "pin"`** : tout ordre attend le code, celui-ci aussi.
+- **Images d'une caméra protégée** (sa pièce, aucune pièce avec `protect_unassigned`, ou elle-même
+  dans `protected_devices`) : image, direct et passé pour une personne avec le code seulement, jamais
+  pour un agent (`Hub::image_protection`, `a_protected_camera_shows_itself_to_a_person_only` dans
+  `crates/moli-api/tests/http.rs`).
 - **Image jointe à un message** (`notify` + `image`) : une caméra d'une pièce ou d'un appareil
   protégé est refusée à la vérification (même pour une clé d'administration) et retirée à
   l'envoi, sauf si une personne l'a écrite dans `[guard] notify_images` (fichier seulement).

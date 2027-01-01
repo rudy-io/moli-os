@@ -73,7 +73,7 @@
   "serveur.code.notice_suspendu_internet": "{max} wrong passwords or codes from the Internet in under an hour: signing in from the Internet is suspended for an hour. At home, the code still works.",
   "serveur.code.journal_installation": "first start: open the dashboard (http://<this machine’s address>:8790) and type this setup code",
   "serveur.session.humain_seulement": "only a person (with the code) can send this",
-  "serveur.camera.piece_protegee": "protected room “{room}”: images are for a human session only",
+  "serveur.camera.protegee": "protected camera (“{room}”): images are for a human session only",
   "serveur.impression.tableau_seulement": "printing: from the house’s dashboard only",
   "serveur.impression.type_manquant": "document type missing (content-type)",
   "serveur.impression.trop_lourde": "page too large (16 MB at most)",

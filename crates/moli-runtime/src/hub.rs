@@ -1481,14 +1481,21 @@ impl Hub {
         None
     }
 
+    /// What protects this camera's images: the protected room it is in (or
+    /// none, with `protect_unassigned`), or itself (`protected_devices`).
+    /// They are then for a human session only.
+    #[must_use]
+    pub fn image_protection(&self, camera: &DeviceId) -> Option<String> {
+        self.protected_room(camera)
+            .or_else(|| self.protected_device(camera))
+    }
+
     /// Why an automation may not attach this camera's image to a message:
     /// the protected room (or device) it is in, unless a person listed it in
     /// `[guard] notify_images`. Read again when the message leaves.
     #[must_use]
     pub fn notify_image_refused(&self, camera: &DeviceId) -> Option<String> {
-        let protection = self
-            .protected_room(camera)
-            .or_else(|| self.protected_device(camera))?;
+        let protection = self.image_protection(camera)?;
         let listed = self
             .0
             .opts

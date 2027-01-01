@@ -80,7 +80,7 @@
 
   "salon.cameras.titre": "Cameras",
   "salon.cameras.sous_titre": "What’s going on around the house. Tap a picture to enlarge it.",
-  "salon.cameras.protegee": "Protected room: only you can see it",
+  "salon.cameras.protegee": "Protected camera: only you can see it",
   "salon.cameras.aucune": "No cameras yet.",
   "salon.cameras.camera": "{nom} camera",
   "salon.cameras.direct_impossible": "Live video cannot reach this browser: here are the camera’s images.",
@@ -100,6 +100,9 @@
   "salon.camera.actualiser": "{nom}: refresh",
   "salon.camera.image": "{nom} camera image",
   "salon.camera.indisponible": "Image unavailable",
+  "salon.camera.protegee": "Protected camera",
+  "salon.camera.saisir_code": "Enter the code",
+  "salon.camera.deverrouiller": "{nom}: enter the code to see the camera",
   "salon.camera.chargement": "Loading…",
   "salon.camera.batterie": "Battery",
   "salon.camera.toucher_voir": "tap to view",

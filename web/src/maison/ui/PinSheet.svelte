@@ -153,8 +153,8 @@
 
 <svelte:window onkeydown={onkey} />
 
-<div class="scrim" role="presentation" onclick={dismissHeld}></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-label={t('commun.code.confirmer')}>
+<div class="scrim" class:above={home.held?.above} role="presentation" onclick={dismissHeld}></div>
+<div class="sheet" class:above={home.held?.above} role="dialog" aria-modal="true" aria-label={t('commun.code.confirmer')}>
   <span class="lock"><Icon name="lock" size={26} /></span>
   <h2>{mode === 'enter' ? (home.held?.label ?? t('commun.code.cette_action')) : mode === 'current' ? t('commun.code.actuel') : t('commun.code.nouveau')}</h2>
   <p class="why">{reason}</p>
@@ -208,6 +208,12 @@
     justify-items: center;
     text-align: center;
     gap: 8px;
+  }
+
+  /* Asked from a window over the page (the alarm's, the doorbell's). */
+  .scrim.above,
+  .sheet.above {
+    z-index: 9100;
   }
 
   .lock {

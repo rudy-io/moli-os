@@ -400,7 +400,7 @@
   "commun.code.raison_chaque_fois": "Cette action demande le code à chaque fois.",
   "commun.code.raison_automatisme": "Un automatisme agit tout seul : la maison demande que ce soit bien toi qui le valides.",
   "commun.code.raison_calme": "Ce sont les heures calmes : la maison demande que ce soit bien toi.",
-  "commun.code.raison_protegee": "Cette pièce est protégée : la maison demande que ce soit bien toi.",
+  "commun.code.raison_protegee": "Cet appareil ou cette pièce est protégé : la maison demande que ce soit bien toi.",
   "commun.code.raison_defaut": "La maison demande que ce soit bien toi.",
   "commun.code.erreur": "erreur {status}",
   "commun.code.min_chiffres": "{min} chiffres au moins.",

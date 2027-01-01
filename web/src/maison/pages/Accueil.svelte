@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import AppVersion from '../ui/AppVersion.svelte';
-  import { home, hub, value, device, hidden, shownOn, clock, num, relative, lastSeen, roomList, lampsOf, nameOf, doorOpen, dangers, lowBattery, deviceKind, alarmDevices, act, pending, roomOf, protectedRoom } from '../lib/home.svelte.js';
+  import { home, hub, value, device, hidden, shownOn, clock, num, relative, lastSeen, roomList, lampsOf, nameOf, doorOpen, dangers, lowBattery, deviceKind, alarmDevices, act, pending, roomOf, protectedCamera } from '../lib/home.svelte.js';
   import { isPrinter, phase } from '../lib/printers.js';
   import { heatsOnly } from '../lib/radiator.js';
   import { t, locale } from '../../lib/i18n.svelte.js';
@@ -251,7 +251,7 @@
   // The door plays live (WebRTC, straight from the camera) where this
   // browser reaches it: at home, or away too where the house opened its
   // cameras' WebRTC port (home.json `live_outside`); never for a protected
-  // room (its live view needs a person). Elsewhere, or when the live view
+  // camera (its live view needs a person). Elsewhere, or when the live view
   // fails, its images every 15 s.
   const atHome = $derived(!['access', 'outside'].includes(hub.session?.via));
   const liveHere = $derived(atHome || cfg.live_outside === true);
@@ -294,7 +294,7 @@
       pageShown &&
       !idle &&
       !!hub.devices[bell.id]?.live &&
-      (hub.session?.human === true || !protectedRoom(roomOf(hub.devices[bell.id]) ?? '')) &&
+      (hub.session?.human === true || !protectedCamera(bell.id)) &&
       noLive !== bell.id,
   );
 
